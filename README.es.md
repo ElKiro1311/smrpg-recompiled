@@ -39,7 +39,7 @@ O instálalo con [RecompLauncher](https://recomplauncher.com): descarga la relea
 hace la misma instalación sin ventana y guarda copias de tus partidas. Nunca pide llaves ni copias empaquetadas
 (`.xci`/`.nsp`).
 
-<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+<a href="https://recomplauncher.com/game/smrpg-recompiled"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 La generación de fotogramas de Lossless Scaling (Menú > Vídeo) usa el `Lossless.dll` de **tu** copia de Lossless
 Scaling (Steam, de pago): ni el repositorio ni el instalador lo llevan ni lo descargan.
