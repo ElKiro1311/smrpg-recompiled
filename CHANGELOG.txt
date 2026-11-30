@@ -11,6 +11,39 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.53.0-beta (2026-11-30) - RecompLauncher support; no more crash when leaving Mushroom Castle; the mouse cursor
+hides by itself
+  1. RecompLauncher (recomplauncher.com) can install and update the port: the release also carries
+     SMRPG-Recomp-<version>-Windows-x64.zip, with the same installer (SMRPG-Recomp-Setup.exe) and
+     tools/installer/recomplauncher.json. Its setup step runs the installer windowless on the player's extracted
+     copy (the folder with exefs and romfs, the only input: no keys, no .xci/.nsp) into <its folder>\game, and
+     the launcher starts game\smrpg-recomp.exe --play, shows a few settings of larecomp.ini (window, internal
+     resolution, anti-aliasing, FPS limit, HDR, FPS counter, volume, language) and backs up save\. The
+     installer, for that: --progress (lines "progress <0..1> <text>" and "error: <reason>" on its output, also
+     from the copy it reopens without Control Flow Guard), --game=<folder> and --dest=<folder> as one argument,
+     and without --game (or with one that is not there) it uses the copy already in the destination, so an
+     update does not ask for the game again. The program has no update check of its own (that code belongs to
+     Link's Awakening's start screen, which this port never shows). README: the RecompLauncher badge.
+  2. Crash fixed (issue #2): the game could close ("The game crashed", exception reading 0xffffffffffffffff in
+     f_700179f870, UnityEngine.Object.CompareBaseObjects, called from Graphic.get_canvas) when walking out of the throne
+     room after the first star. Since 0.49.7, hle/movie_fit.c wrapped main 0x7001d92580 as EncountEffect.Update, but that
+     address is EffectPrefabController.Update: its +0x20 is m_prefab (a GameObject), which was read as the effect's
+     RawImage and handed to Graphic.get_canvas; the canvas field read past the GameObject, out of whatever memory followed
+     it (in both reports, UTF-16 text), and the crash depended on what was there. EncountEffect.Update is main
+     0x7001d93270. The same file had GameObject.get_transform at 0x700179b510, which is GameObject.get_layer (its
+     transform is 0x700179b4c0): the DrawCaptureImage and FadeWithEffect quads got the layer number instead of their
+     transform and were never fitted. Both addresses were checked against the IL2CPP dump, and so were all the other
+     named game addresses in runtime/ and tools/ (none wrong).
+     Tested with the save attached to the issue: the same scripted walk out of the throne room crashed at 50 s with
+     0.52.0 and now gets out of the castle into the next scene (still running at 88 s). With the fix, the battle-entry
+     wipe and the title fade do cover the whole canvas in 21:9 (1720x720: "[fade]: 1280x720 -> 1720x720"), which 0.49.7
+     meant to do and did not.
+  3. The mouse cursor hides by itself after 2 seconds without mouse use while the settings menu is closed (issue #6).
+     Before, it only hid when a key or a controller button was pressed. Moving the mouse, clicking or scrolling shows it
+     again, as before (hle/input.c input_cursor_idle, from the event loop in vulkan/device.c).
+  4. Diagnostics: LARECOMP_VK_SAVE_GLSL=<fragment code address> (with LARECOMP_DEBUG_FRAME) saves the translated GLSL
+     of that program to build/glsl_<address>_{vs,fs}.glsl.
+
 0.52.0-beta (2026-11-23) — everything in English, and the menu and the installer in English and Spanish
   1. The repository is now in English: code comments, log messages, scripts, file names and documents. README and the guide
      are also in Spanish (README.es.md, GUIDE.es.md).

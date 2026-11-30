@@ -1,0 +1,148 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "SMRPG Recomp",
+  "repo": "ElKiro1311/smrpg-recompiled",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your extracted copy of Super Mario RPG (Nintendo Switch, version 1.0.0 only): the folder with exefs and romfs.",
+      "role": "game",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "exefs/main" },
+      "optional": false
+    }
+  ],
+  "prepare": {
+    "program": ["SMRPG-Recomp-Setup.exe"],
+    "args": ["--auto", "--hidden", "--no-shortcuts", "--progress", "--dest={install}/game", "--game={input:game}"],
+    "label": "Copying your game and building its code on this PC (10-15 minutes, once per version)",
+    "done": ["{install}/game/smrpg-recomp.exe", "{install}/game/extracted/lasgame.dll"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["game/smrpg-recomp.exe"],
+    "args": ["--play"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{install}/game/larecomp.ini" }]
+    }
+  ],
+  "saves": ["{install}/game/save"],
+  "folders": {
+    "game": [{ "path": "{install}/game" }],
+    "saves": [{ "path": "{install}/game/save" }],
+    "logs": [{ "path": "{install}/game" }]
+  },
+  "exit_codes": {
+    "0": "ok",
+    "3": "The game files or the game code are missing from the installation: run the setup again."
+  },
+  "system": {
+    "windows": { "version": "10", "graphics": { "vulkan": "1.3" } }
+  },
+  "groups": [{ "id": "Advanced", "advanced": true }],
+  "settings": [
+    {
+      "id": "window_mode",
+      "label": "Window",
+      "group": "Display",
+      "choices": [
+        { "label": "Windowed", "set": { "window_mode": "window" } },
+        { "label": "Borderless", "set": { "window_mode": "borderless" } },
+        { "label": "Fullscreen", "set": { "window_mode": "fullscreen" } }
+      ],
+      "defaults": { "window_mode": "window" }
+    },
+    {
+      "id": "resolution",
+      "label": "Internal resolution",
+      "group": "Display",
+      "help": "Auto: the window's own size. Higher looks sharper and needs a faster GPU.",
+      "choices": [
+        { "label": "Auto", "set": { "resolution": "auto" } },
+        { "label": "720p", "set": { "resolution": "720p" } },
+        { "label": "1080p", "set": { "resolution": "1080p" } },
+        { "label": "1440p", "set": { "resolution": "1440p" } },
+        { "label": "2160p (4K)", "set": { "resolution": "2160p" } }
+      ],
+      "defaults": { "resolution": "auto" }
+    },
+    {
+      "id": "antialias",
+      "label": "Anti-aliasing",
+      "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "antialias": "off" } },
+        { "label": "SMAA", "set": { "antialias": "smaa" } },
+        { "label": "AMD FSR", "set": { "antialias": "fsr" } }
+      ],
+      "defaults": { "antialias": "off" }
+    },
+    {
+      "id": "fps_limit",
+      "label": "FPS limit",
+      "group": "Display",
+      "help": "60 is the console's rate. Battles keep their speed at any limit.",
+      "slider": { "key": "fps_limit", "min": 30, "max": 240, "step": 1, "format": "%.0f" },
+      "defaults": { "fps_limit": "60" }
+    },
+    {
+      "id": "hdr",
+      "label": "HDR",
+      "group": "Display",
+      "help": "Needs HDR turned on in Windows.",
+      "choices": [
+        { "label": "Off", "set": { "hdr": "0" } },
+        { "label": "On", "set": { "hdr": "1" } }
+      ],
+      "defaults": { "hdr": "0" }
+    },
+    {
+      "id": "show_fps",
+      "label": "Show FPS",
+      "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "show_fps": "0" } },
+        { "label": "On", "set": { "show_fps": "1" } }
+      ],
+      "defaults": { "show_fps": "0" }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Audio",
+      "slider": { "key": "volume", "min": 0.0, "max": 1.0, "step": 0.05, "format": "%.2f" },
+      "defaults": { "volume": "1.00" }
+    },
+    {
+      "id": "language",
+      "label": "Game language",
+      "group": "Game",
+      "help": "Auto: Windows' own language.",
+      "choices": [
+        { "label": "Auto", "set": { "language": "auto" } },
+        { "label": "English", "set": { "language": "en-US" } },
+        { "label": "Spanish", "set": { "language": "es" } },
+        { "label": "French", "set": { "language": "fr" } },
+        { "label": "German", "set": { "language": "de" } },
+        { "label": "Italian", "set": { "language": "it" } },
+        { "label": "Japanese", "set": { "language": "ja" } }
+      ],
+      "defaults": { "language": "auto" }
+    }
+  ],
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "Your save files (save/save_0).", "open": "saves" },
+    { "id": "logs", "label": "Logs", "help": "lasrecomp.log, for bug reports.", "open": "logs" },
+    {
+      "id": "shader_cache",
+      "label": "Shader cache",
+      "help": "Clears the compiled shaders if graphics break after a GPU driver update (they are rebuilt while playing).",
+      "clear": "game/cache"
+    }
+  ]
+}

@@ -177,6 +177,11 @@ test it and what is known about the game.
   it in `extracted/` with hard links or by copying it. The program is called SMRPG Recomp. Tested: full installation in
   11 min 42 s with 8 threads, copying to another drive, incomplete copies and copies of another game or another version
   rejected, and the installed game (hidden): title and new-game cutscene. First version of the public repository.
+- **0.53.0-beta:** RecompLauncher installs and updates it (tools/installer/recomplauncher.json in a Windows-x64 zip with
+  the installer; extracted copy only, no keys). Fixed: the crash walking out of the throne room after the first star
+  (issue #2: two wrong game addresses in hle/movie_fit.c since 0.49.7) and the cursor hides after 2 s without mouse use
+  (#6). Known, being investigated: the characters' shadows are missing (#3: the game's FakeShadow decals are drawn but
+  come out transparent); a flat blue carpet on an NVIDIA RTX 5090 only (#2).
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

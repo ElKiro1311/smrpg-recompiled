@@ -35,6 +35,12 @@ Vulkan 1.3. Con Windows en español, el instalador sale en español.
 Guía, controles y ajustes recomendados: [`GUIDE.es.md`](GUIDE.es.md). El menú sale en español si el idioma del juego
 (Menú > Vídeo) es el español.
 
+O instálalo con [RecompLauncher](https://recomplauncher.com): descarga la release, te pide la misma carpeta extraída,
+hace la misma instalación sin ventana y guarda copias de tus partidas. Nunca pide llaves ni copias empaquetadas
+(`.xci`/`.nsp`).
+
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 La generación de fotogramas de Lossless Scaling (Menú > Vídeo) usa el `Lossless.dll` de **tu** copia de Lossless
 Scaling (Steam, de pago): ni el repositorio ni el instalador lo llevan ni lo descargan.
 

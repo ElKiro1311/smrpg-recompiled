@@ -325,6 +325,7 @@ APP_VER    := $(shell sed -n 's/^\#define APP_VERSION "\(.*\)"/\1/p' runtime/app
 APP_VERNUM := $(shell echo '$(APP_VER)' | sed 's/-.*//; s/\./,/g'),0
 SMRPG_DIST := build/dist/SMRPG Recomp
 INST_EXE   := build/dist/SMRPG-Recomp-Installer-$(APP_VER).exe
+LAUNCHER_ZIP := build/dist/SMRPG-Recomp-$(APP_VER)-Windows-x64.zip
 INST_LIBS  := -static -lzstd -lcomctl32 -lcomdlg32 -lole32 -luuid -lshell32 -luser32 -lgdi32
 BUILDER    := build/builder
 # (-fno-exceptions and NDEBUG, as LLVM release: its safety net jumps with longjmp, with no destructors in between)
@@ -375,6 +376,14 @@ installer: build/gen-venv/.ok $(BUILDER)/builder.dll
 	rm -f "$(INST_EXE)"
 	build/installer/installer.exe --pack "$$(cygpath -w '$(SMRPG_DIST)')" "$$(cygpath -w '$(INST_EXE)')"
 	@ls -la "$(INST_EXE)"
+	# (SMRPG) RecompLauncher's asset: the same installer as SMRPG-Recomp-Setup.exe and tools/installer/recomplauncher.json,
+	# whose setup step runs it windowless (--auto --hidden --progress) on the player's extracted copy. Stored, not
+	# compressed: the installer's payload already is.
+	rm -f "$(LAUNCHER_ZIP)"
+	$(GEN_VPY) -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_STORED); \
+	    z.write(sys.argv[2], 'SMRPG-Recomp-Setup.exe'); z.write(sys.argv[3], 'recomplauncher.json'); z.close()" \
+	    "$(LAUNCHER_ZIP)" "$(INST_EXE)" tools/installer/recomplauncher.json
+	@ls -la "$(LAUNCHER_ZIP)"
 
 # Seed generator as a standalone helper, so players need no Python: build/helper/rando-gen/ (rando-gen[.exe] +
 # _internal/), frozen by PyInstaller from tools/rando/rando_gen.spec in its own venv (build/rando-venv). Ship the

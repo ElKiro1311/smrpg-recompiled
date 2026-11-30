@@ -1733,6 +1733,10 @@ int ui_run(void) {
             input_handle_event(&e);
         }
         menu_apply_window_requests(window);
+        {
+            extern void input_cursor_idle(void);  // (SMRPG: the cursor hides after a while without mouse use)
+            input_cursor_idle();
+        }
         {   // (SMRPG) the game's screen follows the window if its aspect changes (runtime/hle/unity_screen.c)
             extern void rt_unity_screen_follow(void);
             rt_unity_screen_follow();

@@ -6579,6 +6579,19 @@ static void draw_(CmdRec *r, bool indexed) {
 }
 
 static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
+    {   // LARECOMP_VK_SAVE_GLSL=<fragment code address, hex, as "fs=" in this log> (with LARECOMP_DEBUG_FRAME): the
+        // translated GLSL of that program goes to build/glsl_<address>_{vs,fs}.glsl
+        static uint64_t want = ~0ull;
+        if (want == ~0ull) { const char *e = getenv("LARECOMP_VK_SAVE_GLSL"); want = e ? strtoull(e, NULL, 16) : 0; }
+        if (want && st.program->stages[1].code_addr == want) {
+            for (int k = 0; k < 2; k++) {
+                char path[96];
+                snprintf(path, sizeof path, "build/glsl_%llx_%s.glsl", (unsigned long long)want, k ? "fs" : "vs");
+                FILE *f = fopen(path, "wb");
+                if (f) fputs(k ? pr->fi->msl : pr->vi->msl, f), fclose(f);
+            }
+        }
+    }
     LOG("[draw] %s inst %llu mode %llu count %llu prog vs=%llx fs=%llx | vs cb %#x fs cb %#x | rt %d", indexed ? "e" : "a",
         (unsigned long long)(indexed ? r->x[6] : r->x[4]), (unsigned long long)r->x[0], (unsigned long long)r->x[2],
         (unsigned long long)st.program->stages[0].code_addr, (unsigned long long)st.program->stages[1].code_addr,

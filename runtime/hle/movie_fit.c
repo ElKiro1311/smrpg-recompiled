@@ -32,7 +32,7 @@
 // FadeWithEffect, whose quad is a DrawCaptureImage (m_capture, +0x38) with two GameObjects (m_bg +0x28, m_fade +0x20)
 // on its own canvas (m_canvas, +0x58); and the transition from the field into battle is EncountEffect (m_img, +0x20).
 // In widescreen they stayed in the central 16:9 (measured at 1720x720: bars at 160-168 versus the center's 193 during
-// the fade). DrawCaptureImage.Update (main 0x7001d92100) and EncountEffect.Update (main 0x7001d92580) are wrapped just
+// the fade). DrawCaptureImage.Update (main 0x7001d92100) and EncountEffect.Update (main 0x7001d93270) are wrapped just
 // like GS.Fade: after the original, the quads cover their whole canvas. The GameObjects come through
 // GameObject.get_transform: their own transform is the quad's rectangle. At 16:9 nothing changes.
 #include <math.h>
@@ -53,8 +53,8 @@
 #define GRAPHIC_CANVAS 0x7001c451f0ull          // Graphic.get_canvas
 #define DCI_UPDATE 0x7001d92100ull              // DrawCaptureImage.Update (its own quad in other scenes)
 #define FWE_UPDATE 0x7001d935a0ull              // FadeWithEffect.Update (the title -> movie fade to white)
-#define ENC_UPDATE 0x7001d92580ull              // EncountEffect.Update (the transition from the field into battle)
-#define GO_TRANSFORM 0x700179b510ull            // GameObject.get_transform
+#define ENC_UPDATE 0x7001d93270ull              // EncountEffect.Update (the transition from the field into battle)
+#define GO_TRANSFORM 0x700179b4c0ull            // GameObject.get_transform
 
 static GuestFn mp_update, f_rect_transform, f_get_rect, f_set_size, f_pixel_rect, f_scale, fade_update_orig, f_canvas;
 static GuestFn dci_update_orig, enc_update_orig, fwe_update_orig, f_go_transform;

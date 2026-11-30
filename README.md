@@ -35,6 +35,11 @@ with Vulkan 1.3.
 
 Guide, controls and recommended settings: [`GUIDE.md`](GUIDE.md).
 
+Or install it with [RecompLauncher](https://recomplauncher.com): it downloads the release, asks for the same extracted folder,
+runs the same setup without a window and keeps your saves backed up. It never asks for keys or packaged copies (`.xci`/`.nsp`).
+
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 Lossless Scaling frame generation (Menu > Video) uses the `Lossless.dll` of **your** copy of Lossless Scaling (a paid
 program on Steam): neither the repository nor the installer includes or downloads it.
 

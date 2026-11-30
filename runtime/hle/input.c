@@ -285,10 +285,28 @@ bool input_user_blocked(const SDL_Event *e) {
 // scrolls. Every window mode and platform: SDL hides it over our window only. Main thread (the event loops: the
 // game's ui_run and the start screen).
 static bool cursor_hidden;  // (the start screen keeps ImGui's backend from showing it again meanwhile)
+static uint64_t cursor_used_ms;  // (when the mouse was last moved, clicked or scrolled; 0: not yet)
+static float cursor_moved;  // (points the mouse moved since the cursor was hidden)
 bool input_cursor_hidden(void) { return cursor_hidden; }
+
+// (SMRPG) The cursor also hides by itself after 2 s without mouse use, while the settings menu is closed: before, it
+// stayed over the game until a key or a controller button was pressed (issue #6: a player who only moved the mouse out
+// of the way, or played without touching anything yet, kept seeing it). Called from the game's event loop (ui_run).
+void input_cursor_idle(void) {
+    uint64_t now = SDL_GetTicks();
+    if (!cursor_used_ms) cursor_used_ms = now;
+    if (cursor_hidden || menu_is_open() || now - cursor_used_ms < 2000) return;
+    SDL_Window *w = SDL_GetMouseFocus();  // (only while the pointer is over our window: SDL hides it there only anyway)
+    if (!w) return;
+    SDL_HideCursor();
+    cursor_hidden = true, cursor_moved = 0;
+    LOG("[cursor] hidden (mouse idle): SDL cursor visible=%d\n", SDL_CursorVisible());
+}
+
 void input_cursor_event(const SDL_Event *e) {
-    static float moved;  // (points the mouse moved since the cursor was hidden)
     bool hide = false, show = false;
+    if (e->type == SDL_EVENT_MOUSE_MOTION || e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_MOUSE_WHEEL)
+        cursor_used_ms = SDL_GetTicks();
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN:  // (a modifier alone - Cmd / Alt for switching apps - isn't play)
         hide = !e->key.repeat && !(e->key.scancode >= SDL_SCANCODE_LCTRL && e->key.scancode <= SDL_SCANCODE_RGUI);
@@ -296,15 +314,15 @@ void input_cursor_event(const SDL_Event *e) {
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: hide = true; break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: hide = abs(e->gaxis.value) > 12000; break;  // (stick drift stays below)
     case SDL_EVENT_MOUSE_MOTION:
-        moved += fabsf(e->motion.xrel) + fabsf(e->motion.yrel);
-        show = moved > 6;
+        cursor_moved += fabsf(e->motion.xrel) + fabsf(e->motion.yrel);
+        show = cursor_moved > 6;
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_WHEEL: show = true; break;
     default: break;
     }
     if (hide && !cursor_hidden) {
         SDL_HideCursor();
-        cursor_hidden = true, moved = 0;
+        cursor_hidden = true, cursor_moved = 0;
         LOG("[cursor] hidden (%s): SDL cursor visible=%d\n", e->type == SDL_EVENT_KEY_DOWN ? "key" : "controller",
             SDL_CursorVisible());
     } else if (show && cursor_hidden) {

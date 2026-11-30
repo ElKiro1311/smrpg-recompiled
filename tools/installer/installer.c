@@ -129,6 +129,29 @@ static void open_log(const wchar_t *dest) {
     logf_("==== installer %s", INSTALLER_VERSION);
 }
 
+// --progress (RecompLauncher's setup step, which runs this windowless and reads its output): "progress <0..1> <text>"
+// lines, at most a few per second unless the text changes from one step to the next, and "error: <reason>" when it
+// fails (the launcher shows the last lines when the step does not end with 0). In English, like the log.
+static bool g_progress;
+static void progress_out(const char *line) {
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!g_progress || !h || h == INVALID_HANDLE_VALUE) return;
+    DWORD w;
+    WriteFile(h, line, (DWORD)strlen(line), &w, NULL);
+}
+static void progress_line(bool step, double frac, const wchar_t *en) {
+    static DWORD last_t;
+    static double last_f = -1;
+    if (!g_progress) return;
+    DWORD now = GetTickCount();
+    if (!step && now - last_t < 500 && frac - last_f < 0.01) return;
+    last_t = now, last_f = frac;
+    char line[1200];
+    snprintf(line, sizeof line, "progress %.3f %s\n", frac, u8(en));
+    for (char *p = line + 9; *p && p[1]; p++) if (*p == '\r' || *p == '\n') *p = ' ';
+    progress_out(line);
+}
+
 static void set_status_v(bool log, double frac, const wchar_t *fmt, va_list ap) {
     wchar_t s[512], en[512];
     va_list ap2;
@@ -140,6 +163,8 @@ static void set_status_v(bool log, double frac, const wchar_t *fmt, va_list ap) 
     bool changed = wcscmp(s, g_status) != 0;
     wcscpy(g_status, s);
     if (frac >= 0) g_frac = frac > 1 ? 1 : frac;
+    double f = g_frac;
+    if (changed) progress_line(log, f, en);  // (under the lock: one line at a time)
     LeaveCriticalSection(&g_cs);
     if (changed && log) logf_("%s", u8(en));
     if (g_wnd) PostMessageW(g_wnd, WM_APP_PROGRESS, 0, 0);
@@ -167,6 +192,13 @@ static bool fail(const wchar_t *fmt, ...) {  // the reason, for whoever is insta
     va_end(ap2);
     va_end(ap);
     logf_("ERROR: %s", u8(en));
+    if (g_progress) {
+        char line[2400];
+        snprintf(line, sizeof line, "error: %s\n", u8(en));
+        EnterCriticalSection(&g_cs);
+        progress_out(line);
+        LeaveCriticalSection(&g_cs);
+    }
     return false;
 }
 
@@ -1577,8 +1609,16 @@ static bool relaunch_without_cfg(bool wait, DWORD *code) {
     memset(&si, 0, sizeof si);
     si.StartupInfo.cb = sizeof si;
     si.lpAttributeList = al;
+    BOOL inherit = FALSE;
+    if (g_progress) {  // (--progress: the copy writes to the same output, the setup step's pipe, that this one got)
+        si.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.StartupInfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+        si.StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        inherit = TRUE;
+    }
     PROCESS_INFORMATION pi;
-    ok = ok && CreateProcessW(me, cmd, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi);
+    ok = ok && CreateProcessW(me, cmd, NULL, NULL, inherit, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi);
     DeleteProcThreadAttributeList(al);
     free(al);
     if (!ok) return false;
@@ -1609,7 +1649,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
     for (int i = 1; i < argc; i++) {
         if (!wcscmp(argv[i], L"--pack") && i + 2 < argc) return pack(argv[i + 1], argv[i + 2]);
         if (!wcscmp(argv[i], L"--game") && i + 1 < argc) norm_path(g_game, argv[++i]);
+        else if (!wcsncmp(argv[i], L"--game=", 7)) norm_path(g_game, argv[i] + 7);  // (one argument: RecompLauncher)
         else if (!wcscmp(argv[i], L"--dest") && i + 1 < argc) norm_path(g_dest, argv[++i]);
+        else if (!wcsncmp(argv[i], L"--dest=", 7)) norm_path(g_dest, argv[i] + 7);
+        else if (!wcscmp(argv[i], L"--progress")) g_progress = true;
         else if (!wcscmp(argv[i], L"--screenshot") && i + 1 < argc) norm_path(g_capture, argv[++i]);
         else if (!wcscmp(argv[i], L"--no-shortcuts")) g_links = false;
         else if (!wcscmp(argv[i], L"--auto")) g_auto = true;
@@ -1624,8 +1667,16 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
         g_cfg_blocked = true;  // (build_game explains it: the builder is not even loaded)
     }
     if (!g_dest[0]) default_dest();
+    if (g_auto && (!g_game[0] || !is_dir(g_game))) {
+        // (no --game, or one that is not there: the copy already in the destination, an earlier installation's
+        // extracted\ - RecompLauncher runs its setup step again on every update without the player's folder, keeps_copy
+        // in recomplauncher.json; its placeholder may come empty or unexpanded then)
+        wchar_t m[1300];
+        swprintf(m, 1300, L"%ls\\extracted\\exefs\\main", g_dest);
+        if (GetFileAttributesW(m) != INVALID_FILE_ATTRIBUTES) wcscpy(g_game, g_dest);
+    }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    if (g_auto && g_hidden) {  // (tests, no window)
+    if (g_auto && g_hidden) {  // (tests, and RecompLauncher's setup step: no window)
         install_thread(NULL);
         return leave(g_ok ? 0 : 1);
     }
