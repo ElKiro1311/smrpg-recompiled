@@ -204,6 +204,8 @@ test it and what is known about the game.
   step; WorldMap.<Move> counts frames to 15 and 20): while MiniGameController.Instance is set the vsync is at 60 Hz
   (hle/minigame_rate.c), and Lossless Scaling's generation stops if 60 real frames don't fit. Tested on the world map
   (wld00) and with a quiz created by LARECOMP_MINIGAME_TEST; the minigames themselves not reached from the test saves.
+- **0.55.2-beta:** the beetle minigame (BakuretuKabutomusi_GameMain, not a MiniGameController) at 60 Hz too while its
+  GamePlaying is set (not reached in tests); LARECOMP_LOG_DT=1 checks Unity's clock (right at 60 and 180 FPS).
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

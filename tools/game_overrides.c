@@ -909,16 +909,58 @@ static void minigame_tick(Cpu *c) {
             last_mode = mode;
         }
     }
-    if (!((LD8(0x7003cb9139ull) | LD8(0x7003cb913aull)) & 1)) return;  // (no minigame so far)
-    uint64_t var = LD64(0x7003a648a8ull), k = var ? LD64(var) : 0, st = k ? LD64(k + 0xb8) : 0;
-    uint64_t inst = st ? LD64(st) : 0, ik = inst ? LD64(inst) : 0, n = ik ? LD64(ik + 0x10) : 0;
+    uint64_t inst = 0;
+    if ((LD8(0x7003cb9139ull) | LD8(0x7003cb913aull)) & 1) {  // (else no minigame so far)
+        uint64_t var = LD64(0x7003a648a8ull), k = var ? LD64(var) : 0, st = k ? LD64(k + 0xb8) : 0;
+        inst = st ? LD64(st) : 0;
+    }
+    // The beetle minigame (BakuretuKabutomusi_GameMain, a MonoBehaviour of its own, not a MiniGameController: none of
+    // its controllers reads the time either - shellgeneCnt, heartgeneCnt, GameOverWaitCnt count frames): its statics'
+    // GamePlaying (+0x8) is set by init and cleared at the end (<GameEnd>, which also unlocks the field's player);
+    // Instance (+0x0), set by Start, stays. Counted while GamePlaying and its object alive (the wrapper's native
+    // pointer, +0x10). Its TypeInfo variable at 0x7003a5c8e0 is set up once Start has run (its flag at 0x7003cb5919).
+    // Not reached in the tests (the saves used are before it).
+    if (!inst && (LD8(0x7003cb5919ull) & 1)) {
+        uint64_t bk = LD64(LD64(0x7003a5c8e0ull)), bst = bk && LD32(bk + 0xe0) ? LD64(bk + 0xb8) : 0;
+        uint64_t bi = bst && (LD8(bst + 0x8) & 1) ? LD64(bst) : 0;
+        if (bi && LD64(bi + 0x10)) inst = bi, rt_minigame_update();  // (it updates itself every frame: no script)
+    }
+    uint64_t ik = inst ? LD64(inst) : 0, n = ik ? LD64(ik + 0x10) : 0;
     rt_minigame_note(inst, n ? (const char *)(uintptr_t)n : NULL);
+}
+
+// LARECOMP_LOG_DT=1 (tests): once a second, Unity's Time.deltaTime and unscaledDeltaTime averaged over the frames since
+// the previous line, against the real time per frame (plat_now_ns), to check the game's clock at any FPS limit.
+void f_70017a4780(Cpu *c);  // Time.get_deltaTime
+void f_70017a4800(Cpu *c);  // Time.get_unscaledDeltaTime
+static void dt_tick(Cpu *c) {
+    static int on = -1;
+    static uint64_t t0;
+    static double sum_dt, sum_udt;
+    static int n;
+    if (on < 0) on = getenv("LARECOMP_LOG_DT") && atoi(getenv("LARECOMP_LOG_DT")) != 0;
+    if (!on) return;
+    c->x[0] = 0, c->x[30] = 0x7001cd94c0ull;
+    f_70017a4780(c);
+    sum_dt += sreg(c, 0);
+    c->x[0] = 0, c->x[30] = 0x7001cd94c0ull;
+    f_70017a4800(c);
+    sum_udt += sreg(c, 0);
+    n++;
+    uint64_t now = plat_now_ns();
+    if (!t0) t0 = now;
+    if (now - t0 >= 1000000000ull) {
+        fprintf(stderr, "[dt] %d frames in %.3f s: real %.3f ms a frame, deltaTime %.3f ms, unscaledDeltaTime "
+                "%.3f ms\n", n, (now - t0) / 1e9, (now - t0) / 1e6 / n, sum_dt * 1000 / n, sum_udt * 1000 / n);
+        t0 = now, n = 0, sum_dt = sum_udt = 0;
+    }
 }
 
 void f_7001cd94c0(Cpu *c) {
     uint64_t ret = c->x[30];
     shadow_tick(c);
     minigame_tick(c);
+    dt_tick(c);
     if (!(LD8(0x7003cb7056ull) & 1)) {  // (the original's metadata, the first time: BattleManager, UnityEngine.Object)
         c->x[0] = LD64(0x7003a57e48ull), c->x[30] = 0x7001cd94f0ull;
         f_70000c4150(c);

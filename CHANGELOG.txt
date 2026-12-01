@@ -11,6 +11,18 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.55.2-beta (2026-12-01) - The beetle minigame at the console's speed too
+  1. The beetle minigame (BakuretuKabutomusi_GameMain: the player's shots, the shells, the hearts) is a MonoBehaviour of
+     its own, not one of the game's MiniGameController minigames, so 0.55.1 left it at the FPS limit - and none of its
+     controllers reads the time either (shellgeneCnt, heartgeneCnt and GameOverWaitCnt count frames). While it is
+     played the vsync is at 60 Hz too (tools/game_overrides.c minigame_tick): its statics' GamePlaying (+0x8), which
+     its init sets and the end (<GameEnd>, which also unlocks the field's player) clears, with its object alive (the
+     wrapper's native pointer). Nothing of this is read before its Start has run (its metadata flag). Not reached in
+     the tests: the test saves are before it.
+  2. LARECOMP_LOG_DT=1: once a second, Unity's Time.deltaTime and unscaledDeltaTime against the real time per frame.
+     Measured: 5.556 ms against 5.556 at 180 FPS, 16.667 against 16.67 at 60 - the game's clock follows the FPS limit,
+     so what goes by time outside battles and minigames keeps its speed at any of them.
+
 0.55.1-beta (2026-12-01) - The minigames and the world map at the console's speed above 60 FPS
   1. Above 60 FPS several minigames ran too fast, like the battles before 0.54.0 (issue #5): outside battles the game
      mostly goes by time (Unity's deltaTime, or the field's own step, FieldSystem.SetDeltaTime: mode 0, deltaTime x 60
