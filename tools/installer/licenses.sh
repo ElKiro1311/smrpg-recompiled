@@ -2,8 +2,8 @@
 # tools/installer/licenses.sh <folder that is distributed>: <folder>/licenses with the license texts of everything that goes
 # with the program (LICENSES.txt lists them) and the source code of what requires giving it. The generator loads Unicorn
 # 2.1.4 (GPL-2.0) into the installer's process, which makes the installer a GPL 2 program: the source code of everything
-# that runs in that process goes with it. In licenses/sources: Unicorn's, Capstone's and lz4's (PyPI's sdists, checked by
-# their sha256), the installer's and its builder's (tools/installer) and FFmpeg's (LGPL); the generator's goes as it is in
+# that runs in that process goes with it. In licenses/sources: Unicorn's, Capstone's and lz4's (MSYS2's source packages,
+# checked by their sha256), the installer's and its builder's (tools/installer) and FFmpeg's (LGPL); the generator's goes as it is in
 # builder/python/gen; the rest is attached to the release (third_party_sources.txt, `make release-sources`).
 # licenses/SOURCES.txt lists where each one is; this stops if MSYS2's packages or Python are other versions than those of
 # third_party_sources.txt. From the Makefile (`make installer`, which passes APP_VER), in MSYS2 UCRT64.
