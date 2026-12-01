@@ -34,6 +34,7 @@ Settings g_settings = {
     .menu_confirm = MENU_CONFIRM_CONTROLLER,
     .show_fps = false,
     .battles_above_60 = false,
+    .battle_fps_limit = 120,
     .inv_keys = true,
     .tracker = true,
     .tracker_filters = -1,
@@ -148,6 +149,7 @@ int settings_fsr_version(void) { return g_settings.fsr_version; }  // (SMRPG: vu
 int settings_tex_dump(void) { return g_settings.tex_dump; }
 int settings_fps_limit(void) { return g_settings.fps_limit; }  // (SMRPG: the vsync thread, hle/vi.c)
 int settings_battles_above_60(void) { return g_settings.battles_above_60; }  // (SMRPG: hle/battle_rate.c)
+int settings_battle_fps_limit(void) { return g_settings.battle_fps_limit; }  // (SMRPG: hle/battle_rate.c)
 
 int g_default_upscaler = UPSCALE_SHARP;
 int g_default_res_mode = RES_MATCH;
@@ -202,7 +204,7 @@ void settings_reset_video(void) {
     s->shader_wait = d->shader_wait, s->fsr_mode = d->fsr_mode, s->fsr_version = d->fsr_version;
     s->framegen = d->framegen, s->fg_version = d->fg_version, s->tex_pack = d->tex_pack, s->tex_dump = d->tex_dump;
     s->hdr = d->hdr, s->hdr_paper = d->hdr_paper, s->hdr_peak = d->hdr_peak, s->hdr_boost = d->hdr_boost;
-    s->show_fps = d->show_fps, s->battles_above_60 = d->battles_above_60;
+    s->show_fps = d->show_fps, s->battles_above_60 = d->battles_above_60, s->battle_fps_limit = d->battle_fps_limit;
     s->true_black = d->true_black, s->movie_fit = d->movie_fit;
     s->lsfg = d->lsfg, s->lsfg_flow = d->lsfg_flow, s->lsfg_perf = d->lsfg_perf;
     s->reflex = d->reflex;
@@ -248,6 +250,10 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
         else if (!strcmp(key, "battles_above_60")) g_settings.battles_above_60 = atoi(val) != 0;
+        else if (!strcmp(key, "battle_fps_limit")) {  // (SMRPG) a multiple of 60: every logic step, the same frames
+            int n = atoi(val);
+            g_settings.battle_fps_limit = n >= 240 ? 240 : n >= 180 ? 180 : 120;
+        }
         else if (!strcmp(key, "resolution")) {  // (auto: never chosen, the GPU's default)
             int n = atoi(val);
             g_settings.res_auto = !strcmp(val, "auto");
@@ -267,10 +273,10 @@ static void settings_load_file(void) {
         }
         else if (!strcmp(key, "sharpness")) { int n = atoi(val); g_settings.sharpness = n < 0 ? 0 : n > 10 ? 10 : n; }
         else if (!strcmp(key, "fps_limit")) {
-            // (SMRPG) 30, or a multiple of 60 up to 240, so that a battle's logic steps (60 a second) last the same
-            // number of frames each; another value (from an older version) becomes the multiple below it
+            // (SMRPG) 30, 60, 90, 120, 150, 180 or 240 (multiples of 30: 150 for a 144 Hz display, 180 for a 165 Hz
+            // one); battles have their own (60, or battle_fps_limit). Another value becomes the one below it.
             int n = atoi(val);
-            g_settings.fps_limit = n < 60 ? 30 : n >= 240 ? 240 : n / 60 * 60;
+            g_settings.fps_limit = n < 60 ? 30 : n >= 240 ? 240 : n >= 180 ? 180 : n / 30 * 30;
         }
         else if (!strcmp(key, "tex_detail")) { int n = atoi(val); g_settings.tex_detail = n < 0 ? 0 : n > 2 ? 2 : n; }
         else if (!strcmp(key, "shader_wait")) { int n = atoi(val); g_settings.shader_wait = n < 0 || n > 2 ? 2 : n; }
@@ -389,6 +395,7 @@ void settings_save(void) {
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
     fprintf(f, "battles_above_60 = %d\n", g_settings.battles_above_60);
+    fprintf(f, "battle_fps_limit = %d\n", g_settings.battle_fps_limit);
     fprintf(f, "upscaler = %s\n", g_settings.upscaler_auto ? "auto" : g_settings.upscaler == UPSCALE_METALFX ? "metalfx" :
                                    g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" : "bilinear");
     fprintf(f, "antialias = %s\n", g_settings.antialias == AA_SMAA ? "smaa" : g_settings.antialias == AA_FSR ? "fsr" :

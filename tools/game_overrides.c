@@ -1206,9 +1206,9 @@ static int gate_steps(Cpu *c, int kind, uint64_t site) {
 }
 
 // site 0-3: the menus' calls; 10-16: the events' check (site - 10 = its slot in g_event_last); 20: BattleMotion's late
-// update (at its entry). 1 = make the call, 0 = skip it.
+// update (at its entry); 30: a battle flow's MoveNext (at its entry). 1 = make the call, 0 = skip it.
 int ov_battle_gate(Cpu *c, int site, uint64_t addr) {
-    int kind = site < 10 ? 0 : site < 20 ? 1 : 2;
+    int kind = site < 10 ? 0 : site < 20 ? 1 : site < 30 ? 2 : 3;
     int k = gate_steps(c, kind, addr);
     if (kind == 0 && k >= 0) {  // (the latch looks at every frame, run or not)
         uint64_t b = 0, p = 0;

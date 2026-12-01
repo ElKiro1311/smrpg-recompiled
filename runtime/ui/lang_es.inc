@@ -343,14 +343,23 @@
  "Límite de FPS"},
 {"Battles above 60 FPS",
  "Combates a más de 60 FPS"},
-{"Experimental: battles at your FPS limit too, drawn smoothly between the console's 60 steps a second, instead of at "
- "60. If anything in a battle looks too fast, turn it off.",
- "Experimental: los combates también a tu límite de FPS, dibujados con suavidad entre los 60 pasos por segundo de la "
- "consola, en vez de a 60. Si algo del combate se ve demasiado rápido, desactívalo."},
-{"How many frames per second the game draws: 60 is what the console does; 120, 180 and 240 are smoother. Battles, "
- "minigames and the world map run at 60, as on the console.",
- "Cuántas imágenes por segundo dibuja el juego: 60 es lo de la consola; 120, 180 y 240 son más fluidas. Los combates, "
- "los minijuegos y el mapa del mundo van a 60, como en la consola."},
+{"Experimental: battles above 60 too (at the \"Battle FPS limit\" below), drawn smoothly between the console's 60 "
+ "steps a second, instead of at 60. If anything in a battle looks too fast or too slow, turn it off.",
+ "Experimental: los combates también a más de 60 (al «Límite de FPS en combate» de abajo), dibujados con suavidad "
+ "entre los 60 pasos por segundo de la consola, en vez de a 60. Si algo del combate se ve demasiado rápido o lento, "
+ "desactívalo."},
+{"How many frames per second the game draws: 60 is what the console does; 90 to 240 are smoother (150 suits a 144 Hz "
+ "display, 180 a 165 Hz one). Battles, minigames and the world map run at 60, as on the console.",
+ "Cuántas imágenes por segundo dibuja el juego: 60 es lo de la consola; de 90 a 240 son más fluidas (150 va bien con "
+ "una pantalla de 144 Hz, 180 con una de 165 Hz). Los combates, los minijuegos y el mapa del mundo van a 60, como en la "
+ "consola."},
+{"Battle FPS limit",
+ "Límite de FPS en combate"},
+{"The frames per second of battles with \"Battles above 60 FPS\": a multiple of 60, so that each of the console's 60 "
+ "steps a second lasts the same number of frames (120 suits a 144 Hz display, 180 a 165 Hz one).",
+ "Las imágenes por segundo de los combates con «Combates a más de 60 FPS»: un múltiplo de 60, para que cada uno de los "
+ "60 pasos por segundo de la consola dure las mismas imágenes (120 va bien con una pantalla de 144 Hz, 180 con una de "
+ "165 Hz)."},
 {"On (fill the screen)",
  "Sí, llenar la pantalla"},
 {"Off (16:9 with bars)",

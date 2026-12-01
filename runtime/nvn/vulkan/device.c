@@ -1505,6 +1505,31 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
             if (*next == ',') next++;
         }
     }
+    {   // LARECOMP_SHOT_STEPS=<from>,<to>,<every>: in battle, the game image on the frame that reaches each logic step
+        // from..to every <every> -> build/frames/step_N.png (the same moment of the battle at any FPS limit)
+        static long sf = -2, st, se;
+        if (sf == -2) {
+            const char *e = getenv("LARECOMP_SHOT_STEPS");
+            sf = -1;
+            if (e && sscanf(e, "%ld,%ld,%ld", &sf, &st, &se) == 3 && se > 0) mkdir("build/frames", 0755);
+            else sf = -1;
+        }
+        if (sf >= 0) {
+            extern long rt_battle_steps_total(void);
+            static long last = -1;
+            long s = rt_battle_steps_total();
+            if (s >= 0 && s != last) {
+                for (long k = last + 1; k <= s; k++)
+                    if (k >= sf && k <= st && (k - sf) % se == 0) {
+                        char path[256];
+                        snprintf(path, sizeof path, "build/frames/step_%05ld.png", k);
+                        renderer_save_texture_tex(b, path);
+                        break;
+                    }
+                last = s;
+            }
+        }
+    }
     static long shot_from = -1;
     if (shot_from < 0) { const char *e = getenv("LARECOMP_SCREENSHOT_FROM"); shot_from = e ? atol(e) : 0; }
     if (shot_every && frame % shot_every == 0 && (long)frame >= shot_from) {

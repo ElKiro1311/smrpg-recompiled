@@ -32,7 +32,7 @@ test it and what is known about the game.
 - **0.24.0-beta:** the application is Super Mario RPG Recomp (`build/smrpg-recomp.exe`, its own icon). Menu (Esc / F1)
   in Spanish with: true widescreen (Unity draws at the monitor's aspect ratio: `runtime/hle/unity_screen.c` +
   `tools/game_overrides.c`), named internal resolutions (720p-4320p), supersampling x2-x16, sharpness (RCAS),
-  anisotropic filtering, FPS limit (up to 240; at 120 movement does not speed up) and HDR10.
+  anisotropic filtering, FPS limit (30 to 240 in steps of 30; at 120 movement does not speed up) and HDR10.
 - Replacing a game function without regenerating: define it in `tools/game_overrides.c` (it is linked first with
   `--allow-multiple-definition`, so it also wins for the internal calls of its generated file).
 - **Versions 25-31:** game language (25), texture detail (26), save thumbnails (27), menu in Spanish (28), the whole UI
@@ -220,8 +220,9 @@ test it and what is known about the game.
   was paced at 60 but a player still saw battles at 120 run fast); LARECOMP_BATTLE_60=0 keeps the 0.55.0 drawing at
   the FPS limit. AMD frame generation stays off while Mirillis Action!'s Vulkan layer is loaded (issue #9: it crashed
   inside MirillisActionVulkanLayer.dll while AMD's swapchain was made).
-- **0.57.0-beta:** Video > "Battles above 60 FPS" (experimental, off): battles at the FPS limit with the menus, the
-  events' check and what follows another object gated to the logic's steps (generator patches, tools/patches.py
+- **0.57.0-beta:** Video > "Battles above 60 FPS" (experimental, off): battles at their own "Battle FPS limit" (120,
+  180, 240) with the menus, the events' check, the flows between actions and what follows another object gated to the
+  logic's steps (generator patches, tools/patches.py
   SMRPG_PATCHES; hle/battle_rate.c and tools/game_overrides.c ov_battle_gate). The installer's Python is MSYS2's 3.14
   (tools/installer/python_packages.txt): no Microsoft runtime, every part of the installer with its source code.
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and

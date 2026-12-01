@@ -964,6 +964,40 @@ SMRPG_GATE_CALLS = {
     0x7001e23800: (0x97fbc6f0, 0x7001d153c0, 16),
 }
 SMRPG_GATE_ENTRY = 0x7001bfd2f0  # BattleMotion.late_update: str d10, [sp, #-0x50]!
+# The battle's flows: coroutines (MoveNext of the compiler's iterator classes, <>2__current at +0x18 in every one of
+# them, dump.cs) that Unity resumes once per drawn frame, and that move the battle on a "yield return null" at a time:
+# at 180 FPS a third of the console's frame each, and the waits between the actions (the turns' start and end, the
+# enemies' turn, the results) went by a third faster (measured: a round of the Paratroopa battle in 3.0 s against 4.0 s
+# at 60, the same presses). On a frame without a logic step their MoveNext returns true at its entry, with Current null
+# (Unity resumes it on the next frame). Each entry asserts its first instruction word (none of them a branch).
+SMRPG_GATE_FLOWS = {
+    0x7001cdd420: 0xa9bc7bfd,  # BattleManager.<EnemyFlow>d__4
+    0x7001cdd7e0: 0xd10103ff,  # BattleManager.<enemy_action>d__5
+    0x7001cddc00: 0xd10143ff,  # BattleManager.<EscapeFlow>d__6
+    0x7001cdde40: 0xa9be7bfd,  # BattleManager.<EventFlow>d__9
+    0x7001cdf120: 0xa9bc7bfd,  # BattleManager.<LuckyFlow>d__28
+    0x7001cdf7d0: 0xa9be7bfd,  # BattleManager.<UiLuckyEggShuffle>d__31
+    0x7001cdf8e0: 0xa9bd7bfd,  # BattleManager.<UiLuckyEggOpenAndClose>d__32
+    0x7001cdfaa0: 0xd102c3ff,  # BattleManager.<LvupFlow>d__37
+    0x7001cdfc40: 0xd103c3ff,  # BattleManager.<UiLvupFlow>d__39
+    0x7001ce03b0: 0xa9bb7bfd,  # BattleManager.<PcFlow>d__41
+    0x7001ce0af0: 0xd10103ff,  # BattleManager.<pc_action>d__42
+    0x7001ce1060: 0xa9bc7bfd,  # BattleManager.<PostActFlow>d__61
+    0x7001ce12c0: 0xa9bd7bfd,  # BattleManager.<PostTurnFlow>d__64
+    0x7001e20990: 0xa9bd7bfd,  # BattleManager.<PreActFlow>d__65
+    0x7001e20ce0: 0xa9be7bfd,  # BattleManager.<PreTurnFlow>d__66
+    0x7001e20ec0: 0xd102c3ff,  # BattleManager.<ResultFlow>d__67
+    0x7001e22f50: 0xd10143ff,  # BattleManager.<BattleStart>d__116
+    0x7001e23930: 0xa9bd7bfd,  # BattleManager.<turn_end_check>d__117
+    0x7001e23a90: 0xa9bc7bfd,  # BattleManager.<next_turn>d__118
+    0x7001cdc880: 0xd10143ff,  # BattleManager.<AppearAnimation>d__0
+    0x7001e29df0: 0xd10103ff,  # BattleManager.<BattleStart_mb>d__374 (the monster book's battles)
+    0x7001e2b430: 0xd101c3ff,  # BattleManager.<EnemyFlow_mb>d__383
+    0x7001e2ba60: 0xd10103ff,  # BattleManager.<enemy_action_mb>d__384
+    0x7001bf2630: 0xd10143ff,  # BattleEvent.<update>d__66
+    0x7001bf3110: 0xa9bb7bfd,  # BattleEvent.<pc_motion_change_before_event>d__85
+    0x7001bf3ba0: 0xa9bc7bfd,  # BattleEvent.<pc_motion_change_after_event>d__86
+}
 
 
 def _gate_call(gen, a):
@@ -987,5 +1021,17 @@ def _gate_entry(gen, a):
             '  /* %#x: str d10, [sp, #-0x50]! (BattleMotion.late_update: a battle gate) */' % (a, ins.code, a))
 
 
+def _gate_flow(gen, a):
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == SMRPG_GATE_FLOWS[a], hex(w)
+    ins = gen.lift(a)
+    assert ins.kind == 'op', ins.kind
+    return ('{ extern int ov_battle_gate(Cpu *, int, uint64_t); if (!ov_battle_gate(c, 30, %#xull)) '
+            '{ ST64(c->x[0] + 0x18ull, 0ull); c->x[0] = 1; return; } } %s'
+            '  /* %#x: a battle flow\'s MoveNext (a battle gate: on a frame without a step, true with Current null) */'
+            % (a, ins.code, a))
+
+
 SMRPG_PATCHES = {a: _gate_call for a in SMRPG_GATE_CALLS}
 SMRPG_PATCHES[SMRPG_GATE_ENTRY] = _gate_entry
+SMRPG_PATCHES.update({a: _gate_flow for a in SMRPG_GATE_FLOWS})

@@ -1111,23 +1111,36 @@ static void tab_display_smrpg(void) {
     opt_toggle("Show FPS", &g_settings.show_fps, false,
                with_impact(IM_NONE, "Shows the frames per second in the top right corner."));
     {
-        // (SMRPG) 30, 60 and multiples of 60: a battle takes 60 logic steps a second (hle/battle_rate.c), and with a
-        // multiple every step lasts the same number of drawn frames (at 144 they would alternate 2 and 3: a judder).
+        // (SMRPG) multiples of 30 (150 for a 144 Hz display, 180 for a 165 Hz one). Battles have their own: 60, or a
+        // multiple of 60 below ("Battle FPS limit"), so that every logic step lasts the same number of drawn frames.
         // Older values: settings.c.
-        static const char *fl[] = {"30", "60", "120", "180", "240"};
-        static const int flv[] = {30, 60, 120, 180, 240};
+        static const char *fl[] = {"30", "60", "90", "120", "150", "180", "240"};
+        static const int flv[] = {30, 60, 90, 120, 150, 180, 240};
         int fi = 1;
-        for (int i = 0; i < 5; i++) if (flv[i] == g_settings.fps_limit) fi = i;
-        if (opt_choice("FPS limit", &fi, fl, 5, 1, with_impact(IM_FPS,
-                       "How many frames per second the game draws: 60 is what the console does; 120, 180 and 240 are "
-                       "smoother. Battles, minigames and the world map run at 60, as on the console."), false))
+        for (int i = 0; i < 7; i++) if (flv[i] == g_settings.fps_limit) fi = i;
+        if (opt_choice("FPS limit", &fi, fl, 7, 1, with_impact(IM_FPS,
+                       "How many frames per second the game draws: 60 is what the console does; 90 to 240 are "
+                       "smoother (150 suits a 144 Hz display, 180 a 165 Hz one). Battles, minigames and the world map "
+                       "run at 60, as on the console."), false))
             g_settings.fps_limit = flv[fi];
     }
     // (SMRPG) battles at the FPS limit: their logic stays at 60 steps a second and what it moves is drawn between steps;
     // the menus, the events' checks and what follows another object go by step too (hle/battle_rate.c, the gates)
     opt_toggle("Battles above 60 FPS", &g_settings.battles_above_60, false, with_impact(IM_NONE,
-               "Experimental: battles at your FPS limit too, drawn smoothly between the console's 60 steps a second, "
-               "instead of at 60. If anything in a battle looks too fast, turn it off."));
+               "Experimental: battles above 60 too (at the \"Battle FPS limit\" below), drawn smoothly between the "
+               "console's 60 steps a second, instead of at 60. If anything in a battle looks too fast or too slow, "
+               "turn it off."));
+    if (g_settings.battles_above_60) {  // (SMRPG) a multiple of 60: every logic step, the same number of frames
+        static const char *bl[] = {"120", "180", "240"};
+        static const int blv[] = {120, 180, 240};
+        int bi = 0;
+        for (int i = 0; i < 3; i++) if (blv[i] == g_settings.battle_fps_limit) bi = i;
+        if (opt_choice("Battle FPS limit", &bi, bl, 3, 0, with_impact(IM_NONE,
+                       "The frames per second of battles with \"Battles above 60 FPS\": a multiple of 60, so that each "
+                       "of the console's 60 steps a second lasts the same number of frames (120 suits a 144 Hz "
+                       "display, 180 a 165 Hz one)."), false))
+            g_settings.battle_fps_limit = blv[bi];
+    }
     {
         static const char *wide[] = {"On (fill the screen)", "Off (16:9 with bars)"};
         char d[700];
