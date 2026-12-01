@@ -7,9 +7,9 @@
 #     gamelib_entry.c and game_overrides.c; with the game code's options, for x86-64-v3, -v2 and x86-64): the list comes
 #     from clang -MD;
 #   - mingw\lib: MinGW-w64's CRT and libgcc, as in `make`'s link line (game_builder.cpp link_lib);
-#   - python\: Python 3.12 "embeddable" from python.org (its sha256 is pinned), isolated with python312._pth, with capstone,
-#     unicorn and lz4 (the ones in the generator's environment, build/gen-venv) and the generator (tools/gen.py and its
-#     modules and data).
+#   - python\: MSYS2's Python 3.14 (GCC: no Microsoft runtime) with capstone, unicorn and lz4, from the packages pinned in
+#     python_packages.txt, with only what the generator uses, and the generator (tools/gen.py and its modules and data).
+#     builder.dll sets its home and loads it isolated (game_builder.cpp py_load).
 # At the end it checks that a test compilation with only these headers goes well.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -51,18 +51,39 @@ for l in mingw32 moldname mingwex msvcrt pthread advapi32 shell32 user32 kernel3
 cp $GCC_DIR/libgcc.a "$O/mingw/lib/"
 if [ -f $GCC_DIR/libgcc_s.a ]; then cp $GCC_DIR/libgcc_s.a "$O/mingw/lib/"; else cp $U/lib/libgcc_s.a "$O/mingw/lib/"; fi
 
-# 4. the embedded Python (isolated), its packages and the generator
-PYZ=build/sources/python-3.12.10-embed-amd64.zip
-PYSHA=4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3  # (python.org; signed by the PSF)
-[ -f $PYZ ] || { mkdir -p build/sources; curl -fsSL -o $PYZ https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip; }
-echo "$PYSHA  $PYZ" | sha256sum -c --quiet
-build/gen-venv/Scripts/python.exe -I -m zipfile -e $PYZ "$O/python"  # (no unzip: the Python of the generator's environment)
-# (what the generator does not use: network, encryption, databases, python.exe itself)
-rm -f "$O/python/"{python.exe,pythonw.exe,python.cat,python312._pth,_ssl.pyd,_hashlib.pyd,libssl-3.dll,libcrypto-3.dll,_sqlite3.pyd,sqlite3.dll,_msi.pyd,_wmi.pyd,_socket.pyd,_asyncio.pyd,_overlapped.pyd,_uuid.pyd,winsound.pyd}
-cp tools/installer/python312._pth "$O/python/"
-mkdir -p "$O/python/Lib/site-packages" "$O/python/gen/tools/rando" "$O/python/gen/runtime/game_addresses"
-for pk in capstone unicorn lz4; do cp -R build/gen-venv/Lib/site-packages/$pk "$O/python/Lib/site-packages/"; done
-find "$O/python/Lib/site-packages" -name '__pycache__' -prune -exec rm -rf {} +
+# 4. the generator's Python (isolated by builder.dll), its packages and the generator: MSYS2's builds, from the packages
+#    pinned in tools/installer/python_packages.txt (downloaded once into build/sources/msys2-pkgs), not from what MSYS2
+#    has installed. In builder\python: libpython3.14.dll and the DLLs it and the modules load (libgcc_s, winpthreads,
+#    libffi, zlib: MSYS2's installed ones, the versions of third_party_sources.txt: licenses.sh checks them); in
+#    lib\python3.14 the standard library without what the generator doesn't use, the extension modules it imports (seen
+#    with a hook listing each .pyd while it generated main and sdk) and capstone, unicorn (with libunicorn.dll in
+#    unicorn\lib, where its binding looks first) and lz4. Its output is the same, byte for byte, as with python.org's 3.12.
+PK=build/sources/msys2-pkgs
+X=$W/py
+mkdir -p "$PK" "$X"
+while read -r file sha; do
+    case "$file" in ''|'#'*) continue ;; esac
+    [ -f "$PK/$file" ] || curl -fsSL -o "$PK/$file" "https://repo.msys2.org/mingw/ucrt64/$file"
+    echo "$sha  $PK/$file" | sha256sum -c --quiet || { echo "builder: $file is not the pinned one"; exit 1; }
+    tar --zstd -xf "$PK/$file" -C "$X"
+done < tools/installer/python_packages.txt
+PYV=3.14
+XP=$X/ucrt64/lib/python$PYV
+L=$O/python/lib/python$PYV
+mkdir -p "$L/lib-dynload" "$L/site-packages" "$O/python/gen/tools/rando" "$O/python/gen/runtime/game_addresses"
+cp $X/ucrt64/bin/libpython$PYV.dll "$O/python/"
+for d in libgcc_s_seh-1 libwinpthread-1 libffi-8 libz-1; do cp $U/bin/$d.dll "$O/python/"; done
+(cd "$XP" && tar -cf - --exclude=test --exclude=tests --exclude=idlelib --exclude=tkinter --exclude=turtledemo \
+    --exclude=ensurepip --exclude=pydoc_data --exclude=lib2to3 --exclude=__pycache__ --exclude=site-packages \
+    --exclude=lib-dynload --exclude='config-*' --exclude=venv --exclude=sqlite3 --exclude=curses --exclude=dbm .) |
+    tar -xf - -C "$L"
+for m in _bisect _ctypes _json _random _socket _struct binascii math zlib; do
+    cp "$XP"/lib-dynload/$m.cp314-*.pyd "$L/lib-dynload/"
+done
+for pk in capstone unicorn lz4; do cp -R "$XP/site-packages/$pk" "$L/site-packages/"; done
+mkdir -p "$L/site-packages/unicorn/lib"
+cp $X/ucrt64/bin/libunicorn.dll "$L/site-packages/unicorn/lib/"
+find "$O/python" -name '__pycache__' -prune -exec rm -rf {} +
 cp tools/gen.py tools/lifter.py tools/analyze.py tools/nso.py tools/passes.py tools/patches.py tools/simd_c.py \
    tools/game_addresses.py "$O/python/gen/tools/"
 cp tools/rando/patch_variants.json "$O/python/gen/tools/rando/"

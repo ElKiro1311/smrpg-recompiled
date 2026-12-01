@@ -49,11 +49,10 @@ What builds the game code on your PC (builder\, inside the installer's process)
   The MinGW-w64 headers and CRT (MinGW-w64-headers-COPYING.txt, MinGW-w64-runtime-COPYING.txt) and, from GCC, libgcc.a,
   libgcc_s.a, crtbegin.o and crtend.o (GPL 3 with the GCC runtime library exception: GCC-COPYING3.txt,
   GCC-COPYING.RUNTIME.txt), which are linked with the game code.
-  Python 3.12.10 "embeddable" from python.org (PSF license and those of its libraries: Python-LICENSE.txt, which also has
-  the conditions of the Microsoft C runtime that comes with it, vcruntime140.dll and vcruntime140_1.dll), with Capstone
+  Python 3.14.10, MSYS2's build (GCC, with only what the generator uses; PSF license: Python-LICENSE.txt), with Capstone
   5.0.9 (BSD: Capstone-LICENSE.txt), lz4 (the Python bindings, BSD-3: lz4-LICENSE.txt; the LZ4 library inside them, BSD-2:
-  LZ4-library-BSD-2.txt) and Unicorn 2.1.4 (GPL 2: Unicorn-GPL-2.0.txt). The generator's code is in builder\python\gen,
-  as it is.
+  LZ4-library-BSD-2.txt) and Unicorn 2.1.4 (GPL 2: Unicorn-GPL-2.0.txt), also MSYS2's builds. The generator's code is in
+  builder\python\gen, as it is.
   Inside the installer: zstd (BSD, zstd-LICENSE.txt).
 
 Source code
@@ -61,13 +60,13 @@ Source code
   code of everything that runs in that process goes with it, and so does that of the LGPL/GPL libraries next to
   smrpg-recomp.exe. SOURCES.txt says where each one is, with its sha256:
   - in sources\: the installer and its builder (installer-source.zip, with the Makefile that builds them), Unicorn,
-    Capstone and lz4 (their source packages on PyPI) and FFmpeg;
+    Capstone and lz4 (MSYS2's source packages) and FFmpeg;
   - attached to this version's GitHub release, next to the installer: LLVM/clang/lld, GCC's runtime, the MinGW-w64 CRT,
-    headers and winpthreads, libiconv, libffi, libxml2, zlib and zstd (MSYS2's source packages, with their patches and
-    build recipes), and Python 3.12.10 with the libraries of its Windows build (bzip2, libffi, xz, zlib);
+    headers and winpthreads, libiconv, libffi, libxml2, zlib, zstd and Python 3.14.10 (MSYS2's source packages, with
+    their patches and build recipes);
   - SDL3, Opus, shaderc, glslang and SPIRV-Tools have permissive licenses: SOURCES.txt has the addresses of their MSYS2
     source packages.
-  Microsoft's vcruntime140.dll and vcruntime140_1.dll, which come with Python, are the only parts without source code.
+  Every part of it has its source code: nothing in it comes only as a binary.
 
 Fonts
   Baloo 2 (SIL Open Font License, Baloo2-OFL.txt), BIZ UDPGothic (SIL Open Font License, BIZUDPGothic-OFL.txt),

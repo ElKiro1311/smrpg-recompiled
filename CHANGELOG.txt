@@ -11,7 +11,7 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
-0.57.0-beta (2026-12-01) - "Battles above 60 FPS" (experimental): battles at the FPS limit without running fast
+0.57.0-beta (2026-12-01) - "Battles above 60 FPS" (experimental); the installer's Python, all of it with source code
   1. A new setting, Video > "Battles above 60 FPS" (off by default: battles at 60, as in 0.56.2): battles at the FPS
      limit again, their logic at the console's 60 steps a second and what it moves drawn between steps (as 0.55.0
      did), and now also what of a battle the game runs once per drawn frame goes by logic step, through three gates
@@ -28,11 +28,23 @@ Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 2
      eleven calls to those two functions are wrapped in the gates, and BattleMotion.late_update returns at its entry on
      frames without a step. Each site asserts its instruction word. Updating builds the game code again, all of it
      (the generated code changed): 11.5 minutes on a Ryzen 7 9800X3D, 10 to 20 on most PCs.
+  3. The generator's Python in the installer is MSYS2's (Python 3.14.10 built with GCC, with Capstone 5.0.9, Unicorn
+     2.1.4 and lz4 4.4.5, also MSYS2's builds) instead of python.org's "embeddable" 3.12.10: that one came with
+     Microsoft's C runtime (vcruntime140.dll, vcruntime140_1.dll), the only parts of the installer - a GPL 2 program,
+     Unicorn runs in it - without source code. Now every part has it: Python's source package is attached to the
+     release, Unicorn's, Capstone's and lz4's (MSYS2's) go in licenses\sources (instead of PyPI's), and SOURCES.txt no
+     longer has the exception. tools/installer/python_packages.txt pins the packages by sha256 (checked against MSYS2's
+     signatures); toolchain.sh takes from them only what the generator uses (builder\python: 48 MB instead of 79);
+     builder.dll loads libpython3.14.dll with its home set, isolated as before, with the DLLs its modules need loaded
+     first, and writes no .pyc into the installation. The generated code is the same, byte for byte (main: 871 files,
+     sdk: 184, against the 3.12 one). Updating removes python.org's files from builder\python (176 in a test).
   Tested at 180 FPS with the setting on (Mushroom Way's battle): the menus ran on 557 frames and were skipped on 1106
   (one frame in three, 60 a second), the late update the same, the battle won with presses through the gated menus, the
   logic at 59.2 steps a second; the same battle without the gates took the same logic steps. Battles drawn between
   steps as cleanly ([interp]: 0 changed between steps, 0 lost; 6 jumps against 8 without the gates). At 60 Hz the gates
   do nothing (0 calls). LARECOMP_BATTLE_GATES picks the gates (0: none); LARECOMP_BATTLE_60 overrides the setting.
+  The installer from scratch with the new Python (no MSYS2 on the PATH: none of its DLLs loaded from C:\msys64, none of
+  Microsoft's): 19 min 23 s, the game starts; updating a 0.57.0 with the old Python: 3 s, 176 files removed.
 
 0.56.2-beta (2026-12-01) - Battles at 60 FPS as on the console; frame generation off with Mirillis Action! instead of a crash
   1. Battles (issue #5): the vsync ticks at 60 Hz while a battle lasts, as on the console, when the FPS limit is higher,

@@ -59,33 +59,33 @@ cp $U/llvm/LICENSE "$D/LLVM-LICENSE.txt"      # (LLVM, clang and lld: Apache 2.0
 cp $U/libffi/LICENSE "$D/libffi-LICENSE.txt"
 cp $U/libxml2/COPYING "$D/libxml2-COPYING.txt"
 cp $U/zlib/LICENSE "$D/zlib-LICENSE.txt"
-# the generator: the embedded Python, Capstone, lz4, Unicorn (all of them in the installer's process: the source code of
-# the three packages, PyPI's sdists checked by their sha256, goes in licenses/sources; Python's is attached to the release)
-PYVER=3.12.10
-build/gen-venv/Scripts/python.exe -I -c "import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read('LICENSE.txt'))" \
-    build/sources/python-$PYVER-embed-amd64.zip > "$D/Python-LICENSE.txt"
-cp $VENV/capstone-5.0.9.dist-info/LICENSE.TXT "$D/Capstone-LICENSE.txt"
-C=build/sources/capstone-5.0.9.tar.gz
-CSHA=0429af292ddc604d3c9344696807e281d5e728db029f00e6a4ea9e3bff1aac9e  # (pypi.org/pypi/capstone/5.0.9/json, the sdist)
-[ -f $C ] || { mkdir -p build/sources; curl -fsSL -o $C https://files.pythonhosted.org/packages/source/c/capstone/capstone-5.0.9.tar.gz; }
-echo "$CSHA  $C" | sha256sum -c --quiet
-cp $C "$D/sources/"  # (with the C code of its library, capstone.dll)
-cp "$(ls $VENV/lz4-4.4.5.dist-info/licenses/* | head -1)" "$D/lz4-LICENSE.txt"
-# (the one above is that of the Python bindings; the LZ4 library in C inside them is BSD-2: its notice, from its source
-# code)
+# the generator: MSYS2's Python with Capstone, lz4 and Unicorn (all of them in the installer's process), from the packages
+# of python_packages.txt (toolchain.sh unpacked them into build/builder-work/py): their license texts; the source packages
+# of the three, checked by their sha256 (and against MSYS2's signature when added), go in licenses/sources; Python's is
+# attached to the release (third_party_sources.txt)
+PYVER=3.14.10
+XL=build/builder-work/py/ucrt64/share/licenses
+cp $XL/python3.14/LICENSE "$D/Python-LICENSE.txt"
+cp $XL/python-capstone/LICENSE.TXT "$D/Capstone-LICENSE.txt"
+cp $XL/python-lz4/LICENSE "$D/lz4-LICENSE.txt"
+cp $XL/unicorn/COPYING "$D/Unicorn-GPL-2.0.txt"
+# (lz4-LICENSE.txt is that of the Python bindings; the LZ4 library in C inside them is BSD-2: its notice, from the bindings'
+# source code on PyPI - the same 4.4.5 that MSYS2's source package builds -, checked by its sha256)
 L4=build/sources/lz4-4.4.5.tar.gz
 L4SHA=5f0b9e53c1e82e88c10d7c180069363980136b9d7a8306c4dca4f760d60c39f0
 [ -f $L4 ] || { mkdir -p build/sources; curl -fsSL -o $L4 https://files.pythonhosted.org/packages/source/l/lz4/lz4-4.4.5.tar.gz; }
 echo "$L4SHA  $L4" | sha256sum -c --quiet
 tar -xzOf $L4 lz4-4.4.5/lz4libs/lz4.h | awk 'NR==1,/\*\//' > "$D/LZ4-library-BSD-2.txt"
-cp $L4 "$D/sources/"
-S=build/sources/unicorn-2.1.4.tar.gz
-SHA=00567a70e323f749b419cd86bee4f9115beab7ebba32194581c090cbb7c59cff  # (pypi.org/pypi/unicorn/2.1.4/json, the sdist)
-[ -f $S ] || { mkdir -p build/sources; curl -fsSL -o $S \
-    https://files.pythonhosted.org/packages/b2/1b/b4248aa8422e86de690cf8e85cf8feae4c33405a097d1ebe71570bdaa6f5/unicorn-2.1.4.tar.gz; }
-echo "$SHA  $S" | sha256sum -c --quiet
-cp $S "$D/sources/"
-tar -xzOf $S unicorn-2.1.4/src/qemu/COPYING > "$D/Unicorn-GPL-2.0.txt"
+while read -r name sha; do
+    f=build/sources/third-party/$name
+    [ -f $f ] || { mkdir -p build/sources/third-party; curl -fsSL -o $f https://repo.msys2.org/mingw/sources/$name; }
+    echo "$sha  $f" | sha256sum -c --quiet || { echo "licenses: $name is not the pinned one"; exit 1; }
+    cp $f "$D/sources/"
+done <<'LIST'
+mingw-w64-unicorn-2.1.4-5.src.tar.zst 6e7073d4b886f7132993055d11fde8d8d1f131cb72191aca7193b2381c840991
+mingw-w64-capstone-5.0.9-1.src.tar.zst adbb8f9cfef2b5f5eb65493a9de5eb2be9b6627b36c433ac1f82076357a9e938
+mingw-w64-python-lz4-4.4.5-3.src.tar.zst f276f1ea4d2dc26fac220c3e70eab778e5b48e8fb7d45338ec5d0f68016a870f
+LIST
 # the installer and its builder (Unicorn is loaded into their process): their sources
 build/gen-venv/Scripts/python.exe -I - "$(cygpath -w "$D/sources/installer-source.zip")" <<'EOF'
 import glob, sys, zipfile
@@ -95,7 +95,7 @@ with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
     for f in fs:
         z.write(f, 'installer-source/' + f.replace('\\', '/'))
 EOF
-INSIDE="installer-source.zip unicorn-2.1.4.tar.gz capstone-5.0.9.tar.gz lz4-4.4.5.tar.gz ffmpeg-9.0.2.tar.xz"
+INSIDE="installer-source.zip mingw-w64-unicorn-2.1.4-5.src.tar.zst mingw-w64-capstone-5.0.9-1.src.tar.zst mingw-w64-python-lz4-4.4.5-3.src.tar.zst ffmpeg-9.0.2.tar.xz"
 [ "$(ls "$D/sources" | sort | tr '\n' ' ')" = "$(echo $INSIDE | tr ' ' '\n' | sort | tr '\n' ' ')" ] || \
     { echo "licenses: sources/ should have exactly: $INSIDE"; exit 1; }
 
@@ -113,7 +113,7 @@ pkg_base() {  # <pacman database folder> -> <base>-<version>, the name of its so
 declare -A OWNER ATTACH LINK
 while IFS=: read -r f path; do OWNER[${path##*/}]=${f%/files}; done \
     < <(grep -H '^ucrt64/bin/[^/]*\.dll$' /var/lib/pacman/local/mingw-w64-ucrt-x86_64-*/files)
-for dll in "$1"/*.dll "$1"/builder/*.dll; do
+for dll in "$1"/*.dll "$1"/builder/*.dll "$1"/builder/python/*.dll; do  # (python\: libpython3.14 and its DLLs)
     n=${dll##*/}
     # (not MSYS2's: FFmpeg, AMD's, lsfg, builder.dll. The shell opens the files: a cmp from outside MSYS2, Git's, may come
     # first in the PATH and not see /ucrt64)
@@ -137,9 +137,11 @@ for b in $(awk '/^mingw-w64-/ {sub(/\.src\.tar\.zst$/, "", $1); print $1}' $M); 
     [ -n "${ATTACH[$b]:-}" ] || { echo "licenses: $M has $b, which nothing that is distributed comes from (another" \
         "version installed?)"; exit 1; }
 done
-grep -q "^Python-$PYVER\.tar\.xz " $M || { echo "licenses: Python $PYVER's source is not in $M"; exit 1; }
-# (in builder\python, besides the .pyd files of Python's own build: only these DLLs, whose source is accounted for)
-extra=$(cd "$1/builder/python" && ls *.dll | grep -vxE 'python3\.dll|python312\.dll|libffi-8\.dll|vcruntime140(_1)?\.dll' || true)
+grep -q "^mingw-w64-python-$PYVER-" $M || { echo "licenses: Python $PYVER's source is not in $M"; exit 1; }
+# (in builder\python: only these DLLs and extension modules, whose source is accounted for: the MSYS2 ones above, Python's
+# (its source package, attached), Unicorn's and Capstone's (theirs, in sources\) and lz4's (its own, in sources\))
+extra=$(cd "$1/builder/python" && find . -iname '*.dll' -o -iname '*.pyd' | sed 's|^\./||' | grep -vxE \
+    'lib(python3\.14|gcc_s_seh-1|winpthread-1|ffi-8|z-1)\.dll|lib/python3\.14/lib-dynload/[_a-z]+\.cp314-mingw_x86_64_ucrt_gnu\.pyd|lib/python3\.14/site-packages/unicorn/lib/libunicorn\.dll|lib/python3\.14/site-packages/capstone/lib/libcapstone\.dll|lib/python3\.14/site-packages/lz4/(block/_block|frame/_frame|_version)\.cp314-mingw_x86_64_ucrt_gnu\.pyd' || true)
 [ -z "$extra" ] || { echo "licenses: unexpected in builder\\python: $extra (where is its source code?)"; exit 1; }
 REL=https://github.com/ElKiro1311/smrpg-recompiled/releases/tag/${APP_VER:?APP_VER (the version) is needed}
 {
@@ -153,9 +155,10 @@ REL=https://github.com/ElKiro1311/smrpg-recompiled/releases/tag/${APP_VER:?APP_V
     echo "In this folder (sources\\):"
     echo "  installer-source.zip   the installer and its builder (builder.dll), with the Makefile and the scripts that"
     echo "                         build them (the code of the whole port is the release's \"Source code\")"
-    echo "  unicorn-2.1.4.tar.gz   Unicorn 2.1.4  } builder\\python\\Lib\\site-packages: PyPI's source packages, with the"
-    echo "  capstone-5.0.9.tar.gz  Capstone 5.0.9 } C code of unicorn.dll, capstone.dll and of the LZ4 library"
-    echo "  lz4-4.4.5.tar.gz       lz4 4.4.5      }"
+    echo "  mingw-w64-unicorn-2.1.4-5.src.tar.zst     Unicorn 2.1.4 (libunicorn.dll and its Python bindings)"
+    echo "  mingw-w64-capstone-5.0.9-1.src.tar.zst    Capstone 5.0.9 (libcapstone.dll and its Python bindings)"
+    echo "  mingw-w64-python-lz4-4.4.5-3.src.tar.zst  lz4 4.4.5 (the Python bindings, with the LZ4 library)"
+    echo "    (in builder\\python\\lib\\python3.14\\site-packages: MSYS2's source packages, with its patches and recipes)"
     echo "  ffmpeg-9.0.2.tar.xz    FFmpeg 9.0.2 (avcodec, avformat, avutil and swscale, next to smrpg-recomp.exe; LGPL)"
     echo "The generator's code is in builder\\python\\gen, as it is."
     echo
@@ -170,12 +173,8 @@ REL=https://github.com/ElKiro1311/smrpg-recompiled/releases/tag/${APP_VER:?APP_V
     done < $M
     echo "  (MSYS2's are its source packages: the upstream code with MSYS2's patches and build recipe.)"
     echo
-    echo "Not available as source code: vcruntime140.dll and vcruntime140_1.dll in builder\\python, the runtime of"
-    echo "Microsoft's C compiler that Python's Windows build comes with (Microsoft's redistributable files, under the"
-    echo "conditions at the end of Python-LICENSE.txt)."
-    echo
     echo "Permissive licenses, only next to smrpg-recomp.exe (no source code has to go with them): their MSYS2 source"
     echo "packages are"
     for b in $(printf '%s\n' "${!LINK[@]}" | sort); do echo "  https://repo.msys2.org/mingw/sources/$b.src.tar.zst"; done
 } > "$D/SOURCES.txt"
-echo "licenses: $(ls "$D" | wc -l) files, sources: $(ls "$D/sources" | tr '\n' ' '), $(grep -c '^mingw-w64-\|^Python-\|^cpython-' $M) attached"
+echo "licenses: $(ls "$D" | wc -l) files, sources: $(ls "$D/sources" | tr '\n' ' '), $(grep -c '^mingw-w64-' $M) attached"

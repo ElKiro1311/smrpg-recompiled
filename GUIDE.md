@@ -42,8 +42,9 @@ To build the installer (from MSYS2 UCRT64, after `tools/setup_windows.ps1`):
   they stay out, as in the public releases;
 - `build/lsfg/windows/lsfg.dll`: the code of [lsfg-vk-android](https://github.com/GameNative/lsfg-vk-android) (release
   branch, commit 437208a, with its submodules) in `../deps/src/lsfg-vk-android`, and `sh tools/lsfg/build.sh windows`;
-- and `make installer`, which makes `build/gen-venv` with `py -3.12` (python.org's Python 3.12) and downloads and checks
-  the "embeddable" Python.
+- and `make installer`, which makes `build/gen-venv` with `py -3.12` (python.org's Python 3.12, for the build's own
+  tools) and downloads and checks the MSYS2 packages of the Python that goes in the installer (3.14, with Capstone,
+  Unicorn and lz4: `tools/installer/python_packages.txt`).
 
 Testing the builder on its own: `tools/installer/test_builder.c`. Tests without a window:
 `installer.exe --game G --dest D [--no-shortcuts] --auto --hidden` (exit code 0 = fine), `--copy-only`,

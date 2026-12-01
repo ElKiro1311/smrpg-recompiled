@@ -1,0 +1,11 @@
+# The generator's Python in builder\python (tools/installer/toolchain.sh, step 4): MSYS2 UCRT64's builds (GCC, no Microsoft
+# runtime), taken from these packages, not from what MSYS2 has installed: pinned by sha256 (checked against MSYS2's
+# signature when added: usr/share/pacman/keyrings/msys2.gpg). Their source packages are in third_party_sources.txt (Python)
+# and in licenses.sh (Unicorn, Capstone, lz4: inside the installer). Another version: new lines here, checked the same
+# way, and its source packages.
+# <file> <sha256>  (from https://repo.msys2.org/mingw/ucrt64/)
+mingw-w64-ucrt-x86_64-python-3.14.10-3-any.pkg.tar.zst 2f9ac1d712067ee7a98823dda968458a1a1319702c717948e3de15847c7a84d4
+mingw-w64-ucrt-x86_64-python-capstone-5.0.9-1-any.pkg.tar.zst 79eccb1554953928cdeaeaa1549c3a932f91984046d32cfe1cccdbd475638557
+mingw-w64-ucrt-x86_64-python-unicorn-2.1.4-5-any.pkg.tar.zst d2f3e17ba099c2674a0eb354554979885f3bfeab688ceeb9bb4a8a9a1830ead6
+mingw-w64-ucrt-x86_64-unicorn-2.1.4-5-any.pkg.tar.zst 161296f12ae2e9b87221f8d94bc34b0044f3e8fd7e85da44d1e2eac8d30dd898
+mingw-w64-ucrt-x86_64-python-lz4-4.4.5-3-any.pkg.tar.zst 65c88ef32977f17d8b53ceb59f1950184de664ddff2c5cb6e5cbe48a38b2fc81

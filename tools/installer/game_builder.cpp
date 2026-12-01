@@ -2,9 +2,9 @@
 // (tools/installer/installer.c), with no child processes (before: smrpg-recomp.exe --build-game, the frozen generator
 // and one zig per file, 30 processes at the same time; now everything inside a single process, with no child
 // processes):
-//   1. LAS Recomp's generator (gen.py) in an embedded Python (python312.dll from python.org's "embeddable"
-//      distribution, isolated by its python312._pth: it looks at neither the PC's Python nor its variables), on one
-//      thread: exefs\sdk and exefs\main to C, like `make gen`;
+//   1. LAS Recomp's generator (gen.py) in an embedded Python (MSYS2's libpython3.14.dll, built with GCC, with its home
+//      set here and isolated: it looks at neither the PC's Python nor its variables), on one thread: exefs\sdk and
+//      exefs\main to C, like `make gen`;
 //   2. clang as a library (MSYS2's libclang-cpp and libLLVM: the same tools and the same -cc1 line as `make`) compiles
 //      each chunk of C in a thread pool, as the generator writes them;
 //   3. lld as a library (its MinGW driver, `make`'s link line) links lasgame.dll against smrpg-recomp.exe's import
@@ -411,11 +411,19 @@ struct Py {
 Py g_py;
 std::mutex g_py_lock;
 
+// MSYS2's Python (builder\python, tools/installer/toolchain.sh): libpython3.14.dll. Its extension modules (lib-dynload)
+// and libunicorn.dll find their DLLs (libffi, zlib, libgcc_s, winpthreads) by the standard search, which doesn't look in
+// their folders but does reuse a module already loaded by that name: they are loaded first, from builder\python.
 bool py_load(const std::wstring &dir, std::string &err) {
     std::lock_guard<std::mutex> g(g_py_lock);
     if (g_py.dll) return true;
-    HMODULE h = LoadLibraryExW((dir + L"\\python312.dll").c_str(), NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-    if (!h) { err = TR("python312.dll could not be loaded (error ") + std::to_string(GetLastError()) + ")"; return false; }
+    for (const wchar_t *d : {L"libgcc_s_seh-1.dll", L"libwinpthread-1.dll", L"libffi-8.dll", L"libz-1.dll"})
+        if (!LoadLibraryExW((dir + L"\\" + d).c_str(), NULL, LOAD_WITH_ALTERED_SEARCH_PATH)) {
+            err = u8(d) + TR(" could not be loaded (error ") + std::to_string(GetLastError()) + ")";
+            return false;
+        }
+    HMODULE h = LoadLibraryExW((dir + L"\\libpython3.14.dll").c_str(), NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!h) { err = TR("libpython3.14.dll could not be loaded (error ") + std::to_string(GetLastError()) + ")"; return false; }
 #define PYF(f, n) g_py.f = (decltype(g_py.f))(void *)GetProcAddress(h, n)
     PYF(IsInitialized, "Py_IsInitialized");
     PYF(InitializeEx, "Py_InitializeEx");
@@ -425,14 +433,23 @@ bool py_load(const std::wstring &dir, std::string &err) {
     PYF(RunSimpleString, "PyRun_SimpleString");
 #undef PYF
     if (!g_py.IsInitialized || !g_py.InitializeEx || !g_py.SaveThread || !g_py.GILEnsure || !g_py.GILRelease || !g_py.RunSimpleString) {
-        err = TR("python312.dll lacks the expected API");
+        err = TR("libpython3.14.dll lacks the expected API");
         return false;
     }
     g_py.dll = h;
     if (!g_py.IsInitialized()) {
-        // (isolated from the PC's variables too (PYTHONUTF8, PYTHONMALLOC...): python312._pth sets the paths, but those
-        // are read earlier; 3.12's global flags turn it all off, like python -I -E -s)
-        for (const char *flag : {"Py_IgnoreEnvironmentFlag", "Py_IsolatedFlag", "Py_NoUserSiteDirectory"})
+        // its home: builder\python (the DLL knows only MSYS2's prefix, where it was built: without this its standard
+        // library is not found and it aborts). Isolated from the PC (PYTHONHOME, PYTHONPATH, PYTHONUTF8...) and from
+        // the user's site packages, like python -I -E -s, and no .pyc written into the installation. These are 3.14's
+        // (deprecated, still read by its initialization: Python/initconfig.c), as is Py_SetPythonHome; the version is
+        // pinned (python_packages.txt).
+        typedef void (*SetHomeFn)(const wchar_t *);
+        static std::wstring home;
+        home = dir;
+        if (SetHomeFn sh = (SetHomeFn)(void *)GetProcAddress(h, "Py_SetPythonHome")) sh(home.c_str());
+        else { err = TR("libpython3.14.dll lacks the expected API"); return false; }
+        for (const char *flag : {"Py_IgnoreEnvironmentFlag", "Py_IsolatedFlag", "Py_NoUserSiteDirectory",
+                                 "Py_DontWriteBytecodeFlag"})
             if (int *f = (int *)(void *)GetProcAddress(h, flag)) *f = 1;
         g_py.InitializeEx(0);  // (no signal handlers: it is a library inside the installer)
         g_py.SaveThread();     // (releases the GIL: each run takes it with PyGILState_Ensure, from any thread)
@@ -455,6 +472,9 @@ int py_gen(const Paths &P, const char *name, const char *base, const std::wstrin
     DeleteFileW(lp(rc).c_str());
     std::string code =
         "import sys, runpy\n"
+        "_gt = " + pystr(P.py + L"\\gen\\tools") + "\n"
+        "if _gt not in sys.path:\n"
+        "    sys.path.insert(0, _gt)\n"
         "for _m in ('gen', 'lifter', 'analyze', 'nso', 'passes', 'patches', 'simd_c', 'game_addresses'):\n"
         "    sys.modules.pop(_m, None)\n"
         "sys.argv = ['gen.py', '" + std::string(name) + "', " + pystr(nso) + ", '" + base + "', " + pystr(out) +
@@ -769,9 +789,10 @@ extern "C" __declspec(dllexport) int build_game_code(const wchar_t *dest, int jo
     char bid[17];
     for (int i = 0; i < 8; i++) snprintf(bid + 2 * i, 3, "%02x", (unsigned char)nso[0x40 + i]);
     std::string full_id = std::string(GAMELIB_ID) + "-" + bid;
-    // (with python312.zip missing or damaged, Python does not start and calls abort: checked beforehand)
-    for (const std::wstring &f : {P.py + L"\\python312.dll", P.py + L"\\python312.zip", P.py + L"\\python312._pth",
-                                  P.py + L"\\vcruntime140.dll", P.py + L"\\gen\\tools\\gen.py", P.res_inc + L"\\stdint.h",
+    // (without its standard library Python does not start and calls abort: checked beforehand)
+    for (const std::wstring &f : {P.py + L"\\libpython3.14.dll", P.py + L"\\lib\\python3.14\\encodings\\__init__.py",
+                                  P.py + L"\\lib\\python3.14\\site-packages\\unicorn\\lib\\libunicorn.dll",
+                                  P.py + L"\\gen\\tools\\gen.py", P.res_inc + L"\\stdint.h",
                                   P.mingw_inc + L"\\stdio.h", P.mingw_lib + L"\\dllcrt2.o", P.src + L"\\cpu.h",
                                   P.src + L"\\gamelib_entry.c", P.src + L"\\game_overrides.c", P.implib})
         if (!exists(f) || !file_bytes(f)) return fail(why, why_cap, TR("missing: ") + u8(f) + TR(": run the installer again"));

@@ -755,6 +755,51 @@ static void rename_old(const wchar_t *dest, const wchar_t *old, const wchar_t *n
     if (GetFileAttributesW(b) != INVALID_FILE_ATTRIBUTES) return;
     logf_("renamed %s to %s: %s", u8(old), u8(now), MoveFileW(a, b) ? "yes" : "no");
 }
+// Up to 0.56: the generator's Python in builder\python was python.org's "embeddable" one (3.12, with Microsoft's runtime);
+// since 0.57.0 it is MSYS2's (lib\python3.14). What was there of the old one goes: its files at the top (only these
+// names; libffi-8.dll stays, the new one has it too) and the packages it had in Lib\site-packages (that folder only, its
+// files and folders; never through a link).
+static void remove_tree(const wchar_t *dir, int *n) {
+    wchar_t pat[1300];
+    swprintf(pat, 1300, L"%ls\\*", dir);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+            wchar_t p[1300];
+            swprintf(p, 1300, L"%ls\\%ls", dir, fd.cFileName);
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(p, n);
+            else {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(p, fd.dwFileAttributes & ~FILE_ATTRIBUTE_READONLY);
+                if (DeleteFileW(p)) (*n)++;
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(dir);
+}
+static void remove_old_python(const wchar_t *dest) {
+    static const wchar_t *const top[] = {
+        L"python312.dll", L"python3.dll", L"python312.zip", L"python312._pth", L"vcruntime140.dll", L"vcruntime140_1.dll",
+        L"LICENSE.txt", L"_bz2.pyd", L"_ctypes.pyd", L"_decimal.pyd", L"_elementtree.pyd", L"_lzma.pyd",
+        L"_multiprocessing.pyd", L"_queue.pyd", L"_zoneinfo.pyd", L"pyexpat.pyd", L"select.pyd", L"unicodedata.pyd"};
+    wchar_t py[1300], p[1300];
+    swprintf(py, 1300, L"%ls\\builder\\python", dest);
+    DWORD a = GetFileAttributesW(py);
+    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT) || under_link(dest, py)) return;
+    int n = 0;
+    for (size_t i = 0; i < sizeof top / sizeof *top; i++) {
+        swprintf(p, 1300, L"%ls\\%ls", py, top[i]);
+        if (DeleteFileW(p)) n++;
+    }
+    swprintf(p, 1300, L"%ls\\Lib\\site-packages", py);
+    a = GetFileAttributesW(p);
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT)) remove_tree(p, &n);
+    if (n) logf_("the generator's old Python (python.org's, up to 0.56): %d files removed", n);
+}
+
 static void rename_old_parts(const wchar_t *dest) {
     static const wchar_t *const gone[] = {L"builder\\construir.dll", L"licenses\\LEEME-LICENCIAS.txt", L"licenses\\MSYS2-fuentes.txt",
                                           L"licenses\\LZ4-biblioteca-BSD-2.txt", L"licenses\\sources\\instalador-fuente.zip",
@@ -770,6 +815,7 @@ static void rename_old_parts(const wchar_t *dest) {
         swprintf(p, 1300, L"%ls\\%ls", dest, gone[i]);
         DeleteFileW(p);
     }
+    remove_old_python(dest);
 }
 
 static bool install_payload(const wchar_t *dest, double f0, double f1) {

@@ -222,7 +222,8 @@ test it and what is known about the game.
   inside MirillisActionVulkanLayer.dll while AMD's swapchain was made).
 - **0.57.0-beta:** Video > "Battles above 60 FPS" (experimental, off): battles at the FPS limit with the menus, the
   events' check and what follows another object gated to the logic's steps (generator patches, tools/patches.py
-  SMRPG_PATCHES; hle/battle_rate.c and tools/game_overrides.c ov_battle_gate).
+  SMRPG_PATCHES; hle/battle_rate.c and tools/game_overrides.c ov_battle_gate). The installer's Python is MSYS2's 3.14
+  (tools/installer/python_packages.txt): no Microsoft runtime, every part of the installer with its source code.
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

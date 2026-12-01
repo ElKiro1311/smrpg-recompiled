@@ -41,8 +41,9 @@ Para construir el instalador (desde MSYS2 UCRT64, después de `tools/setup_windo
   (`third_party/nvidia-streamline/README.txt`); por defecto se quedan fuera, como en las releases públicas;
 - `build/lsfg/windows/lsfg.dll`: el código de [lsfg-vk-android](https://github.com/GameNative/lsfg-vk-android) (rama
   release, commit 437208a, con sus submódulos) en `../deps/src/lsfg-vk-android` y `sh tools/lsfg/build.sh windows`;
-- y `make installer`, que crea `build/gen-venv` con `py -3.12` (el Python 3.12 de python.org) y descarga y comprueba
-  el Python «embeddable».
+- y `make installer`, que crea `build/gen-venv` con `py -3.12` (el Python 3.12 de python.org, para las herramientas
+  de la propia compilación) y descarga y comprueba los paquetes de MSYS2 del Python que va en el instalador (3.14, con
+  Capstone, Unicorn y lz4: `tools/installer/python_packages.txt`).
 
 Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin ventana:
 `installer.exe --game J --dest D [--no-shortcuts] --auto --hidden` (código 0 = bien), `--copy-only`,
