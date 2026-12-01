@@ -86,7 +86,7 @@
       "id": "fps_limit",
       "label": "FPS limit",
       "group": "Display",
-      "help": "60 is the console's rate; 120, 180 and 240 are smoother. Battles keep the console's pace at any of them.",
+      "help": "60 is the console's rate; 120, 180 and 240 are smoother. Battles keep the console's pace at any of them; minigames and the world map run at 60.",
       "choices": [
         { "label": "30", "set": { "fps_limit": "30" } },
         { "label": "60", "set": { "fps_limit": "60" } },

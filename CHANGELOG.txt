@@ -11,6 +11,29 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.55.1-beta (2026-12-01) - The minigames and the world map at the console's speed above 60 FPS
+  1. Above 60 FPS several minigames ran too fast, like the battles before 0.54.0 (issue #5): outside battles the game
+     mostly goes by time (Unity's deltaTime, or the field's own step, FieldSystem.SetDeltaTime: mode 0, deltaTime x 60
+     - "[field]" logs its mode), but no method of the Midas River raft ride (WineRiver*: WineRiverPlayerController.
+     PlayerMove moves with CharacterController.Move and Transform.Translate by fixed amounts), of its waterfall
+     (WaterFall*), of the Yoshi race's Yoshi (YoshiRace.YoshiController), of the barrel games (BarrelThrowMain,
+     EventBarrelCounting / EventBarrelThrow) or of parts of Booster Hill (BuckySlopeBeetle*, its camera, its clouds)
+     reads either - checked over all of their methods in the generated code - and the world map walks Mario between its
+     points by counting frames (WorldMap.<Move>: a counter + 1 per frame against 15 and 20). At 180 FPS all of it ran
+     three times as fast. Now, while a minigame runs, the vsync ticks at 60 Hz as on the console, whatever the FPS limit
+     (runtime/hle/minigame_rate.c, hle/vi.c): the game keeps the running one in MiniGameController.Instance (the field
+     script's ProcessScriptCommand(type, 0) creates it - 0-1 the waterfall, 10-11 the raft ride, 60-100 Booster Hill,
+     350 the quiz, 400 an Axem Rangers event, 500 the world map, among others - and (type, 1) or type 9 clear it), which
+     tools/game_overrides.c reads every frame. Frame generation still multiplies what is drawn (120 with x2), and
+     Lossless Scaling's stops while a minigame lasts if 60 real frames don't fit (as in battle: vk_lsfg.c battle_slow).
+     A safety net: an Instance nothing has updated for 30 s (ScriptCommandClass.cmd_update_mini_game, the script's
+     per-frame call, now also noted) no longer holds the vsync at 60 Hz. LARECOMP_MINIGAME_60=0: as before. Tested at
+     180 FPS on an RX 9070 XT: on the world map (respawned there) 60 Hz, and entering Mario's Pad from it back to 180;
+     a minigame created by a test hook (LARECOMP_MINIGAME_TEST="<frame>:<type>,<frame>": the quiz) 60 Hz until it
+     ended, and back to 180 Hz on its own 30 s after with nothing updating it; battles at 180 as in 0.55.0 (59.2 steps
+     a second, drawn between steps). The minigames themselves could not be reached from the test saves: what they do at
+     60 Hz is what they do on the console.
+
 0.55.0-beta (2026-12-01) - Smooth battle motion above 60 FPS; sharper shadows
   1. Battles move smoothly above 60 FPS: what the battle logic places 60 times a second - the characters along their
      paths, the effects, their afterimages and the camera - moved only on the frames with a logic step (at 180 FPS in

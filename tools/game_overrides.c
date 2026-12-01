@@ -854,9 +854,71 @@ static void shadow_tick(Cpu *c) {
     }
 }
 
+// ---------------------------------------------------------------- minigames at 60 FPS (runtime/hle/minigame_rate.c)
+// MiniGameController.Instance (its static fields +0x0), set while a minigame runs: MiniGameController.
+// ProcessScriptCommand (main 0x70020ab650) stores what MiniGameInitializer.CreateInstance made for the type (0-1 the
+// Midas River waterfall, 10-11 its raft ride, 60-100 Booster Hill, 350 the quiz, ...) and clears it after Terminate.
+// Its class through the TypeInfo variable at 0x7003a648a8, as that function reads it - only once its metadata is set
+// up (its flag at 0x7003cb9139, or UpdateController's at 0x7003cb913a: before that the variable holds a token, and no
+// minigame has run). LARECOMP_MINIGAME_TEST="<frame>:<type>,<frame>" (tests): at the first frame (Time.frameCount)
+// ProcessScriptCommand(type, 0) creates that minigame (nothing runs it: the field script's cmd_update_mini_game is
+// what calls its Update), and at the second its Instance is cleared, as the end does after Terminate.
+extern void rt_minigame_note(uint64_t inst, const char *cls);
+extern void rt_minigame_update(void);
+void f_70020ab650(Cpu *c);  // MiniGameController.ProcessScriptCommand(int type, int subType)
+void f_70020abcf0(Cpu *c);  // MiniGameController.UpdateController
+
+// main 0x7001afc430 = ScriptCommandClass.cmd_update_mini_game: the field script's command that runs the minigame's
+// Update, once per frame while it lasts. The same as the original (UpdateController with x0 = 0); it also tells the
+// minigame pacing that the minigame is being updated (its safety net: runtime/hle/minigame_rate.c).
+void f_7001afc430(Cpu *c) {
+    rt_minigame_update();
+    c->x[0] = 0;
+    f_70020abcf0(c);
+}
+static void minigame_tick(Cpu *c) {
+    static int test = -1, t_start, t_type, t_end;
+    if (test < 0) {
+        const char *v = getenv("LARECOMP_MINIGAME_TEST");
+        test = v && sscanf(v, "%d:%d,%d", &t_start, &t_type, &t_end) == 3;
+    }
+    if (test) {
+        c->x[0] = 0, c->x[30] = 0x7001cd94c0ull;
+        f_70017a4990(c);  // (Time.frameCount)
+        int frame = (int32_t)c->x[0];
+        if (frame == t_start) {
+            c->x[0] = (uint32_t)t_type, c->x[1] = 0, c->x[30] = 0x7001cd94c0ull;
+            f_70020ab650(c);
+        }
+        if (frame == t_end && ((LD8(0x7003cb9139ull) | LD8(0x7003cb913aull)) & 1)) {
+            uint64_t k = LD64(LD64(0x7003a648a8ull)), st = k ? LD64(k + 0xb8) : 0;
+            if (st) ST64(st, 0);
+        }
+    }
+    // (the field's own time step: FieldSystem.SetDeltaTime, main 0x7001b2d300, sets its statics' deltaTime (+0x0) and
+    // frame step (+0x4) by its mode (+0x14): 0 Unity's deltaTime and x60, 1 a fixed 1/60 and 1, 2 a fixed 1/30 and 2 -
+    // logged when it changes; its TypeInfo variable at 0x7003a579d8, set up once that function's flag at 0x7003cb65bc
+    // is)
+    if (LD8(0x7003cb65bcull) & 1) {
+        static int last_mode = -1;
+        uint64_t fk = LD64(LD64(0x7003a579d8ull)), fst = fk ? LD64(fk + 0xb8) : 0;
+        int mode = fst ? (int)LD32(fst + 0x14) : -1;
+        if (mode != last_mode) {
+            fprintf(stderr, "[field] time step mode %d (%s)\n", mode,
+                    mode == 0 ? "Unity's deltaTime" : mode == 1 ? "a fixed 1/60" : mode == 2 ? "a fixed 1/30" : "?");
+            last_mode = mode;
+        }
+    }
+    if (!((LD8(0x7003cb9139ull) | LD8(0x7003cb913aull)) & 1)) return;  // (no minigame so far)
+    uint64_t var = LD64(0x7003a648a8ull), k = var ? LD64(var) : 0, st = k ? LD64(k + 0xb8) : 0;
+    uint64_t inst = st ? LD64(st) : 0, ik = inst ? LD64(inst) : 0, n = ik ? LD64(ik + 0x10) : 0;
+    rt_minigame_note(inst, n ? (const char *)(uintptr_t)n : NULL);
+}
+
 void f_7001cd94c0(Cpu *c) {
     uint64_t ret = c->x[30];
     shadow_tick(c);
+    minigame_tick(c);
     if (!(LD8(0x7003cb7056ull) & 1)) {  // (the original's metadata, the first time: BattleManager, UnityEngine.Object)
         c->x[0] = LD64(0x7003a57e48ull), c->x[30] = 0x7001cd94f0ull;
         f_70000c4150(c);

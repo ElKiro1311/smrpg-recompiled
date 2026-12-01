@@ -200,6 +200,10 @@ test it and what is known about the game.
   it off. Tested in Mushroom Way's and Bandit's Way's battles only (no bosses, no special camera moves). Sharper sun
   shadows: the "Shadow resolution" setting (4096 by default; the game's 2048 left the battle shadows blurred) writes
   URP's m_MainLightShadowmapResolution every frame (shadow_tick).
+- **0.55.1-beta:** minigames and the world map count frames (none of their classes reads Unity's time or the field's own
+  step; WorldMap.<Move> counts frames to 15 and 20): while MiniGameController.Instance is set the vsync is at 60 Hz
+  (hle/minigame_rate.c), and Lossless Scaling's generation stops if 60 real frames don't fit. Tested on the world map
+  (wld00) and with a quiz created by LARECOMP_MINIGAME_TEST; the minigames themselves not reached from the test saves.
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

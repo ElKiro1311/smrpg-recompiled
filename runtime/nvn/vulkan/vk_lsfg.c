@@ -650,13 +650,15 @@ uint64_t vk_lsfg_vram(int *measured) {
 // display (in FIFO each image is one refresh: with x3 / x4 at 120 Hz, or x2 at 60 Hz, only 40 / 30 real frames fit,
 // half as fast with x4) or because of the GPU (on the Thor at 1080p with x2, 39). So, in battle, the display is checked
 // on every frame and real frames are counted per second: two seconds in a row below 56, and until the battle ends, real
-// frames only (as with the menu open). Called with generation running (otherwise: battle_reset).
+// frames only (as with the menu open). Called with generation running (otherwise: battle_reset). A minigame too
+// (hle/minigame_rate.c: several count frames, and the vsync is at 60 Hz while one runs): the same check.
 static void battle_reset(void) { L.bt_t0 = L.bt_last = 0, L.bt_n = L.bt_low = 0; }
 static bool battle_slow(void) {
     extern bool rt_battle_vsync_60(void);
+    extern bool rt_minigame_60(void);
     extern float vk_display_hz(void);
-    if (!rt_battle_vsync_60()) {
-        if (L.bt_slow) LOG("[lsfg] battle over: generating again\n");
+    if (!rt_battle_vsync_60() && !rt_minigame_60()) {
+        if (L.bt_slow) LOG("[lsfg] battle or minigame over: generating again\n");
         L.bt_slow = false;
         battle_reset();
         return false;
@@ -664,9 +666,8 @@ static bool battle_slow(void) {
     if (L.bt_slow) return true;
     float hz = vk_display_hz();
     if (hz / (float)g_settings.lsfg < 59.0f) {
-        LOG("[lsfg] battle: not generating while it lasts (with x%d at %.0f Hz only %.0f real frames fit; it needs "
-            "60)\n", g_settings.lsfg,
-            hz, hz / g_settings.lsfg);
+        LOG("[lsfg] battle or minigame: not generating while it lasts (with x%d at %.0f Hz only %.0f real frames "
+            "fit; it needs 60)\n", g_settings.lsfg, hz, hz / g_settings.lsfg);
         return L.bt_slow = true;
     }
     uint64_t now = SDL_GetTicksNS();
@@ -677,8 +678,8 @@ static bool battle_slow(void) {
         L.bt_low = fps < 56 ? L.bt_low + 1 : 0;
         L.bt_t0 = now, L.bt_n = 0;
         if (L.bt_low >= 2) {
-            LOG("[lsfg] battle: not generating while it lasts (with generation it ran at %.0f real frames; it needs "
-                "60)\n", fps);
+            LOG("[lsfg] battle or minigame: not generating while it lasts (with generation it ran at %.0f real "
+                "frames; it needs 60)\n", fps);
             return L.bt_slow = true;
         }
     }
