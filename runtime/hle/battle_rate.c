@@ -1,6 +1,7 @@
 // (SMRPG) Battles: logic at 60 steps per second, and since 0.56.2 the vsync at 60 Hz while a battle lasts (as on the
-// console; rt_battle_vsync_hz says why). What follows about drawing at the "FPS limit" in battle is what
-// LARECOMP_BATTLE_60=0 does (0.55.0 to 0.56.1); the pacing below still runs at 60 Hz, where it takes one step per frame.
+// console; rt_battle_vsync_hz says why). What follows about drawing at the "FPS limit" in battle is what the menu's
+// "Battles above 60 FPS" (experimental, since 0.57.0) or LARECOMP_BATTLE_60=0 does, with the gates at the end of this
+// file; the pacing below still runs at 60 Hz, where it takes one step per frame.
 //
 // Battle logic (BattleManager.update_common, main 0x7001cd9360: turns, hits, the timed-hit windows, sounds, camera
 // moves) advances in steps of 1/60 s: BattleManager.update (main 0x7001cd9250, replaced in tools/game_overrides.c)
@@ -67,8 +68,13 @@ static int frame_of_steps = -1;        //   (Time.frameCount: the bones' turns r
 static struct { uint64_t bone, step0, ns0; } turns[64];  // turns under way: bone, logic step and time they started at
 static uint64_t turn_steps, turn_counts, turn_done, turn_holds;  // finished turns: logic steps they took, and counts;
                                                                  // re-applications on frames without a step
+static uint64_t gate_ran[3], gate_skipped[3];  // the gates (rt_battle_gate_note): menus, events, late update
+static uint64_t mpend_down, mpend_up, mlast_b;  // the menus' own press latch (rt_battle_menu_input)
+static int mlast_ok;
 static void pace_clear(void) {
     acc_ns = last_ns = 0, last_vs = 0, pend_down = pend_up = last_buttons = 0, npad_addr = 0, pace_started = 0;
+    memset(gate_ran, 0, sizeof gate_ran), memset(gate_skipped, 0, sizeof gate_skipped);
+    mpend_down = mpend_up = mlast_b = 0, mlast_ok = 0;
     steps_run = update_calls = 0, frame_steps = frame_of_steps = -1;
     paced_frames = frames_no_step = frames_more_steps = 0;
     memset(turns, 0, sizeof turns), turn_steps = turn_counts = turn_done = turn_holds = 0;
@@ -82,10 +88,15 @@ static int fix_on(void) {
     return on;
 }
 
-static int battle60_on(void) {  // (LARECOMP_BATTLE_60=0: battles at the FPS limit, as in 0.55.0 to 0.56.1: rt_battle_vsync_hz)
-    static int on = -1;
-    if (on < 0) on = !getenv("LARECOMP_BATTLE_60") || atoi(getenv("LARECOMP_BATTLE_60")) != 0;
-    return on;
+// Battles at 60 Hz (rt_battle_vsync_hz), unless the menu's "Battles above 60 FPS" (experimental, since 0.57.0) asks for
+// the FPS limit: read on every vsync, so it applies at once, even in the middle of a battle (the pacing takes the change
+// of clock). LARECOMP_BATTLE_60=0 / 1 overrides the setting.
+static int battle60_on(void) {
+    static int env = -2;
+    if (env == -2) env = getenv("LARECOMP_BATTLE_60") ? atoi(getenv("LARECOMP_BATTLE_60")) != 0 : -1;
+    if (env >= 0) return env;
+    extern int settings_battles_above_60(void);
+    return !settings_battles_above_60();
 }
 
 // the controller snapshot: ControllerObserver's class comes from its metadata slot (the value points to the class), the
@@ -112,7 +123,7 @@ int rt_battle_frame_rate(uint64_t statics, int requested) {
     LOG("[battle] the game asks for %d FPS: %d (%s), %s (frame %llu)\n", requested, want,
         want == 60 ? "60 logic steps per second spread over real time" : "debug mode: two steps per frame",
         want == 30 || battle60_on() ? "the vsync at 60 Hz while it lasts (if the FPS limit is higher)"
-                                    : "drawing at the FPS limit while it lasts (LARECOMP_BATTLE_60=0)",
+                                    : "drawing at the FPS limit while it lasts (Battles above 60 FPS)",
         (unsigned long long)renderer_present_count());
     return want;
 }
@@ -133,13 +144,16 @@ void rt_battle_poll(void) {
     if (!on && battle_on)
         LOG("[battle] ends (frame %llu, %lld ms, %llu logic steps, %llu calls to update_common, %.1f per second; %llu "
             "bone turns, %.2f logic steps per count, %llu re-applied without a step; %llu frames paced, %llu without a "
-            "step and %llu with two or more)\n",
+            "step and %llu with two or more; gates run/skipped: menus %llu/%llu, events %llu/%llu, late update "
+            "%llu/%llu)\n",
             (unsigned long long)renderer_present_count(), (long long)(plat_now_ns() / 1000000),
             (unsigned long long)steps_run, (unsigned long long)update_calls,
             update_calls * 1000.0 / (double)((plat_now_ns() - battle_t0_ns) / 1000000 + 1),
             (unsigned long long)turn_done, turn_counts ? (double)turn_steps / (double)turn_counts : 0.0,
             (unsigned long long)turn_holds, (unsigned long long)paced_frames, (unsigned long long)frames_no_step,
-            (unsigned long long)frames_more_steps);
+            (unsigned long long)frames_more_steps, (unsigned long long)gate_ran[0],
+            (unsigned long long)gate_skipped[0], (unsigned long long)gate_ran[1], (unsigned long long)gate_skipped[1],
+            (unsigned long long)gate_ran[2], (unsigned long long)gate_skipped[2]);
     battle_on = on;
 }
 
@@ -310,3 +324,64 @@ void rt_battle_step_note(void) { update_calls++; }
 
 // (tools/game_overrides.c) BattleManager's statics, saved when the battle starts
 uint64_t rt_battle_statics(void) { return bm_statics; }
+
+// ---- (since 0.57.0) the gates: what of a battle still runs once per drawn frame, made to go by logic step ----
+// Above 60 Hz (LARECOMP_BATTLE_60=0) the logic took its 60 steps a second, but three things the game runs once per drawn
+// frame, from coroutines and from the late update, kept the drawing's pace and ran fast (issue #5):
+//  - the command menus: BattleMenuManager.update (main 0x7001ecfc70), called by the turn, escape, result and level-up
+//    flows; BattleMenuCommand / Attack / Etc and the menu lists count calls (the cursor's blink, the L/R repeat, the
+//    panel's animator triggers), while Item / Special / Result / LevelUp go by Time.deltaTime;
+//  - the events' check: BattleEvent.is_exec_event (main 0x7001d153c0), from the turn flows (the bosses' turn events);
+//  - what follows another object by its change in position: BattleMotion.late_update (main 0x7001bfd2f0, characters'
+//    and effects').
+// The generator wraps those calls (tools/patches.py, SMRPG_PATCHES) in tools/game_overrides.c ov_battle_gate: on a frame
+// without a step the call is skipped (the events' check answers what it answered on the last frame with one), on a
+// frame with steps it runs once. The menus get the presses seen since their last update (rt_battle_menu_input), and
+// while they run Time.deltaTime and unscaledDeltaTime cover that time, not just the frame's. Only while the vsync is
+// faster than the logic: at the battles' 60 Hz (the default) every frame has its step and nothing changes.
+// LARECOMP_BATTLE_GATES=0: none (as 0.55.0 to 0.56.2); or the letters of those to keep: m (menus), e (events), l (late).
+static int gates_mask(void) {
+    static int m = -1;
+    if (m < 0) {
+        const char *e = getenv("LARECOMP_BATTLE_GATES");
+        if (!e) m = 7;
+        else {
+            m = 0;
+            for (; *e; e++) m |= *e == 'm' ? 1 : *e == 'e' ? 2 : *e == 'l' ? 4 : 0;
+        }
+    }
+    return m;
+}
+
+// (tools/game_overrides.c) the steps of this Unity frame for gate `kind` (0 menus, 1 events, 2 late update): -1 = run as
+// the game does (not paced, the vsync at the logic's pace or slower, or that gate off), 0 = no step on this frame, 1-3
+int rt_battle_steps_now(int kind, int frame) {
+    extern volatile uint64_t g_vsync_period_ns;
+    uint64_t vp = g_vsync_period_ns;
+    if (!(gates_mask() >> kind & 1) || !battle_on || !vp || vp * 10 > PERIOD * 9) return -1;
+    return frame == frame_of_steps ? frame_steps : -1;
+}
+
+// (tools/game_overrides.c) each gated call: run or skipped, for the "[battle] ends" line
+void rt_battle_gate_note(int kind, int ran) {
+    if (kind < 0 || kind > 2) return;
+    if (ran) gate_ran[kind]++;
+    else gate_skipped[kind]++;
+}
+
+// (tools/game_overrides.c, the menus' gate, on every frame it is asked) the press edges of the controller snapshot since
+// the menus' last update, latched like the logic's (rt_battle_step_view) but their own: run = 0 only collects them;
+// run = 1 also gives, in *b / *p, the buttons and preButtons the menus should see now (edges included) and clears them.
+// *npad: the snapshot's address (0 if there is none yet: nothing to do).
+void rt_battle_menu_input(int run, uint64_t *npad, uint64_t *b, uint64_t *p) {
+    uint64_t n = npad_state_addr();
+    *npad = n;
+    if (!n) return;
+    uint64_t cur = LD64(n + 8), pre = LD64(n + 0x28);
+    if (mlast_ok) mpend_down |= cur & ~mlast_b, mpend_up |= ~cur & mlast_b;
+    mlast_b = cur, mlast_ok = 1;
+    if (!run) return;
+    *b = (cur & ~mpend_up) | mpend_down;   // (pressed even if released since: as on that console frame)
+    *p = (pre & ~mpend_down) | mpend_up;
+    mpend_down = mpend_up = 0;
+}

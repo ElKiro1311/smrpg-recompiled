@@ -541,7 +541,7 @@ def main():
         import patches
         HOOKS, PATCHES = patches.HOOKS, patches.PATCHES
         if getattr(game_addresses, 'GAME', 'las') != 'las':  # NOTE(SMRPG): the LAS hand-written
-            PATCHES, HOOKS = {}, {}  # instruction patches/hooks are game-specific; SMRPG has none yet
+            PATCHES, HOOKS = patches.SMRPG_PATCHES, {}  # instruction patches/hooks are game-specific: SMRPG's own
         label, build_id = game_addresses.VERSIONS[version]
         print(f'{args.name}: game version {label} (build {build_id[:16]}), address table {version}', file=sys.stderr)
     starts = m.boundaries()

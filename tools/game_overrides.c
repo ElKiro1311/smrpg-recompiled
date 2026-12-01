@@ -1176,3 +1176,94 @@ void f_7001e662c0(Cpu *c) {
     rt_battle_turn_note(self, before, (int32_t)LD32(self + 0x48), (int32_t)LD32(self + 0x4c), held);
     c->x[30] = ret;
 }
+
+// ---- (since 0.57.0) The battle's gates (runtime/hle/battle_rate.c says what and why): the generator wraps the calls to
+// BattleMenuManager.update and BattleEvent.is_exec_event (tools/patches.py, SMRPG_PATCHES: one site number each) and the
+// entry of BattleMotion.late_update in these. Above 60 Hz, on a frame without a logic step the call doesn't run; on one
+// with steps it runs once, the menus with the presses seen since their last update and Unity's frame times covering
+// that time. At 60 Hz, not paced or with the gate off (rt_battle_steps_now -1): the call, as the game makes it.
+extern int rt_battle_steps_now(int kind, int frame);
+extern void rt_battle_gate_note(int kind, int ran);
+extern void rt_battle_menu_input(int run, uint64_t *npad, uint64_t *b, uint64_t *p);
+void f_70017a4800(Cpu *c);  // UnityEngine.Time.get_unscaledDeltaTime (replaced below)
+
+static float g_frame_time_scale;          // > 0 while a gated menu update runs: Unity's frame times x this
+static uint64_t g_menu_npad, g_menu_b, g_menu_p;  // the controller snapshot as it was, to give back after the menus
+static int g_menu_wrote;
+static uint8_t g_event_last[8];           // per call site: what the events' check answered on its last real run
+
+// the steps of this Unity frame for gate `kind`. The gated call's arguments (x0-x8) and its return address survive the
+// call to Time.frameCount.
+static int gate_steps(Cpu *c, int kind, uint64_t site) {
+    uint64_t sv[9], ret = c->x[30];
+    memcpy(sv, c->x, sizeof sv);
+    c->x[0] = 0, c->x[30] = site + 4;
+    f_70017a4990(c);  // (Time.frameCount)
+    int k = rt_battle_steps_now(kind, (int32_t)c->x[0]);
+    memcpy(c->x, sv, sizeof sv);
+    c->x[30] = ret;
+    return k;
+}
+
+// site 0-3: the menus' calls; 10-16: the events' check (site - 10 = its slot in g_event_last); 20: BattleMotion's late
+// update (at its entry). 1 = make the call, 0 = skip it.
+int ov_battle_gate(Cpu *c, int site, uint64_t addr) {
+    int kind = site < 10 ? 0 : site < 20 ? 1 : 2;
+    int k = gate_steps(c, kind, addr);
+    if (kind == 0 && k >= 0) {  // (the latch looks at every frame, run or not)
+        uint64_t b = 0, p = 0;
+        rt_battle_menu_input(k > 0, &g_menu_npad, &b, &p);
+        if (k > 0 && g_menu_npad) {
+            uint64_t ob = LD64(g_menu_npad + 8), op = LD64(g_menu_npad + 0x28);
+            ST64(g_menu_npad + 8, b), ST64(g_menu_npad + 0x28, p);
+            g_menu_b = ob, g_menu_p = op, g_menu_wrote = 1;
+        }
+        if (k > 0) {  // (Unity's times for this frame cover the menus' k steps of 1/60 s)
+            uint64_t sv[9], ret = c->x[30];
+            memcpy(sv, c->x, sizeof sv);
+            c->x[30] = addr + 4;
+            f_70017a4800(c);
+            float dt = sreg(c, 0);
+            memcpy(c->x, sv, sizeof sv);
+            c->x[30] = ret;
+            float s = dt > 0.0005f ? (float)k / 60.0f / dt : 1.0f;
+            g_frame_time_scale = s < 0.5f ? 0.5f : s > 8.0f ? 8.0f : s;
+        }
+    }
+    if (k >= 0) rt_battle_gate_note(kind, k > 0);
+    return k != 0;
+}
+
+// after the gated call (or in its place): the menus' snapshot and times back; the events' check answers on a frame
+// without a step what it answered on the last one with a step, so the flow sees what the logic last saw
+void ov_battle_gate_done(Cpu *c, int site, int ran) {
+    if (site < 10) {
+        if (g_menu_wrote) ST64(g_menu_npad + 8, g_menu_b), ST64(g_menu_npad + 0x28, g_menu_p);
+        g_menu_wrote = 0, g_frame_time_scale = 0;
+    } else if (site < 20) {
+        int i = (site - 10) & 7;
+        if (ran) g_event_last[i] = (uint8_t)(c->x[0] & 1);
+        else c->x[0] = g_event_last[i];
+    }
+}
+
+// main 0x70017a4780 = UnityEngine.Time.get_deltaTime and main 0x70017a4800 = get_unscaledDeltaTime: as the game's (the
+// engine's function, found by name once and kept at 0x7003cb4140 / 0x7003cb4150), times g_frame_time_scale while a
+// gated menu update runs (only the game's code sees it: the engine reads its own value).
+void f_70000c40f0(Cpu *c);  // (il2cpp: an internal call by name)
+static void time_icall(Cpu *c, uint64_t cache, uint64_t name, uint64_t ra) {
+    uint64_t fn = LD64(cache);
+    if (!fn) {
+        uint64_t ret = c->x[30];
+        c->x[0] = name, c->x[30] = ra;
+        f_70000c40f0(c);
+        fn = c->x[0];
+        ST64(cache, fn);
+        c->x[30] = ret;
+    }
+    c->pc = fn;
+    rt_dispatch(c);
+    if (g_frame_time_scale > 0) set_sreg(c, 0, sreg(c, 0) * g_frame_time_scale);
+}
+void f_70017a4780(Cpu *c) { time_icall(c, 0x7003cb4140ull, 0x700299104aull, 0x70017a47b0ull); }
+void f_70017a4800(Cpu *c) { time_icall(c, 0x7003cb4150ull, 0x70029fb8b5ull, 0x70017a4830ull); }

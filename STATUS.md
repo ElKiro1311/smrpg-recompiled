@@ -220,6 +220,9 @@ test it and what is known about the game.
   was paced at 60 but a player still saw battles at 120 run fast); LARECOMP_BATTLE_60=0 keeps the 0.55.0 drawing at
   the FPS limit. AMD frame generation stays off while Mirillis Action!'s Vulkan layer is loaded (issue #9: it crashed
   inside MirillisActionVulkanLayer.dll while AMD's swapchain was made).
+- **0.57.0-beta:** Video > "Battles above 60 FPS" (experimental, off): battles at the FPS limit with the menus, the
+  events' check and what follows another object gated to the logic's steps (generator patches, tools/patches.py
+  SMRPG_PATCHES; hle/battle_rate.c and tools/game_overrides.c ov_battle_gate).
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

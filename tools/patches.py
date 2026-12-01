@@ -940,3 +940,52 @@ HOOKS = {
     SHAPE_SIM_SITES[1]: (0xaa0003e1, (A.SHAPE_SIM_SKIP_1,), 'mov x1, x0: a PhysX shape change, no update without its simulation object (#314)'),
     EFFECT_BONE_SITE: (0xf9402ac0, (A.EFFECT_BONE_SKIP,), 'ldr x0, [x22, #0x50]: a bone-following effect without its bone, at the actor instead (#349)'),
 }
+
+
+# ---- SMRPG (the instruction patches above are Link's Awakening's: gen.py uses SMRPG_PATCHES for this game) ----
+# The battle's gates (runtime/hle/battle_rate.c, tools/game_overrides.c ov_battle_gate): above 60 Hz the calls the game
+# makes once per drawn frame to the command menus (BattleMenuManager.update, main 0x7001ecfc70) and to the events' check
+# (BattleEvent.is_exec_event, main 0x7001d153c0) run only on frames with a logic step, and BattleMotion.late_update (main
+# 0x7001bfd2f0, characters and effects that follow another object) returns at its entry on the others. Each site asserts
+# its instruction word: a call (bl) to that function, or that function's first instruction.
+SMRPG_GATE_CALLS = {
+    # site: (word, target, gate site number) - the four calls to BattleMenuManager.update
+    0x70019506f0: (0x9415fd60, 0x7001ecfc70, 0),   # LevelUp.<update_level_up>
+    0x7001cddd98: (0x9407c7b6, 0x7001ecfc70, 1),   # BattleManager.<EscapeFlow>
+    0x7001ce0804: (0x9407bd1b, 0x7001ecfc70, 2),   # BattleManager.<PcFlow> (the command menus)
+    0x7001e21ed4: (0x9402b767, 0x7001ecfc70, 3),   # BattleManager.<ResultFlow>
+    # the seven calls to BattleEvent.is_exec_event, from the turn flows
+    0x7001ce10bc: (0x9400d0c1, 0x7001d153c0, 10),
+    0x7001ce1308: (0x9400d02e, 0x7001d153c0, 11),
+    0x7001e20a10: (0x97fbd26c, 0x7001d153c0, 12),
+    0x7001e20d44: (0x97fbd19f, 0x7001d153c0, 13),
+    0x7001e23194: (0x97fbc88b, 0x7001d153c0, 14),
+    0x7001e23248: (0x97fbc85e, 0x7001d153c0, 15),
+    0x7001e23800: (0x97fbc6f0, 0x7001d153c0, 16),
+}
+SMRPG_GATE_ENTRY = 0x7001bfd2f0  # BattleMotion.late_update: str d10, [sp, #-0x50]!
+
+
+def _gate_call(gen, a):
+    word, target, site = SMRPG_GATE_CALLS[a]
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == word, hex(w)
+    return ('{ void f_%x(Cpu *); extern int ov_battle_gate(Cpu *, int, uint64_t); '
+            'extern void ov_battle_gate_done(Cpu *, int, int); '
+            'int g_ = ov_battle_gate(c, %d, %#xull); if (g_) { c->x[30] = %#xull; f_%x(c); } '
+            'ov_battle_gate_done(c, %d, g_); }'
+            '  /* %#x: bl %#x (a battle gate: tools/game_overrides.c ov_battle_gate) */'
+            % (target, site, a, a + 4, target, site, a, target))
+
+
+def _gate_entry(gen, a):
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == 0xfc1b0fea, hex(w)  # str d10, [sp, #-0x50]!
+    ins = gen.lift(a)
+    assert ins.kind == 'op', ins.kind
+    return ('{ extern int ov_battle_gate(Cpu *, int, uint64_t); if (!ov_battle_gate(c, 20, %#xull)) return; } %s'
+            '  /* %#x: str d10, [sp, #-0x50]! (BattleMotion.late_update: a battle gate) */' % (a, ins.code, a))
+
+
+SMRPG_PATCHES = {a: _gate_call for a in SMRPG_GATE_CALLS}
+SMRPG_PATCHES[SMRPG_GATE_ENTRY] = _gate_entry

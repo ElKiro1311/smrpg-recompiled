@@ -341,6 +341,12 @@
  "Muestra las imágenes por segundo en la esquina superior derecha."},
 {"FPS limit",
  "Límite de FPS"},
+{"Battles above 60 FPS",
+ "Combates a más de 60 FPS"},
+{"Experimental: battles at your FPS limit too, drawn smoothly between the console's 60 steps a second, instead of at "
+ "60. If anything in a battle looks too fast, turn it off.",
+ "Experimental: los combates también a tu límite de FPS, dibujados con suavidad entre los 60 pasos por segundo de la "
+ "consola, en vez de a 60. Si algo del combate se ve demasiado rápido, desactívalo."},
 {"How many frames per second the game draws: 60 is what the console does; 120, 180 and 240 are smoother. Battles, "
  "minigames and the world map run at 60, as on the console.",
  "Cuántas imágenes por segundo dibuja el juego: 60 es lo de la consola; 120, 180 y 240 son más fluidas. Los combates, "

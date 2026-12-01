@@ -1123,6 +1123,11 @@ static void tab_display_smrpg(void) {
                        "smoother. Battles, minigames and the world map run at 60, as on the console."), false))
             g_settings.fps_limit = flv[fi];
     }
+    // (SMRPG) battles at the FPS limit: their logic stays at 60 steps a second and what it moves is drawn between steps;
+    // the menus, the events' checks and what follows another object go by step too (hle/battle_rate.c, the gates)
+    opt_toggle("Battles above 60 FPS", &g_settings.battles_above_60, false, with_impact(IM_NONE,
+               "Experimental: battles at your FPS limit too, drawn smoothly between the console's 60 steps a second, "
+               "instead of at 60. If anything in a battle looks too fast, turn it off."));
     {
         static const char *wide[] = {"On (fill the screen)", "Off (16:9 with bars)"};
         char d[700];
