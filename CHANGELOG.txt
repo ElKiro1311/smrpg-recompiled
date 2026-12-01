@@ -11,6 +11,25 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.56.1-beta (2026-12-01) - The source code of everything in the installer goes with each release
+  1. Licenses: Unicorn (GPL 2) is loaded into the installer's process, which makes the installer a GPL 2 program, and the
+     GPL 2 asks for the complete source code of everything that runs in that process to go with it. Until now only
+     Unicorn's, the installer's and FFmpeg's did, with libiconv's and GCC's attached to the release: Capstone, lz4 and
+     Python had none, and LLVM/clang/lld and MSYS2's other libraries only the address of their source package on MSYS2's
+     server. Now:
+     - inside the installer (licenses\sources), Capstone's and lz4's source packages from PyPI too, next to Unicorn's;
+     - attached to the release (`make release-sources`, from tools/installer/third_party_sources.txt, each file checked
+       by its sha256): MSYS2's source packages of LLVM/clang/lld, GCC, the MinGW-w64 CRT, headers and winpthreads,
+       libiconv, libffi, libxml2, zlib and zstd (checked against MSYS2's signatures), Python 3.12.10's (checked against
+       its release manager's signature) and those of the libraries its Windows build puts in the files that go with it
+       (bzip2, libffi, xz and zlib, from cpython-source-deps): about 480 MB in all;
+     - licenses\SOURCES.txt, instead of MSYS2-sources.txt (which an update removes), says where each one is, with its
+       sha256. `make installer` maps every DLL from MSYS2 to its source package (pacman's database) and stops if one of
+       builder\ or an LGPL/GPL one is not in the list, if the list has one that nothing comes from, or if Python changes.
+     The only parts without source code are Microsoft's vcruntime140.dll and vcruntime140_1.dll, which come with
+     Python's Windows build. The earlier releases (0.51.0 to 0.56.0) had the same components in the same versions: the
+     same files are attached to them too. Nothing changes in the game.
+
 0.56.0-beta (2026-12-01) - RecompLauncher checks the game's version; NVIDIA's DLLs stay out of the releases
   1. RecompLauncher checks the copy you pick by its build ID: recomplauncher.json's check is now nup_build_id
      (e968832cade2ad7cbd85b6c6dfe1d9c1, read from exefs/main of the folder, with no keys) instead of only exefs/main

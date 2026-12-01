@@ -1,0 +1,26 @@
+# The source code that goes with every release, attached to it next to the installer: that of everything else that runs
+# inside the installer's process (a GPL 2 program, as Unicorn is loaded into it; Unicorn's, Capstone's and lz4's go
+# inside the installer, in licenses\sources) and that of the LGPL/GPL libraries next to smrpg-recomp.exe.
+# `make release-sources` downloads what is missing into build/sources/third-party, checks each file by this sha256 and
+# puts them in build/dist/sources; `make installer` (licenses.sh) lists them in licenses\SOURCES.txt and stops if MSYS2's
+# installed packages are other versions than these (then: their new source packages here, checked against MSYS2's
+# signature, and `make release-sources`).
+# MSYS2 source packages (the upstream code with MSYS2's patches and build recipe), checked against their .sig with MSYS2's
+# keyring (usr/share/pacman/keyrings/msys2.gpg); Python's, against its .asc (Thomas Wouters, release manager of 3.12);
+# Python's Windows build takes its libraries from cpython-source-deps (PCbuild/get_externals.bat of 3.12.10).
+# <file> <sha256> <url> <what it is the source code of>
+mingw-w64-llvm-23.1.5-1.src.tar.zst 760b53667d6e90f1b42271bccef8690cf472fbedcc367731629d1546d3b313ad https://repo.msys2.org/mingw/sources/mingw-w64-llvm-23.1.5-1.src.tar.zst LLVM, clang and lld 23.1.5 (builder\: libLLVM-23.dll, libclang-cpp.dll, lld inside builder.dll, clang's headers)
+mingw-w64-gcc-16.2.0-7.src.tar.zst bdd1b2cd820cd67d38b42a174180bdd589b80b97af1a8b042d6c4da9176bac93 https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-7.src.tar.zst GCC 16.2.0's runtime (libstdc++-6.dll, libgcc_s_seh-1.dll; libgcc in the installer and in builder\mingw\lib)
+mingw-w64-crt-14.0.0.r598.ge3d18511f-1.src.tar.zst a6df84c851473c2b293f36a8864b52980a5d875b1c7e2fbfb01dece3f400256a https://repo.msys2.org/mingw/sources/mingw-w64-crt-14.0.0.r598.ge3d18511f-1.src.tar.zst the MinGW-w64 CRT (in the installer, builder.dll and builder\mingw\lib)
+mingw-w64-headers-14.0.0.r598.ge3d18511f-1.src.tar.zst b0c5391bca62b78df4fef32bc87eb94c5c29a867bfd6d3e64e0ddfb9e078b31e https://repo.msys2.org/mingw/sources/mingw-w64-headers-14.0.0.r598.ge3d18511f-1.src.tar.zst the MinGW-w64 headers (builder\mingw\include)
+mingw-w64-winpthreads-14.0.0.r598.ge3d18511f-1.src.tar.zst 1da3dad4f6916d0c23e8fe76c38ed79946fb32078f94047c0475229b8112a1db https://repo.msys2.org/mingw/sources/mingw-w64-winpthreads-14.0.0.r598.ge3d18511f-1.src.tar.zst winpthreads (libwinpthread-1.dll; libpthread.a in builder\mingw\lib)
+mingw-w64-libiconv-1.19.1-1.src.tar.zst ed46bb1b524ad9bd9d843091bf7b18ab23e5cd21fef6de743c8c943bdc11dabe https://repo.msys2.org/mingw/sources/mingw-w64-libiconv-1.19.1-1.src.tar.zst libiconv 1.19.1 (libiconv-2.dll, LGPL 2.1: next to smrpg-recomp.exe and in builder\)
+mingw-w64-libffi-3.8.0-1.src.tar.zst 641ea78ce0333839eab5262656f03fdcfd8496d7388bd7b27e4f0638aeed9adf https://repo.msys2.org/mingw/sources/mingw-w64-libffi-3.8.0-1.src.tar.zst libffi 3.8.0 (builder\libffi-8.dll)
+mingw-w64-libxml2-2.15.4-3.src.tar.zst a92f2956c25bf7250bb0271dad267fdc142d7c46b932664497c381f68136bba2 https://repo.msys2.org/mingw/sources/mingw-w64-libxml2-2.15.4-3.src.tar.zst libxml2 2.15.4 (builder\libxml2-16.dll)
+mingw-w64-zlib-1.4-2.src.tar.zst 28415621a0f6c16bc20b0ce50cd1ae3632dd9f27bdc5776ab3ec18e8d2f00dcd https://repo.msys2.org/mingw/sources/mingw-w64-zlib-1.4-2.src.tar.zst zlib 1.4 (builder\zlib1.dll)
+mingw-w64-zstd-1.5.7-2.src.tar.zst 306797282df799e95d550e6d0bb4b0a7b848027b8e13893a24236e060837c217 https://repo.msys2.org/mingw/sources/mingw-w64-zstd-1.5.7-2.src.tar.zst zstd 1.5.7 (builder\libzstd.dll; inside the installer)
+Python-3.12.10.tar.xz 07ab697474595e06f06647417d3c7fa97ded07afc1a7e4454c5639919b46eaea https://www.python.org/ftp/python/3.12.10/Python-3.12.10.tar.xz Python 3.12.10 (builder\python: python.org's "embeddable" build, with its build files in PCbuild\)
+cpython-source-deps-bzip2-1.0.8.zip 12c17d15f99e27235529574a722fb484a4e8fdf2427cef53b1b68bdf07e404a9 https://github.com/python/cpython-source-deps/archive/bzip2-1.0.8.zip bzip2 1.0.8 (inside builder\python\_bz2.pyd)
+cpython-source-deps-libffi-3.4.4.zip 952ebc3eefca445c2a8620d93122fee40993698014843d52a978d81c2889a024 https://github.com/python/cpython-source-deps/archive/libffi-3.4.4.zip libffi 3.4.4 (builder\python\libffi-8.dll)
+cpython-source-deps-xz-5.2.5.zip 6a4389cc05143beb2679b1299cecee71b02baa55e70f68a88b44dc01ad495424 https://github.com/python/cpython-source-deps/archive/xz-5.2.5.zip xz 5.2.5 (inside builder\python\_lzma.pyd)
+cpython-source-deps-zlib-1.3.1.zip a8f166f0f819ff084042554f39d763c41de5f19f8e9cdc68bc3e7f373cfba036 https://github.com/python/cpython-source-deps/archive/zlib-1.3.1.zip zlib 1.3.1 (inside builder\python\python312.dll)

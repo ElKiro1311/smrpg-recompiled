@@ -322,7 +322,9 @@ dist:
 # everything it uses (tools/installer/toolchain.sh). Nothing from the game: the installer puts there the extracted copy of
 # whoever installs it and builds its code, INSIDE its own process (no child processes). It needs, in MSYS2 UCRT64, the
 # clang, lld and llvm packages (their headers and libraries: pacman -S mingw-w64-ucrt-x86_64-llvm) and build/gen-venv
-# (`make build/gen-venv/.ok`: capstone, unicorn and lz4 for the generator).
+# (`make build/gen-venv/.ok`: capstone, unicorn and lz4 for the generator). Unicorn makes the installer a GPL 2 program:
+# licenses\SOURCES.txt says where the source code of each part is, and what is not inside goes with the release
+# (`make release-sources`).
 APP_VER    := $(shell sed -n 's/^\#define APP_VERSION "\(.*\)"/\1/p' runtime/app_name.h)
 APP_VERNUM := $(shell echo '$(APP_VER)' | sed 's/-.*//; s/\./,/g'),0
 SMRPG_DIST := build/dist/SMRPG Recomp
@@ -376,7 +378,7 @@ installer: build/gen-venv/.ok $(BUILDER)/builder.dll
 	[ "$(WITH_STREAMLINE)" != 1 ] || for d in $(SL_DLLS); do cp "$(STREAMLINE)/bin/x64/$$d" "$(SMRPG_DIST)/"; done
 	PATH="$(ABSDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/smrpg-recomp.exe | sed -n 's/^.* => \(.*\) (0x[0-9a-f]*)$$/\1/p' | \
 	    grep -E 'ucrt64|deps-win' | grep -v vulkan-1 | sort -u | tr '\n' '\0' | xargs -0 -I{} cp -u {} "$(SMRPG_DIST)/"  # (paths with spaces)
-	STREAMLINE="$(STREAMLINE)" WITH_STREAMLINE="$(WITH_STREAMLINE)" tools/installer/licenses.sh "$(SMRPG_DIST)"  # (the texts of everything that goes with it, and the sources that must be given)
+	APP_VER="$(APP_VER)" STREAMLINE="$(STREAMLINE)" WITH_STREAMLINE="$(WITH_STREAMLINE)" tools/installer/licenses.sh "$(SMRPG_DIST)"  # (the texts of everything that goes with it, and the sources that must be given)
 	sed 's/@VERSION@/$(APP_VER)/' tools/installer/README-installed.txt > "$(SMRPG_DIST)/README.txt"
 	sed 's/@VERSION@/$(APP_VER)/' tools/installer/README-installed.es.txt > "$(SMRPG_DIST)/LEEME.txt"
 	! ls "$(SMRPG_DIST)" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries)
@@ -409,6 +411,14 @@ installer: build/gen-venv/.ok $(BUILDER)/builder.dll
 	    z.write(sys.argv[2], 'SMRPG-Recomp-Setup.exe'); z.write(sys.argv[3], 'recomplauncher.json'); z.close()" \
 	    "$(LAUNCHER_ZIP)" "$(INST_EXE)" tools/installer/recomplauncher.json
 	@ls -la "$(LAUNCHER_ZIP)"
+
+# (SMRPG) What is attached to each release next to the installer: the source code of the rest of what runs inside the
+# installer's process (LLVM/clang/lld, Python with the libraries of its Windows build, MSYS2's libraries: the installer
+# is a GPL 2 program, as Unicorn is loaded into it) and that of the LGPL/GPL libraries next to smrpg-recomp.exe, about
+# 480 MB: build/dist/sources, from tools/installer/third_party_sources.txt (downloaded once into build/sources/third-party,
+# checked by sha256). licenses\SOURCES.txt, in the installer, lists them.
+release-sources:
+	tools/installer/release_sources.sh build/dist/sources
 
 # Seed generator as a standalone helper, so players need no Python: build/helper/rando-gen/ (rando-gen[.exe] +
 # _internal/), frozen by PyInstaller from tools/rando/rando_gen.spec in its own venv (build/rando-venv). Ship the
@@ -472,7 +482,7 @@ appimages:
 smoketest:
 	tools/linux/smoketest.sh
 
-.PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-windows app dist installer rando-helper appimage appimages smoketest
+.PHONY: dmg all gen gen-helper gen-objs runtime-objs deps deps-windows app dist installer release-sources rando-helper appimage appimages smoketest
 
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c

@@ -212,6 +212,10 @@ test it and what is known about the game.
   WITH_STREAMLINE=0. DLSS Frame Generation was tested on screen on the RTX 4060 Laptop with a 0.54.0 test build that
   had them (vk_sl.cpp has not changed since): it generates (60 fps, 120 with generation), with no trail.
   LARECOMP_BATTLE_TEST starts any battle (bosses too) for tests.
+- **0.56.1-beta:** the source code of everything that runs in the installer's process (a GPL 2 program because of
+  Unicorn) goes with each release: Capstone's and lz4's inside, next to Unicorn's; LLVM/clang/lld, Python 3.12.10 and
+  the libraries of its Windows build, and MSYS2's source packages attached (`make release-sources`,
+  tools/installer/third_party_sources.txt), also to every earlier release; licenses\SOURCES.txt lists them.
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

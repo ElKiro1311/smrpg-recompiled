@@ -744,7 +744,8 @@ static void remove_old_parts(const wchar_t *dest) {
 }
 
 // Up to 0.51 some folders and files of the installation had Spanish names: they get the new one (the files inside that are
-// still the same stay, the rest are replaced by install_payload), and what is left over goes. Only known names.
+// still the same stay, the rest are replaced by install_payload), and what is left over goes. Only known names. (Also
+// licenses\MSYS2-sources.txt, up to 0.56.0: now part of licenses\SOURCES.txt.)
 static void rename_old(const wchar_t *dest, const wchar_t *old, const wchar_t *now) {
     wchar_t a[1300], b[1300];
     swprintf(a, 1300, L"%ls\\%ls", dest, old);
@@ -756,7 +757,8 @@ static void rename_old(const wchar_t *dest, const wchar_t *old, const wchar_t *n
 }
 static void rename_old_parts(const wchar_t *dest) {
     static const wchar_t *const gone[] = {L"builder\\construir.dll", L"licenses\\LEEME-LICENCIAS.txt", L"licenses\\MSYS2-fuentes.txt",
-                                          L"licenses\\LZ4-biblioteca-BSD-2.txt", L"licenses\\sources\\instalador-fuente.zip"};
+                                          L"licenses\\LZ4-biblioteca-BSD-2.txt", L"licenses\\sources\\instalador-fuente.zip",
+                                          L"licenses\\MSYS2-sources.txt"};
     rename_old(dest, L"construir", L"builder");
     rename_old(dest, L"licencias", L"licenses");
     rename_old(dest, L"licenses\\fuentes", L"licenses\\sources");

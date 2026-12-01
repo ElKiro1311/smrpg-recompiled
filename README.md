@@ -72,6 +72,8 @@ folder. Please don't report them to LASRecomp: this port isn't theirs.
 - AMD FidelityFX SDK (FSR and frame generation; its DLLs go apart: [`third_party/amd-fsr`](third_party/amd-fsr)), Vulkan
   Memory Allocator, Dear ImGui, SMAA, [lsfg-vk-android](https://github.com/GameNative/lsfg-vk-android) (Lossless Scaling
   frame generation) and what the installer distributes (SDL3, FFmpeg LGPL, Opus, shaderc, LLVM/clang/lld, Python,
-  Capstone, Unicorn…): each with its own license, in `third_party/` and in the installation's `licenses\` folder.
+  Capstone, Unicorn…): each with its own license, in `third_party/` and in the installation's `licenses\` folder. The
+  installer is a GPL 2 program, as Unicorn runs inside it: the source code of all its parts is in it or attached to each
+  release (`licenses\SOURCES.txt` says where).
 - The code of LASRecomp and of this port is under the MIT license in [`LICENSE`](LICENSE). That license does not cover
   Super Mario RPG or anything else of Nintendo's, nor what is in `third_party/`, which keeps its own license.

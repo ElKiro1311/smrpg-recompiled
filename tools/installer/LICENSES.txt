@@ -49,20 +49,25 @@ What builds the game code on your PC (builder\, inside the installer's process)
   The MinGW-w64 headers and CRT (MinGW-w64-headers-COPYING.txt, MinGW-w64-runtime-COPYING.txt) and, from GCC, libgcc.a,
   libgcc_s.a, crtbegin.o and crtend.o (GPL 3 with the GCC runtime library exception: GCC-COPYING3.txt,
   GCC-COPYING.RUNTIME.txt), which are linked with the game code.
-  Python 3.12 "embeddable" from python.org (PSF license and those of its libraries: Python-LICENSE.txt), with Capstone
+  Python 3.12.10 "embeddable" from python.org (PSF license and those of its libraries: Python-LICENSE.txt, which also has
+  the conditions of the Microsoft C runtime that comes with it, vcruntime140.dll and vcruntime140_1.dll), with Capstone
   5.0.9 (BSD: Capstone-LICENSE.txt), lz4 (the Python bindings, BSD-3: lz4-LICENSE.txt; the LZ4 library inside them, BSD-2:
-  LZ4-library-BSD-2.txt) and Unicorn 2.1.4 (GPL 2: Unicorn-GPL-2.0.txt). Unicorn is loaded into the installer's process:
-  its full source code is in sources\unicorn-2.1.4.tar.gz (the one on PyPI), that of the installer and its builder (with
-  the Makefile that builds them) in sources\installer-source.zip, and that of the generator, as is, in
-  builder\python\gen.
+  LZ4-library-BSD-2.txt) and Unicorn 2.1.4 (GPL 2: Unicorn-GPL-2.0.txt). The generator's code is in builder\python\gen,
+  as it is.
   Inside the installer: zstd (BSD, zstd-LICENSE.txt).
 
-Source code of what comes from MSYS2
-  For all the libraries above that come from MSYS2 UCRT64 (libgcc, libstdc++, the MinGW-w64 CRT and headers, winpthreads,
-  libiconv, LLVM/clang/lld, libffi, libxml2, zlib, zstd, SDL3, Opus, shaderc, glslang, SPIRV-Tools): MSYS2-sources.txt has
-  the exact source package of each one (the version included here, with its patches and its build recipe), which can be
-  downloaded from repo.msys2.org. Those of libiconv and GCC (LGPL and GPL) are also attached to this version's GitHub
-  release, next to the installer.
+Source code
+  Unicorn is loaded into the installer's process, which makes the installer a GPL 2 program (below): the complete source
+  code of everything that runs in that process goes with it, and so does that of the LGPL/GPL libraries next to
+  smrpg-recomp.exe. SOURCES.txt says where each one is, with its sha256:
+  - in sources\: the installer and its builder (installer-source.zip, with the Makefile that builds them), Unicorn,
+    Capstone and lz4 (their source packages on PyPI) and FFmpeg;
+  - attached to this version's GitHub release, next to the installer: LLVM/clang/lld, GCC's runtime, the MinGW-w64 CRT,
+    headers and winpthreads, libiconv, libffi, libxml2, zlib and zstd (MSYS2's source packages, with their patches and
+    build recipes), and Python 3.12.10 with the libraries of its Windows build (bzip2, libffi, xz, zlib);
+  - SDL3, Opus, shaderc, glslang and SPIRV-Tools have permissive licenses: SOURCES.txt has the addresses of their MSYS2
+    source packages.
+  Microsoft's vcruntime140.dll and vcruntime140_1.dll, which come with Python, are the only parts without source code.
 
 Fonts
   Baloo 2 (SIL Open Font License, Baloo2-OFL.txt), BIZ UDPGothic (SIL Open Font License, BIZUDPGothic-OFL.txt),
@@ -73,4 +78,4 @@ its process: that program is the .exe you run and what runs inside its process, 
 lld, the embedded Python with Capstone, lz4 and Unicorn, and the generator); each of those parts also keeps its own
 license. The GPL 2 covers that program only, not the separate files it installs for the game (smrpg-recomp.exe,
 gamelib-src\, the DLLs next to smrpg-recomp.exe and the fonts): those are merely aggregated with it (GPL 2, section 2)
-and each keeps only its own license.
+and each keeps only its own license. Its source code: "Source code", above.

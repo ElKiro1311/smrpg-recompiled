@@ -74,5 +74,7 @@ carpeta del juego. No en las de LASRecomp: este port no es cosa suya.
   Vulkan Memory Allocator, Dear ImGui, SMAA, [lsfg-vk-android](https://github.com/GameNative/lsfg-vk-android) (la
   generación de Lossless Scaling) y lo que reparte el instalador (SDL3, FFmpeg LGPL, Opus, shaderc, LLVM/clang/lld,
   Python, Capstone, Unicorn…): cada uno con su licencia, en `third_party/` y en la carpeta `licenses\` de la instalación.
+  El instalador es un programa GPL 2, porque Unicorn funciona dentro de él: el código fuente de todas sus partes va dentro
+  o adjunto a cada release (`licenses\SOURCES.txt` dice dónde).
 - El código de LASRecomp y el de este port van con la licencia MIT de [`LICENSE`](LICENSE). Esa licencia no cubre
   Super Mario RPG ni nada de Nintendo, ni lo de `third_party/`, que conserva su propia licencia.
