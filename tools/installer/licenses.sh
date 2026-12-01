@@ -14,6 +14,15 @@ VENV=build/gen-venv/Lib/site-packages
 cp LICENSE "$D/LAS-Recomp-LICENSE.txt"
 cp tools/installer/LICENSES.txt "$D/README-LICENSES.txt"
 cp third_party/amd-fsr/AMD-FSR-SDK-LICENSE.md "$D/"
+# (SMRPG) NVIDIA Streamline's DLLs (DLSS, DLSS Frame Generation, Reflex): Streamline is MIT (with its third-party
+# notices); DLSS and DLSS-G (NGX) go under the NVIDIA RTX SDKs license, Reflex under NVIDIA's SDK license
+SLSDK=${STREAMLINE:-../sdk-nvidia/sl}  # (as the Makefile)
+cp third_party/nvidia-streamline/LICENSE.txt "$D/NVIDIA-Streamline-LICENSE.txt"
+if [ "${WITH_STREAMLINE:-1}" != 0 ]; then  # (with NVIDIA's DLLs only: the Makefile's WITH_STREAMLINE)
+    cp "$SLSDK/3rd-party-licenses.md" "$D/NVIDIA-Streamline-3rd-party-licenses.md"
+    cp "$SLSDK/bin/x64/nvngx_dlss.license.txt" "$D/NVIDIA-RTX-SDKs-LICENSE.txt"
+    cp "$SLSDK/bin/x64/reflex.license.txt" "$D/NVIDIA-Reflex-SDK-LICENSE.txt"
+fi
 # (SMRPG) lsfg.dll, Lossless Scaling frame generation (LSFG 3.1): the code of lsfg-vk-android (release branch) with its
 # submodules (DXVK's DXBC translator, pe-parse and volk); the player's Lossless.dll NEVER goes with the installer
 LSFGV=${LSFG_SRC:-../deps/src/lsfg-vk-android}  # (as tools/lsfg/build.sh)

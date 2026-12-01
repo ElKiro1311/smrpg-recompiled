@@ -335,13 +335,10 @@
  "Muestra las imágenes por segundo en la esquina superior derecha."},
 {"FPS limit",
  "Límite de FPS"},
-{"How many frames per second the game draws: 60 is what the console does. Higher is smoother. Battles are drawn at "
- "this limit too and their logic stays at 60 steps per second, as on the console: presses between steps are held, so "
- "that timed hits, sound and animations don't drift apart. With frame generation, 120 on screen.",
- "Cuántas imágenes por segundo dibuja el juego: 60 es lo de la consola. Más alto, más fluido. Los combates dibujan "
- "también a este límite y su lógica sigue a 60 pasos por segundo, como en la consola: las pulsaciones entre pasos se "
- "retienen, para que los golpes a tiempo, el sonido y las animaciones no se desfasen. Con la generación de "
- "fotogramas, 120 en pantalla."},
+{"How many frames per second the game draws: 60 is what the console does; 120, 180 and 240 are smoother. Battles keep "
+ "the console's pace at any of them.",
+ "Cuántas imágenes por segundo dibuja el juego: 60 es lo de la consola; 120, 180 y 240 son más fluidas. Los combates "
+ "van al ritmo de la consola con cualquiera."},
 {"On (fill the screen)",
  "Sí, llenar la pantalla"},
 {"Off (16:9 with bars)",
@@ -809,3 +806,99 @@
 {"input:Right stick Down", "Stick derecho abajo"},
 {"input:Right stick Left", "Stick derecho izquierda"},
 {"input:Right stick Right", "Stick derecho derecha"},
+// (SMRPG) NVIDIA DLSS, DLSS Frame Generation and Reflex (runtime/nvn/vulkan/vk_sl.cpp) and their menu rows
+{"NVIDIA DLSS",
+ "NVIDIA DLSS"},
+{"\n\nNVIDIA DLSS (GeForce RTX): the same, with NVIDIA's neural network (DLAA at the internal resolution). NVIDIA "
+ "DLSS: %s.",
+ "\n\nNVIDIA DLSS (GeForce RTX): lo mismo, con la red neuronal de NVIDIA (DLAA a la resolución interna). NVIDIA "
+ "DLSS: %s."},
+{"DLSS quality",
+ "Calidad de DLSS"},
+{"DLAA (native)",
+ "DLAA (nativo)"},
+{"DLAA: the scene is drawn at the internal resolution and DLSS only removes the jaggies. The rest: the scene is drawn "
+ "with fewer pixels (1.5, 1.7, 2 or 3 times less in width and height) and DLSS enlarges it to the internal resolution, "
+ "for more frames per second. The interface is always at full resolution. With the internal resolution set to "
+ "\"Dynamic\", DLAA only.",
+ "DLAA: la escena se dibuja a la resolución interna y DLSS solo quita los dientes de sierra. El resto: la escena se "
+ "dibuja con menos píxeles (1,5, 1,7, 2 o 3 veces menos de ancho y de alto) y DLSS la amplía a la resolución interna, "
+ "para más imágenes por segundo. La interfaz va siempre a resolución completa. Con la resolución interna en "
+ "\"Dinámica\", solo DLAA."},
+{"Generates a frame between every two of the game's (NVIDIA DLSS Frame Generation, GeForce RTX 40 and later): twice "
+ "the frames per second on screen and smoother motion. It turns NVIDIA Reflex on and adds some latency. It works best "
+ "with at least 60 game frames and the FPS limit at half the monitor's refresh rate. It pauses while this menu is "
+ "open.\n\nFrame generation: %s.",
+ "Genera una imagen intermedia entre cada dos del juego (NVIDIA DLSS Frame Generation, GeForce RTX 40 y posteriores): "
+ "en pantalla, el doble de imágenes por segundo y un movimiento más fluido. Activa NVIDIA Reflex y añade algo de "
+ "retardo. Va mejor con al menos 60 imágenes del juego y con el límite de FPS en la mitad de la frecuencia del "
+ "monitor. Se pausa con este menú abierto.\n\nGeneración de fotogramas: %s."},
+{"NVIDIA Reflex",
+ "NVIDIA Reflex"},
+{"On + Boost",
+ "Sí + Boost"},
+{"NVIDIA Reflex: the CPU waits just enough for the GPU, so that what you press shows up sooner. On + Boost also keeps "
+ "the GPU's clocks up. With DLSS frame generation it is always on.\n\nNVIDIA Reflex: %s.",
+ "NVIDIA Reflex: el procesador espera a la tarjeta gráfica lo justo, para que lo que pulsas se vea antes. Sí + Boost "
+ "además mantiene altas las frecuencias de la tarjeta. Con la generación de fotogramas de DLSS está siempre activo."
+ "\n\nNVIDIA Reflex: %s."},
+{"NVIDIA DLSS: not measured yet (%s).",
+ "NVIDIA DLSS: sin medir todavía (%s)."},
+{"NVIDIA DLSS frame generation: not measured yet (%s).",
+ "Generación de fotogramas de NVIDIA DLSS: sin medir todavía (%s)."},
+{"not available (%s)",
+ "no disponible (%s)"},
+{"error (%s)",
+ "error (%s)"},
+{"ready (DLSS %s)",
+ "listo (DLSS %s)"},
+{"NVIDIA DLSS %s at %ux%u",
+ "NVIDIA DLSS %s a %ux%u"},
+{"active (DLSS Frame Generation %s)",
+ "activa (DLSS Frame Generation %s)"},
+{"ready (starts with the first DLSS frame)",
+ "lista (empieza con el primer fotograma con DLSS)"},
+{"error (status %#x: see the log)",
+ "error (estado %#x: ver el registro)"},
+{"ready",
+ "listo"},
+{"markers only (no low latency mode on this GPU)",
+ "solo marcadores (esta tarjeta no tiene el modo de baja latencia)"},
+{"low latency on",
+ "baja latencia activada"},
+{"low latency on + boost",
+ "baja latencia activada + Boost"},
+{"low latency off",
+ "baja latencia apagada"},
+{"an NVIDIA RTX GPU is needed",
+ "hace falta una tarjeta NVIDIA RTX"},
+{"an NVIDIA GPU is needed",
+ "hace falta una tarjeta NVIDIA"},
+{"its DLLs are missing next to the program",
+ "faltan sus DLL junto al programa"},
+{"sl.interposer.dll is not signed by NVIDIA",
+ "sl.interposer.dll no está firmada por NVIDIA"},
+{"sl.interposer.dll lacks the expected API",
+ "sl.interposer.dll no tiene la API esperada"},
+{"the GPU in use is not NVIDIA's",
+ "la tarjeta en uso no es de NVIDIA"},
+{"none of DLSS, DLSS-G or Reflex runs on this GPU",
+ "ni DLSS, ni DLSS-G ni Reflex funcionan en esta tarjeta"},
+{"it did not start",
+ "no arrancó"},
+{"driver out of date",
+ "controlador desactualizado"},
+{"Windows out of date",
+ "Windows desactualizado"},
+{"hardware-accelerated GPU scheduling is off",
+ "la programación de GPU acelerada por hardware está desactivada"},
+{"no supported GPU",
+ "ninguna tarjeta compatible"},
+{"not supported on this GPU",
+ "no funciona en esta tarjeta"},
+{"its DLL is missing",
+ "falta su DLL"},
+{"not supported",
+ "no compatible"},
+{"failed to load",
+ "no se pudo cargar"},

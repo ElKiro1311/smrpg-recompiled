@@ -386,17 +386,20 @@ void f_7001cd0500(Cpu *c) {
 // press is lost between steps. With no battle, with the rate at 0 (the tail end of the battle), with
 // LARECOMP_BATTLE_FPS=30 or with LARECOMP_BATTLE_FIX=0 (the plan answers -1): the usual behavior.
 extern uint64_t rt_battle_statics(void);
-extern int rt_battle_plan(int rate, uint64_t *npad);
+extern int rt_battle_plan(int rate, uint64_t *npad, int frame);
 extern void rt_battle_step_view(int k, uint64_t npad, uint64_t *b_set, uint64_t *p_set);
 extern void rt_battle_step_note(void);
 void f_7001cd9360(Cpu *c);  // BattleManager.update_common
+void f_70017a4990(Cpu *c);  // UnityEngine.Time.get_frameCount
 void f_7001cd9250(Cpu *c) {
     uint64_t inst = 0, s = rt_battle_statics();
     if (s) inst = LD64(s + 0x10);
     if (!inst) return;  // (the original's guard: _instance == null)
     int rate = (int)LD32(inst + 0x1c8);
     uint64_t npad = 0;
-    int n = rt_battle_plan(rate, &npad);
+    c->x[0] = 0, c->x[30] = 0x7001cd92fcull;
+    f_70017a4990(c);  // (Time.frameCount: the bones' turns ask for this frame's steps in its late update)
+    int n = rt_battle_plan(rate, &npad, (int32_t)c->x[0]);
     if (n < 0) {  // (the pacing doesn't apply: like the original, one step per frame, two with a rate of 30)
         rt_battle_step_note();
         c->x[0] = inst, c->x[30] = 0x7001cd92fcull, f_7001cd9360(c);
@@ -415,4 +418,160 @@ void f_7001cd9250(Cpu *c) {
         ST64(npad + 8, ob), ST64(npad + 0x28, op);
     }
     // (n == 0: no step is due this frame; the edges seen stay latched for the next step due)
+}
+
+// ---------------------------------------------------------------- the bones' turns in battle, at any FPS limit
+// main 0x7001e662c0 = BattleCharacterMotion.ComponentObject.late_update: a bone (the head, spine2 and the parts in
+// _component_list of each BattleCharacterMotion; Mevius's clock hands) that the battle turns on top of the pose the
+// Animator gave it this frame. set_angles (main 0x7001e6e3a0) starts a turn from _prev_euler_angles (+0x2c) to
+// _dest_euler_angles (+0x38) over _rotate_end_frame (+0x4c) + 1 calls, counted in _rotate_current_frame (+0x48); the
+// battle's flows call it (BattleManager.PcFlow and pc_action: coroutines, which Unity runs once per drawn frame after
+// Update), and so does the reserve list that update_rotate_reserve steps in each logic step. Each call puts the turn
+// at t = (count + 1) / (end + 1) and counts one. If the Animator rewrote the bone since the last call (its local euler
+// angles differ from _prev_frame_local_euler_angles, +0x20, the last ones written), the turn at t goes on top of the
+// new pose; if not, one call's share is added to what is there. Past the end the final turn stays (re-applied when the
+// Animator rewrites the bone), or is dropped with _is_requested_end_after_move (+0x45). Modes (+0x50): 0 local euler
+// angles, 1 world euler angles, 2 around the world X axis through the bone's position.
+// The game calls it once per drawn frame (BattleManager.late_update), so the turns went at the drawing rate (issue
+// #5): at 180 FPS Mario's head and upper body (Head, Spine2) turned three times as fast (a 10-count turn in 3 logic
+// steps, 56 ms, against 10 and 166 ms at 60), and at 30 half as fast, while the logic steps (60 a second,
+// hle/battle_rate.c), the reserve list that chains the turns and the Animator kept their pace. Calling the whole late
+// update once per step instead left the bones without their turn on the frames between steps (the Animator rewrites
+// them every drawn frame): Mario's head drawn out of place on two frames out of three.
+// Here a drawn frame counts as many as the logic steps BattleManager.update took in it (rt_battle_frame_steps):
+//  - one or more: the game's code once per step. If the Animator rewrote the bone, the count moves on by the extra
+//    steps first and the code runs once: the turn at the last step's t on the new pose, as that step's frame has it at
+//    60 FPS (running it k times on one pose would add the later shares to euler angles read back from the bone). A
+//    turn that starts on a frame of k steps gets all k even if it started in a later one, or after them (the flows):
+//    up to k - 1 counts early, on a frame of 2 or 3 steps (a hitch, or the FPS limit at 30: the head's 5-count turns
+//    took 4 logic steps there);
+//  - none: the count holds. If the Animator rewrote the bone, the code runs with the count one back (the turn at the
+//    same t as on the last step, on this frame's pose; its own increment puts the count back); if not, the bone still
+//    has its turn.
+// Without the pacing (outside battle, LARECOMP_BATTLE_FIX=0, LARECOMP_BATTLE_FPS=30, LARECOMP_BATTLE_TURNS=0): once
+// per frame, as the game.
+extern int rt_battle_frame_steps(int frame);
+extern void rt_battle_turn_note(uint64_t bone, int before, int after, int end, int held);
+void f_70017a7e80(Cpu *c);  // Transform.get_localEulerAngles -> (s0, s1, s2)
+void f_70017a7f70(Cpu *c);  // Transform.set_localEulerAngles(s0, s1, s2)
+void f_70017a7cb0(Cpu *c);  // Transform.get_eulerAngles
+void f_70017a7da0(Cpu *c);  // Transform.set_eulerAngles
+void f_70017a7860(Cpu *c);  // Transform.get_position
+void f_70017a9720(Cpu *c);  // Transform.RotateAround(point s0-s2, axis s3-s5, angle s6)
+typedef struct { float x, y, z; } Vec3;
+static Vec3 ldv3(uint64_t a) { return (Vec3){ldf(a), ldf(a + 4), ldf(a + 8)}; }
+static Vec3 tf_get(Cpu *c, void (*get)(Cpu *), uint64_t tf) {
+    c->x[0] = tf, c->x[1] = 0, c->x[30] = 0x7001e666a4ull;
+    get(c);
+    return (Vec3){sreg(c, 0), sreg(c, 1), sreg(c, 2)};
+}
+static void tf_set(Cpu *c, void (*set)(Cpu *), uint64_t tf, Vec3 v) {
+    c->x[0] = tf, c->x[1] = 0, c->x[30] = 0x7001e66698ull;
+    set_sreg(c, 0, v.x), set_sreg(c, 1, v.y), set_sreg(c, 2, v.z);
+    set(c);
+}
+static void tf_turn_x(Cpu *c, uint64_t tf, float angle) {  // RotateAround(position, Vector3.right, angle)
+    Vec3 p = tf_get(c, f_70017a7860, tf);
+    c->x[0] = tf, c->x[1] = 0, c->x[30] = 0x7001e66698ull;
+    set_sreg(c, 0, p.x), set_sreg(c, 1, p.y), set_sreg(c, 2, p.z);
+    set_sreg(c, 3, 1.0f), set_sreg(c, 4, 0.0f), set_sreg(c, 5, 0.0f), set_sreg(c, 6, angle);
+    f_70017a9720(c);
+}
+// One run of the game's code, as it is (the float operations one per statement, in its order: no fused multiply-adds),
+// apart from the count: hold = one back first, and nothing at all if the Animator didn't rewrite the bone; ahead = the
+// steps it moves on first if the Animator rewrote it (never past end + 1, where the game's count stops). Returns 1 if
+// the Animator had rewritten the bone, 0 if not, -1 without a turn (no transform, or not turning).
+static int turn_run(Cpu *c, uint64_t self, int hold, int ahead) {
+    if (!(LD8(0x7003cb7c6aull) & 1)) {  // (the original's metadata, the first time: Mathf, UnityEngine.Object)
+        c->x[0] = LD64(0x7003a4c358ull), c->x[30] = 0x7001e662f8ull;
+        f_70000c4150(c);
+        c->x[0] = LD64(0x7003a477b8ull), c->x[30] = 0x7001e66304ull;
+        f_70000c4150(c);
+        ST8(0x7003cb7c6aull, 1);
+    }
+    uint64_t obj = LD64(LD64(0x7003a477b8ull)), tf = LD64(self + 0x10);
+    if (!LD32(obj + 0xe0)) {  // (UnityEngine.Object's static constructor)
+        c->x[0] = obj, c->x[30] = 0x7001e66320ull;
+        f_70000c4330(c);
+    }
+    c->x[0] = tf, c->x[1] = 0, c->x[2] = 0, c->x[30] = 0x7001e66330ull;
+    f_700179f800(c);  // (_transform == null: also a destroyed one)
+    if ((c->x[0] & 1) || !LD8(self + 0x44)) return -1;
+    Vec3 e = tf_get(c, f_70017a7e80, tf), w = ldv3(self + 0x20);
+    float dx = e.x - w.x, dy = e.y - w.y, dz = e.z - w.z;
+    float xx = dx * dx, yy = dy * dy, zz = dz * dz;
+    float sq = xx + yy;
+    sq = zz + sq;
+    float eps = ldf(LD64(LD64(LD64(0x7003a4c358ull)) + 0xb8));  // Mathf.Epsilon (Mathf's statics +0)
+    int rewritten = !(sq <= eps);  // (NaN: rewritten, as the game's FCMP + LS)
+    if (hold) {
+        if (!rewritten) return 0;
+        ST32(self + 0x48, LD32(self + 0x48) - 1);
+    } else if (ahead > 0 && rewritten) {
+        int64_t n = (int32_t)LD32(self + 0x48), stop = (int32_t)(LD32(self + 0x4c) + 1u);
+        ST32(self + 0x48, (uint32_t)(n + ahead <= stop ? n + ahead : n > stop ? n : stop));
+    }
+    int32_t count = (int32_t)LD32(self + 0x48), mode = (int32_t)LD32(self + 0x50);
+    int32_t n1 = (int32_t)((uint32_t)count + 1u), e1 = (int32_t)(LD32(self + 0x4c) + 1u);  // (32-bit, as the game)
+    Vec3 p = ldv3(self + 0x2c), d = ldv3(self + 0x38);
+    if (n1 > e1) {  // past the end
+        if (LD8(self + 0x45)) {  // (the turn is dropped: not active, no request, start and destination Vector3.zero)
+            ST16(self + 0x44, 0);
+            uint64_t flag = LD64(0x7003a4c340ull);
+            if (!LD8(flag)) {
+                c->x[0] = LD64(0x7003a4c348ull), c->x[30] = 0x7001e663c0ull;
+                f_70000c4150(c);
+                ST8(flag, 1);
+            }
+            uint64_t zero = LD64(LD64(LD64(0x7003a4c348ull)) + 0xb8);  // (Vector3's statics: zeroVector at +0)
+            memcpy((void *)(uintptr_t)(self + 0x2c), (const void *)(uintptr_t)zero, 12);
+            memcpy((void *)(uintptr_t)(self + 0x38), (const void *)(uintptr_t)zero, 12);
+            return rewritten;
+        }
+        if (!rewritten) return 0;
+        if (mode == 0 || mode == 1) {
+            Vec3 v = tf_get(c, mode == 0 ? f_70017a7e80 : f_70017a7cb0, tf);
+            v.x = v.x + d.x, v.y = v.y + d.y, v.z = v.z + d.z;
+            tf_set(c, mode == 0 ? f_70017a7f70 : f_70017a7da0, tf, v);
+        } else if (mode == 2) tf_turn_x(c, tf, d.x);
+        return 1;
+    }
+    if (count >= 0 && (mode == 0 || mode == 1)) {
+        float ox = d.x - p.x, oy = d.y - p.y, oz = d.z - p.z, f;
+        if (rewritten) {  // the turn at t on the new pose
+            f = (float)n1 / (float)e1;
+            ox = f * ox, oy = f * oy, oz = f * oz;
+            ox = p.x + ox, oy = p.y + oy, oz = p.z + oz;
+        } else {  // one call's share
+            f = 1.0f / (float)e1;
+            ox = f * ox, oy = f * oy, oz = f * oz;
+        }
+        Vec3 v = tf_get(c, mode == 0 ? f_70017a7e80 : f_70017a7cb0, tf);
+        v.x = v.x + ox, v.y = v.y + oy, v.z = v.z + oz;
+        tf_set(c, mode == 0 ? f_70017a7f70 : f_70017a7da0, tf, v);
+    } else if (count >= 0 && mode == 2) {
+        float a = d.x - p.x, f = rewritten ? (float)n1 / (float)e1 : 1.0f / (float)e1;
+        a = f * a;
+        if (rewritten) a = p.x + a;
+        tf_turn_x(c, tf, a);
+    }
+    Vec3 now = tf_get(c, f_70017a7e80, tf);
+    memcpy((void *)(uintptr_t)(self + 0x20), &now, 12);
+    ST32(self + 0x48, LD32(self + 0x48) + 1);
+    return rewritten;
+}
+void f_7001e662c0(Cpu *c) {
+    FN_ENTER(0x7001e662c0ull);
+    uint64_t self = c->x[0], ret = c->x[30];
+    c->x[0] = 0, c->x[30] = 0x7001e662c0ull;
+    f_70017a4990(c);  // (Time.frameCount)
+    int k = rt_battle_frame_steps((int32_t)c->x[0]);
+    int32_t before = (int32_t)LD32(self + 0x48);
+    int held = 0;
+    if (k < 0) turn_run(c, self, 0, 0);
+    else if (k == 0) held = turn_run(c, self, 1, 0) > 0;
+    else if (turn_run(c, self, 0, k - 1) == 0)  // (not rewritten: the rest of the steps one by one, as the game)
+        for (int i = 1; i < k; i++) turn_run(c, self, 0, 0);
+    rt_battle_turn_note(self, before, (int32_t)LD32(self + 0x48), (int32_t)LD32(self + 0x4c), held);
+    c->x[30] = ret;
 }

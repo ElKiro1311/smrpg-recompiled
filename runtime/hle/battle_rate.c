@@ -17,14 +17,23 @@
 // whatever was pressed or released since the previous step is latched and handed to the next step due, as if the button
 // had been down for that whole console frame. The extra steps of a single frame get the real snapshot (two steps per
 // frame already existed in 30 mode and the game copes well with it).
+// What the battle does once per drawn frame instead of once per logic step keeps its pace at any rate: the late update
+// (the Animator, effects that follow another object by its change in position), the flows (BattleManager.PcFlow and
+// pc_action: coroutines that wait on the logic) and the menus. All but the turns of the characters' bones
+// (BattleCharacterMotion.ComponentObject.late_update, replaced in tools/game_overrides.c), which count calls: they take
+// the steps of each frame from here (rt_battle_frame_steps). The battle's end line says how many logic steps the turns
+// took per count (1.00: the console's pace; it was 0.35 at 180 FPS).
 // With frame generation (vk_lsfg.c battle_slow): the battle needs 60 real frames to take its 60 steps in; if they don't
 // fit with the multiplier and the display, generation is turned off while it lasts, as before.
 // Tests: LARECOMP_BATTLE_FPS=30 (the debug mode: vsync at 60 Hz and two steps per frame, as before);
 // LARECOMP_BATTLE_FIX=0 (as the game does it: the rate it asks for and one step per frame at the "FPS limit", the
-// battle sped up, for comparison).
+// battle sped up, for comparison); LARECOMP_BATTLE_TURNS=0 (the logic paced, but the bones' turns once per drawn frame
+// as the game calls them, for comparison); LARECOMP_LOG_TURNS=1 (a line per finished turn: its counts, logic steps and
+// ms).
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "../hle.h"
 #include "../platform.h"
@@ -45,7 +54,16 @@ static uint64_t battle_t0_ns;          // when the battle started, for the call 
 static uint64_t steps_run;             // steps planned by the pacing (counted by whoever asks for them)
 static uint64_t update_calls;          // ACTUAL calls to update_common (counted by whoever makes them: must match
                                        // steps_run - if not, someone is taking extra steps)
-static void pace_clear(void) { acc_ns = last_ns = 0, pend_down = pend_up = last_buttons = 0, npad_addr = 0, pace_started = 0; steps_run = update_calls = 0; }
+static int frame_steps = -1;           // what the plan gave (-1: not paced) on Unity frame frame_of_steps
+static int frame_of_steps = -1;        //   (Time.frameCount: the bones' turns read it later in the same frame)
+static struct { uint64_t bone, step0, ns0; } turns[64];  // turns under way: bone, logic step and time they started at
+static uint64_t turn_steps, turn_counts, turn_done, turn_holds;  // finished turns: logic steps they took, and counts;
+                                                                 // re-applications on frames without a step
+static void pace_clear(void) {
+    acc_ns = last_ns = 0, pend_down = pend_up = last_buttons = 0, npad_addr = 0, pace_started = 0;
+    steps_run = update_calls = 0, frame_steps = frame_of_steps = -1;
+    memset(turns, 0, sizeof turns), turn_steps = turn_counts = turn_done = turn_holds = 0;
+}
 
 RT_ON_RESET(battle_rate_reset) { bm_statics = 0, battle_on = 0; pace_clear(); }  // (a restart rebuilds game memory)
 
@@ -96,10 +114,13 @@ void rt_battle_poll(void) {
             (long long)(battle_t0_ns / 1000000));
     }
     if (!on && battle_on)
-        LOG("[battle] ends (frame %llu, %lld ms, %llu logic steps, %llu calls to update_common, %.1f per second)\n",
+        LOG("[battle] ends (frame %llu, %lld ms, %llu logic steps, %llu calls to update_common, %.1f per second; %llu "
+            "bone turns, %.2f logic steps per count, %llu re-applied without a step)\n",
             (unsigned long long)renderer_present_count(), (long long)(plat_now_ns() / 1000000),
             (unsigned long long)steps_run, (unsigned long long)update_calls,
-            update_calls * 1000.0 / (double)((plat_now_ns() - battle_t0_ns) / 1000000 + 1));
+            update_calls * 1000.0 / (double)((plat_now_ns() - battle_t0_ns) / 1000000 + 1),
+            (unsigned long long)turn_done, turn_counts ? (double)turn_steps / (double)turn_counts : 0.0,
+            (unsigned long long)turn_holds);
     battle_on = on;
 }
 
@@ -116,7 +137,7 @@ bool rt_battle_vsync_60(void) { return battle_on != 0; }
 // from this pacing for the accumulated time (0: no step is due this frame, and update_common is NOT called). The
 // address of the controller snapshot goes in *npad (0 only with -1). Along the way it latches the snapshot's edges
 // since the previous step.
-int rt_battle_plan(int rate, uint64_t *npad) {
+static int plan_steps(int rate, uint64_t *npad) {
     static const uint64_t PERIOD = 1000000000ull / 60;
     *npad = 0;
     if (!fix_on() || want != 60 || !battle_on || rate != 60) return -1;
@@ -140,6 +161,50 @@ int rt_battle_plan(int rate, uint64_t *npad) {
     acc_ns -= (uint64_t)steps * PERIOD;
     steps_run += (uint64_t)steps;
     return steps;
+}
+// (frame: Unity's Time.frameCount, so that what runs later in the same frame can ask for its steps)
+int rt_battle_plan(int rate, uint64_t *npad, int frame) {
+    frame_steps = plan_steps(rate, npad), frame_of_steps = frame;
+    return frame_steps;
+}
+
+// (tools/game_overrides.c, the bones' turns, in BattleManager.late_update: once per drawn frame and bone) the logic
+// steps BattleManager.update took on this Unity frame: -1 if they weren't paced, or if there was no plan on this frame
+// (the original path: one turn count per drawn frame)
+int rt_battle_frame_steps(int frame) {
+    static int on = -1;
+    if (on < 0) on = !getenv("LARECOMP_BATTLE_TURNS") || atoi(getenv("LARECOMP_BATTLE_TURNS")) != 0;
+    return on && frame == frame_of_steps ? frame_steps : -1;
+}
+
+// (tools/game_overrides.c, after a bone's turn on a drawn frame) its count before and after (_rotate_current_frame),
+// its end (_rotate_end_frame) and whether it was re-applied with the count held. A turn starts when its count leaves 0
+// (where set_angles puts it) and is done at end + 1: at the console's pace, one count per logic step.
+void rt_battle_turn_note(uint64_t bone, int before, int after, int end, int held) {
+    static int log_on = -1;
+    if (log_on < 0) log_on = getenv("LARECOMP_LOG_TURNS") && atoi(getenv("LARECOMP_LOG_TURNS")) != 0;
+    turn_holds += (uint64_t)held;
+    if (after == before) return;
+    int i = 0;
+    while (i < 64 && turns[i].bone != bone) i++;
+    if (before == 0) {  // (started: in a free place, or over the oldest)
+        if (i == 64) {
+            i = 0;
+            for (int j = 0; j < 64; j++) {
+                if (!turns[j].bone) { i = j; break; }
+                if (turns[j].step0 < turns[i].step0) i = j;
+            }
+        }
+        turns[i].bone = bone, turns[i].step0 = update_calls, turns[i].ns0 = plat_now_ns();
+    }
+    if (i == 64 || after != end + 1 || end <= 0) return;
+    uint64_t steps = update_calls - turns[i].step0;
+    turn_steps += steps, turn_counts += (uint64_t)end, turn_done++;
+    if (log_on)
+        LOG("[turn] bone %llx: %d counts in %llu logic steps, %.0f ms (step %llu, %.2f s into the battle)\n",
+            (unsigned long long)bone, end, (unsigned long long)steps, (double)(plat_now_ns() - turns[i].ns0) / 1e6,
+            (unsigned long long)update_calls, (double)(plat_now_ns() - battle_t0_ns) / 1e9);
+    turns[i].bone = 0;
 }
 
 // (tools/game_overrides.c, before each step) the snapshot this step sees: the first one, the real snapshot with the

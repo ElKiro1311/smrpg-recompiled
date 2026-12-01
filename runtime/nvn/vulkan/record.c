@@ -52,6 +52,7 @@
 #include "../../platform.h"
 #include "../rqueue.h"
 #include "vk_fg.h"
+#include "vk_sl.h"
 
 // ================================================================== the ring
 typedef void (*PktFn)(const void *args);
@@ -604,7 +605,8 @@ void rec_QueueSubmit2(const VkSubmitInfo2 *si, uint64_t seq) {
     ENQ_END();
 }
 
-typedef struct { VkSemaphore wait; VkSwapchainKHR swapchain; uint32_t image; bool fg; } PresentArgs;  // (fg: AMD's swapchain)
+// (fg: AMD's swapchain; frame: the present's number, for NVIDIA Reflex's present markers, vk_sl.cpp)
+typedef struct { VkSemaphore wait; VkSwapchainKHR swapchain; uint32_t image; bool fg; uint64_t frame; } PresentArgs;
 void vk_lsfg_flush_pending(void);  // (SMRPG: vk_lsfg.c, the real frame Lossless Scaling generation left for later)
 static void present_run(const void *p) {
     const PresentArgs *a = p;
@@ -617,7 +619,7 @@ static void present_run(const void *p) {
     if (a->fg) r = vk_fg_present(g_vk.queue, &pi);  // (SMRPG: AMD submits its work inside, under the queue lock)
     else {
         vk_queue_lock();
-        r = vkQueuePresentKHR(g_vk.queue, &pi);
+        r = vk_sc_present(g_vk.queue, &pi, a->frame);  // (SMRPG: through NVIDIA Streamline with it on)
         vk_queue_unlock();
     }
     rq_watch(NULL, 0);
@@ -642,7 +644,8 @@ static void present_run(const void *p) {
     }
 }
 void rec_QueuePresentKHR(VkSemaphore wait, VkSwapchainKHR swapchain, uint32_t image) {
-    PresentArgs a = {wait, swapchain, image, vk_fg_active()};
+    extern uint64_t renderer_exec_frame(void);
+    PresentArgs a = {wait, swapchain, image, vk_fg_active(), renderer_exec_frame()};
     presents_queued++;
     if (on <= 0) {  // (the wait is this thread's: idle for the pacer, as before)
         uint64_t t0 = NOW();
@@ -665,7 +668,7 @@ VkResult rec_present_direct(VkSemaphore wait, VkSwapchainKHR swapchain, uint32_t
                            .swapchainCount = 1, .pSwapchains = &swapchain, .pImageIndices = &image};
     uint64_t t0 = NOW();
     vk_queue_lock();
-    VkResult r = vkQueuePresentKHR(g_vk.queue, &pi);
+    VkResult r = vk_sc_present(g_vk.queue, &pi, UINT64_MAX);  // (SMRPG: through NVIDIA Streamline with it on)
     vk_queue_unlock();
     __atomic_fetch_add(&g_vk_frame_waits[2], NOW() - t0, __ATOMIC_RELAXED);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) atomic_store_explicit(&present_recreate, 1, memory_order_release);

@@ -108,12 +108,14 @@ bool rt_unity_screen_follow_failed(void) { return follow_failed; }
 double rt_unity_screen_aspect(void) { return g_guest_h > 0 ? (double)g_guest_w / (double)g_guest_h : 16.0 / 9.0; }
 
 // Should URP draw its motion vectors? (tools/game_overrides.c, GetRenderPassInputs). AMD FSR needs them (Anti-aliasing:
-// AMD FSR, vulkan/vk_fsr.cpp); LARECOMP_FORCE_MV=1 forces them for testing.
+// AMD FSR, vulkan/vk_fsr.cpp), and so does NVIDIA DLSS (vulkan/vk_sl.cpp); LARECOMP_FORCE_MV=1 forces them for testing.
 int rt_force_motion_vectors(void) {
     static int env = -1;
     if (env < 0) env = getenv("LARECOMP_FORCE_MV") ? atoi(getenv("LARECOMP_FORCE_MV")) : 0;
     extern bool vk_fsr_available(void);
-    return env || (g_settings.antialias == AA_FSR && vk_fsr_available());
+    extern bool vk_sl_dlss_available(void);
+    return env || (g_settings.antialias == AA_FSR && vk_fsr_available()) ||
+           (g_settings.antialias == AA_DLSS && vk_sl_dlss_available());
 }
 
 // The UI in widescreen. Unity's CanvasScaler ("scale with screen size" mode) computes each canvas's scale from the

@@ -22,6 +22,7 @@
 // rebuilt).
 #include "vk.h"
 #include "record.h"
+#include "vk_sl.h"
 #include "../../settings.h"
 #include "../../ui/tr.h"
 #include "../../../tools/lsfg/lsfg_smrpg.h"
@@ -112,7 +113,7 @@ static void pend_present(bool quiet) {
     VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &pend.wait,
                            .swapchainCount = 1, .pSwapchains = &pend.sc, .pImageIndices = &pend.img};
     vk_queue_lock();
-    vkQueuePresentKHR(g_vk.queue, &pi);
+    vk_sc_present(g_vk.queue, &pi, UINT64_MAX);  // (SMRPG: through NVIDIA Streamline with it on, vk_sl.cpp)
     vk_queue_unlock();
 }
 void vk_lsfg_flush_pending(void) { pend_present(false); }  // (record.c present_run, on the recorder)
@@ -239,6 +240,8 @@ bool vk_lsfg_wanted(void) {
     if (m < 2 || m > 4) { status("off"); return false; }  // (the status, for the menu: why it isn't running)
     if (g_settings.hdr) { status("does not work with HDR (turn HDR off to use it)"); return false; }
     if (vk_fg_active()) { status("does not work together with AMD frame generation"); return false; }
+    extern bool vk_sl_fg_wanted(void);  // (device.c)
+    if (vk_sl_fg_wanted()) { status("does not work together with DLSS frame generation"); return false; }
     if (!g_vk.lsfg_features) {
         status("the GPU lacks what its shaders need (extended image formats, Vulkan memory model)");
         return false;
@@ -568,7 +571,7 @@ static void ls_run(const void *p) {
         VkFence f = L.fence[slot][i];
         if (vkWaitForFences(g_vk.dev, 1, &f, VK_TRUE, 1000000000ull) != VK_SUCCESS) { L.st_skip++; continue; }
         uint32_t gi;
-        VkResult r = vkAcquireNextImageKHR(g_vk.dev, sc, 100000000ull, L.acq[slot][i], VK_NULL_HANDLE, &gi);
+        VkResult r = vk_sc_acquire(sc, 100000000ull, L.acq[slot][i], &gi);
         if (r == VK_TIMEOUT || r == VK_NOT_READY) { L.st_skip++; continue; }
         if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { L.st_skip++; cut = true; break; }  // (OUT_OF_DATE: the real one
                                                             // will report it)

@@ -28,7 +28,15 @@
 extern "C" bool vk_imgui_backend_init(void);  // runtime/nvn/vulkan/imgui_glue.cpp
 extern "C" const char *vk_fsr_status(void);  // (SMRPG) runtime/nvn/vulkan/vk_fsr.cpp
 extern "C" const char *vk_fg_status(void);   // (SMRPG) runtime/nvn/vulkan/vk_fg.cpp
+// (SMRPG) NVIDIA Streamline: DLSS, DLSS Frame Generation and Reflex (runtime/nvn/vulkan/vk_sl.cpp)
+extern "C" bool vk_sl_dlss_available(void);
+extern "C" bool vk_sl_fg_available(void);
+extern "C" bool vk_sl_reflex_available(void);
+extern "C" const char *vk_sl_dlss_status(void);
+extern "C" const char *vk_sl_fg_status(void);
+extern "C" const char *vk_sl_reflex_status(void);
 extern "C" bool vk_fg_generating(void);
+extern "C" bool vk_sl_fg_generating(void);  // (vulkan/vk_sl.cpp: DLSS Frame Generation)
 extern "C" bool vk_lsfg_wanted(void);       // (SMRPG) runtime/nvn/vulkan/vk_lsfg.c
 extern "C" const char *vk_lsfg_status(void);
 extern "C" double vk_lsfg_gpu_ms(void);
@@ -693,6 +701,10 @@ static void impact_for(int which, Impact &im) {
             im.add("AMD FSR is not running right now (%s): nothing.", vk_fsr_status());
             break;
         }
+        if (aa == AA_DLSS) {  // (SMRPG: not measured, there is no NVIDIA GPU on the test PC)
+            im.add("NVIDIA DLSS: not measured yet (%s).", vk_sl_dlss_status());
+            break;
+        }
         // (FSR) measured on the test PC (RX 9070 XT) with its pass on its own (LARECOMP_GPUPROF_AT): FSR 4, 1.4 ms at
         // 3440x1440 and 3.1 ms at 5160x2160 (it grows with the pixels: its neural network goes over all of them); at
         // 5160x2160, FSR 3.1 2.25 ms (72%) and FSR 2.3 1.7 ms (54%). The version: the chosen one, or with "Automatic"
@@ -724,6 +736,10 @@ static void impact_for(int which, Impact &im) {
     case IM_FGVER: {
         if (!g_settings.framegen) {
             im.add("Off: nothing.");
+            break;
+        }
+        if (g_settings.antialias == AA_DLSS) {  // (SMRPG: not measured, there is no NVIDIA GPU on the test PC)
+            im.add("NVIDIA DLSS frame generation: not measured yet (%s).", vk_sl_fg_status());
             break;
         }
         if (!n->vram_fg) {
@@ -1077,15 +1093,16 @@ static void tab_display_smrpg(void) {
     opt_toggle("Show FPS", &g_settings.show_fps, false,
                with_impact(IM_NONE, "Shows the frames per second in the top right corner."));
     {
-        static const char *fl[] = {"30", "60", "90", "120", "144", "165", "240"};
-        static const int flv[] = {30, 60, 90, 120, 144, 165, 240};
+        // (SMRPG) 30, 60 and multiples of 60: a battle takes 60 logic steps a second (hle/battle_rate.c), and with a
+        // multiple every step lasts the same number of drawn frames (at 144 they would alternate 2 and 3: a judder).
+        // Older values: settings.c.
+        static const char *fl[] = {"30", "60", "120", "180", "240"};
+        static const int flv[] = {30, 60, 120, 180, 240};
         int fi = 1;
-        for (int i = 0; i < 7; i++) if (flv[i] == g_settings.fps_limit) fi = i;
-        if (opt_choice("FPS limit", &fi, fl, 7, 1, with_impact(IM_FPS,
-                       "How many frames per second the game draws: 60 is what the console does. Higher is smoother. "
-                       "Battles are drawn at this limit too and their logic stays at 60 steps per second, as on the "
-                       "console: presses between steps are held, so that timed hits, sound and animations don't "
-                       "drift apart. With frame generation, 120 on screen."), false))
+        for (int i = 0; i < 5; i++) if (flv[i] == g_settings.fps_limit) fi = i;
+        if (opt_choice("FPS limit", &fi, fl, 5, 1, with_impact(IM_FPS,
+                       "How many frames per second the game draws: 60 is what the console does; 120, 180 and 240 are "
+                       "smoother. Battles keep the console's pace at any of them."), false))
             g_settings.fps_limit = flv[fi];
     }
     {
@@ -1152,15 +1169,49 @@ static void tab_display_smrpg(void) {
             g_settings.upscaler = ui ? UPSCALE_SHARP : UPSCALE_BILINEAR, g_settings.upscaler_auto = false;
     }
     {
-        static const char *aa[] = {"Off", "SMAA", "AMD FSR"};
-        char d[700];
-        snprintf(d, sizeof d,
+        // (SMRPG) NVIDIA DLSS, only where it runs (an NVIDIA RTX GPU with Streamline's DLLs: vk_sl.cpp), or if chosen
+        static const char *aa[] = {"Off", "SMAA", "AMD FSR", "NVIDIA DLSS"};
+        bool dlss = vk_sl_dlss_available() || g_settings.antialias == AA_DLSS;
+        char d[1100];
+        int k = snprintf(d, sizeof d,
                  tr("Smooths the jagged edges of the image. SMAA: finds the edges and blends only along them, so "
                  "textures stay sharp. AMD FSR: temporal anti-aliasing (FSR 4 on Radeon RX 9000, FSR 3.1 on the "
                  "rest) with the game's own motion vectors: it gathers several frames, with stable edges and fine "
                  "detail without the cost of supersampling. They can be combined with supersampling.\n\nAMD FSR: %s."),
                  vk_fsr_status());
-        opt_choice("Anti-aliasing", &g_settings.antialias, aa, 3, AA_OFF, with_impact(IM_AA, d));
+        if (dlss && k > 0 && k < (int)sizeof d)
+            snprintf(d + k, sizeof d - k, tr("\n\nNVIDIA DLSS (GeForce RTX): the same, with NVIDIA's neural network (DLAA "
+                     "at the internal resolution). NVIDIA DLSS: %s."), vk_sl_dlss_status());
+        opt_choice("Anti-aliasing", &g_settings.antialias, aa, dlss ? 4 : 3, AA_OFF, with_impact(IM_AA, d));
+    }
+    if (g_settings.antialias == AA_DLSS) {  // (SMRPG) NVIDIA DLSS (vulkan/vk_sl.cpp)
+        static const char *dm[] = {"DLAA (native)", "Quality (x1.5)", "Balanced (x1.7)", "Performance (x2)",
+                                   "Ultra performance (x3)"};
+        opt_choice("DLSS quality", &g_settings.fsr_mode, dm, 5, 0, with_impact(IM_FSRMODE,
+                   "DLAA: the scene is drawn at the internal resolution and DLSS only removes the jaggies. The rest: "
+                   "the scene is drawn with fewer pixels (1.5, 1.7, 2 or 3 times less in width and height) and DLSS "
+                   "enlarges it to the internal resolution, for more frames per second. The interface is always at "
+                   "full resolution. With the internal resolution set to \"Dynamic\", DLAA only."),
+                   false);
+        if (vk_sl_fg_available() || g_settings.framegen) {
+            char fgd[900];
+            snprintf(fgd, sizeof fgd,
+                     tr("Generates a frame between every two of the game's (NVIDIA DLSS Frame Generation, GeForce RTX 40 "
+                     "and later): twice the frames per second on screen and smoother motion. It turns NVIDIA Reflex on "
+                     "and adds some latency. It works best with at least 60 game frames and the FPS limit at half the "
+                     "monitor's refresh rate. It pauses while this menu is open.\n\nFrame generation: %s."),
+                     vk_sl_fg_status());
+            opt_toggle("Frame generation", &g_settings.framegen, false, with_impact(IM_FG, fgd));
+        }
+    }
+    if (vk_sl_reflex_available()) {  // (SMRPG) NVIDIA Reflex (vulkan/vk_sl.cpp)
+        static const char *rm[] = {"Off", "On", "On + Boost"};
+        char rd[600];
+        snprintf(rd, sizeof rd,
+                 tr("NVIDIA Reflex: the CPU waits just enough for the GPU, so that what you press shows up sooner. On + "
+                 "Boost also keeps the GPU's clocks up. With DLSS frame generation it is always on.\n\nNVIDIA "
+                 "Reflex: %s."), vk_sl_reflex_status());
+        opt_choice("NVIDIA Reflex", &g_settings.reflex, rm, 3, 1, with_impact(IM_NONE, rd), false);
     }
     if (g_settings.antialias == AA_FSR) {
         static const char *fm[] = {"Native (anti-aliasing)", "Quality (x1.5)", "Balanced (x1.7)", "Performance (x2)",
@@ -1911,7 +1962,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             bool events = !q_events.empty();
             pthread_mutex_unlock(&q_lock);
             if (!events) snprintf(key, sizeof key, "%.0fx%.0f fps %d %.0f %d | %s", tw, th, (int)g_settings.show_fps,
-                                  g_settings.show_fps ? g_fps_shown : 0.0, (int)vk_fg_generating(), rk);
+                                  g_settings.show_fps ? g_fps_shown : 0.0, (int)(vk_fg_generating() || vk_sl_fg_generating()), rk);
         }
         ImDrawData *dd = ImGui::GetDrawData();
         if (key[0] && g_ov_same >= 3 && !strcmp(key, g_ov_key) && dd && dd->Valid) {
@@ -1970,7 +2021,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
                                         ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
         double f = g_ov_cache ? g_fps_shown : io.Framerate;
         // (SMRPG) with frame generation, also what is displayed: double
-        if (vk_fg_generating()) ImGui::Text(tr("%.0f fps (%.0f with generation)"), f, 2 * f);
+        if (vk_fg_generating() || vk_sl_fg_generating()) ImGui::Text(tr("%.0f fps (%.0f with generation)"), f, 2 * f);
         else ImGui::Text("%.0f fps", f);
         ImGui::End();
     }

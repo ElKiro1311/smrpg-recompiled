@@ -26,6 +26,13 @@ The program's libraries (the DLLs next to smrpg-recomp.exe); each text is in thi
   AMD FidelityFX SDK: amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll and
   amd_fidelityfx_framegeneration_vk.dll (AMD FSR and its frame generation). AMD's redistribution license:
   AMD-FSR-SDK-LICENSE.md.
+  NVIDIA Streamline (DLSS, DLSS Frame Generation and Reflex, only used on NVIDIA GPUs; the public releases don't
+  include these DLLs yet, and without them the program works as usual): sl.interposer.dll,
+  sl.common.dll, sl.pcl.dll, sl.dlss.dll, sl.dlss_g.dll and sl.reflex.dll (Streamline, MIT:
+  NVIDIA-Streamline-LICENSE.txt, with the notices of what it uses in NVIDIA-Streamline-3rd-party-licenses.md);
+  nvngx_dlss.dll and nvngx_dlssg.dll (NVIDIA DLSS and DLSS Frame Generation: NVIDIA RTX SDKs license,
+  NVIDIA-RTX-SDKs-LICENSE.txt); NvLowLatencyVk.dll (NVIDIA Reflex: NVIDIA's SDK license, NVIDIA-Reflex-SDK-LICENSE.txt).
+  NVIDIA, GeForce RTX, DLSS and Reflex are trademarks of NVIDIA Corporation; this fan project is not endorsed by it.
   lsfg.dll (Lossless Scaling frame generation, LSFG 3.1, in Menu > Video): our code built with GameNative's
   lsfg-vk-android (MIT: lsfg-vk-android-LICENSE.txt), which uses DXVK's DXBC translator (DXVK-dxbc-LICENSE.md), pe-parse
   (MIT: pe-parse-LICENSE.txt) and volk (MIT: volk-LICENSE.txt). Its shaders come from the Lossless.dll of YOUR copy of

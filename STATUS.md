@@ -182,6 +182,17 @@ test it and what is known about the game.
   (issue #2: two wrong game addresses in hle/movie_fit.c since 0.49.7) and the cursor hides after 2 s without mouse use
   (#6). Known, being investigated: the characters' shadows are missing (#3: the game's FakeShadow decals are drawn but
   come out transparent); a flat blue carpet on an NVIDIA RTX 5090 only (#2).
+- **0.54.0-beta:** first test on NVIDIA (RTX 4060 Laptop, 566.07, Intel hybrid CPU and graphics): the RTX is picked,
+  the carpet is red, no crash leaving the castle; 18-40 FPS outside the castle fixed (the upload ring, written across
+  PCIe into the BAR: now in system memory on NVIDIA). Fixed: the characters' field shadows (#3: S2R SR_Y_DIRECTION was
+  -1, this game's window origin is upper-left: +1), battles above 60 FPS (#5: ComponentObject.late_update's turns
+  counted per drawn frame; FPS limit 30/60/120/180/240), and the motion vectors that FSR, DLSS and frame generation
+  read (aliased texture, overlap race on the skinned previous positions, drawn upside down: frame generation blended a
+  jumping Mario into two). SMAA on by default. NVIDIA DLSS / DLSS-G / Reflex through Streamline (vk_sl.cpp), but its
+  DLLs are not in the public release yet (their license). Known: every vertex and index buffer of this game is in the
+  alias region (MapPhysicalMemory, above HEAP_BASE + HEAP_MAX) and is copied every draw (~65 MB a frame outdoors);
+  importing that region like the heap would remove the copies (LARECOMP_LOG_COPIES=1 shows them). The blue carpet on
+  an RTX 5090 (#2) did not show on the RTX 4060.
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

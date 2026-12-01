@@ -36,6 +36,9 @@ To build the installer (from MSYS2 UCRT64, after `tools/setup_windows.ps1`):
 - the three AMD FSR DLLs (`amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll` and
   `amd_fidelityfx_framegeneration_vk.dll`) in `build/`, from `Kits/FidelityFX/signedbin/` in AMD's FidelityFX SDK
   (`third_party/amd-fsr/README.txt`);
+- NVIDIA's Streamline SDK 2.14 unpacked in `../sdk-nvidia/sl` (or `make installer STREAMLINE=<its folder>`): its signed
+  DLLs in `bin/x64` go with the installer (`third_party/nvidia-streamline/README.txt`); `make installer WITH_STREAMLINE=0`
+  leaves them out (the public releases, for now);
 - `build/lsfg/windows/lsfg.dll`: the code of [lsfg-vk-android](https://github.com/GameNative/lsfg-vk-android) (release
   branch, commit 437208a, with its submodules) in `../deps/src/lsfg-vk-android`, and `sh tools/lsfg/build.sh windows`;
 - and `make installer`, which makes `build/gen-venv` with `py -3.12` (python.org's Python 3.12) and downloads and checks
@@ -65,7 +68,7 @@ For a high refresh rate ultrawide monitor with HDR and a powerful GPU (tested: 3
 | Display mode | Borderless | Fills the monitor at its resolution without being exclusive full screen (instant Alt+Tab) |
 | Widescreen | On (fill the screen) | On 21:9, more of the scene at the sides (nothing is stretched); it follows the window while running too |
 | Widescreen movies | Fill the screen | Movies cover the 21:9 without stretching (they lose a little at the top and bottom); the title background stays in 16:9 |
-| FPS limit | 240 (or your monitor's); with frame generation, half of it (120) | Outside battles the game goes by time; battles always run their logic at 60 steps per second, as on the console |
+| FPS limit | 240 (or the highest of 120 and 180 your monitor reaches); with frame generation, half of it (120) | Outside battles the game goes by time; battles always run their logic at 60 steps per second, as on the console |
 | True black | On | Removes the greenish veil the game's color grading leaves on black (loading screens, the sides of movies, shadows) |
 | Internal resolution | Match display | Measured at 3440x1440: 3.9 ms per frame; 4K, 7.6; 8K, 13.7 (without FSR) |
 | Anti-aliasing | AMD FSR | FSR 4 on Radeon RX 9000 (FSR 3.1 on the rest). It works at the internal resolution: on an RX 9070 XT, FSR 4 costs 1.4 ms per frame at 3440x1440 and 3.1 ms at 2160p in 21:9 (from 240 to ~175 FPS); SMAA, next to nothing |

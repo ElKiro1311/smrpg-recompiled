@@ -215,6 +215,8 @@ $(GAMELIB): $(GEN_OBJ) | $(EXE)
 $(B)/rt/ui/%.o: runtime/ui/%.mm $(RT_HDRS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(UIFLAGS) -c $< -o $@
+# (the Spanish texts: an incremental build kept the old ones after lang_es.inc changed)
+$(B)/rt/ui/tr.o: runtime/ui/lang_es.inc
 
 $(B)/imgui/%.o: $(IMGUI)/%.cpp
 	@mkdir -p $(dir $@)
@@ -328,6 +330,15 @@ INST_EXE   := build/dist/SMRPG-Recomp-Installer-$(APP_VER).exe
 LAUNCHER_ZIP := build/dist/SMRPG-Recomp-$(APP_VER)-Windows-x64.zip
 INST_LIBS  := -static -lzstd -lcomctl32 -lcomdlg32 -lole32 -luuid -lshell32 -luser32 -lgdi32
 BUILDER    := build/builder
+# (SMRPG) NVIDIA Streamline (DLSS, DLSS Frame Generation and Reflex on NVIDIA GPUs: runtime/nvn/vulkan/vk_sl.cpp): its
+# signed DLLs, from the SDK's bin/x64 (outside the repository, like AMD FSR's: third_party/nvidia-streamline/README.txt).
+# STREAMLINE: the SDK's folder (by default next to this repository's folder)
+STREAMLINE ?= ../sdk-nvidia/sl
+# WITH_STREAMLINE=0: the installer without NVIDIA's DLLs (vk_sl.cpp then says "not used" and DLSS stays off), until
+# their license (the NVIDIA RTX SDKs') is accepted for the public releases
+WITH_STREAMLINE ?= 1
+SL_DLLS    := sl.interposer.dll sl.common.dll sl.pcl.dll sl.dlss.dll nvngx_dlss.dll sl.dlss_g.dll nvngx_dlssg.dll \
+              sl.reflex.dll NvLowLatencyVk.dll
 # (-fno-exceptions and NDEBUG, as LLVM release: its safety net jumps with longjmp, with no destructors in between)
 $(BUILDER)/builder.dll: tools/installer/game_builder.cpp $(GAMELIB_SRCS) Makefile
 	@mkdir -p $(dir $@) build/tmp-builder  # (the temporary files, outside what is distributed)
@@ -339,6 +350,8 @@ installer: build/gen-venv/.ok $(BUILDER)/builder.dll
 	@for d in loader upscaler framegeneration; do [ -f build/amd_fidelityfx_$${d}_vk.dll ] || \
 	    { echo "the AMD FSR DLLs are missing in build/ (third_party/amd-fsr/README.txt)"; exit 1; }; done
 	@[ -f build/lsfg/windows/lsfg.dll ] || { echo "lsfg.dll is missing (sh tools/lsfg/build.sh windows)"; exit 1; }
+	@[ "$(WITH_STREAMLINE)" = 0 ] || for d in $(SL_DLLS); do [ -f "$(STREAMLINE)/bin/x64/$$d" ] || \
+	    { echo "NVIDIA Streamline's $$d is missing in $(STREAMLINE)/bin/x64 (third_party/nvidia-streamline/README.txt)"; exit 1; }; done
 	$(MAKE) B=$(WIN_B) DEPS=$(CURDIR)/build/deps-win RELEASE=1 $(WIN_B)/smrpg-recomp.exe
 	TMP="$$(cygpath -w build/tmp-builder)" TEMP="$$(cygpath -w build/tmp-builder)" tools/installer/toolchain.sh $(BUILDER)
 	rm -rf "$(SMRPG_DIST)" && mkdir -p "$(SMRPG_DIST)/gamelib-src" "$(SMRPG_DIST)/licenses"
@@ -354,9 +367,11 @@ installer: build/gen-venv/.ok $(BUILDER)/builder.dll
 	# (SMRPG) Lossless Scaling frame generation (LSFG 3.1): our lsfg.dll, from the code of lsfg-vk-android; the shaders
 	# come from the player's Lossless.dll, which NEVER goes with the installer
 	cp build/lsfg/windows/lsfg.dll "$(SMRPG_DIST)/"
+	# (SMRPG) NVIDIA Streamline's signed DLLs (DLSS, DLSS Frame Generation, Reflex), with NVIDIA's licenses (licenses.sh)
+	[ "$(WITH_STREAMLINE)" = 0 ] || for d in $(SL_DLLS); do cp "$(STREAMLINE)/bin/x64/$$d" "$(SMRPG_DIST)/"; done
 	PATH="$(ABSDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/smrpg-recomp.exe | sed -n 's/^.* => \(.*\) (0x[0-9a-f]*)$$/\1/p' | \
 	    grep -E 'ucrt64|deps-win' | grep -v vulkan-1 | sort -u | tr '\n' '\0' | xargs -0 -I{} cp -u {} "$(SMRPG_DIST)/"  # (paths with spaces)
-	tools/installer/licenses.sh "$(SMRPG_DIST)"  # (the texts of everything that goes with it, and the sources that must be given)
+	STREAMLINE="$(STREAMLINE)" WITH_STREAMLINE="$(WITH_STREAMLINE)" tools/installer/licenses.sh "$(SMRPG_DIST)"  # (the texts of everything that goes with it, and the sources that must be given)
 	sed 's/@VERSION@/$(APP_VER)/' tools/installer/README-installed.txt > "$(SMRPG_DIST)/README.txt"
 	sed 's/@VERSION@/$(APP_VER)/' tools/installer/README-installed.es.txt > "$(SMRPG_DIST)/LEEME.txt"
 	! ls "$(SMRPG_DIST)" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries)

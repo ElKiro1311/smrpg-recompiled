@@ -18,6 +18,7 @@
 #include "record.h"
 #include "vk_fg.h"
 #include "vk_fsr.h"
+#include "vk_sl.h"
 #include "../output_scale.h"
 #include "../renderer.h"
 #include "../pace.h"
@@ -176,7 +177,8 @@ static void create_instance(void) {
     VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
                                .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext,
                                .enabledLayerCount = validate ? 1 : 0, .ppEnabledLayerNames = layers};
-    VkResult r = vkCreateInstance(&ci, NULL, &g_vk.inst);
+    // (SMRPG: through NVIDIA Streamline's proxy on NVIDIA GPUs, vk_sl.cpp; Vulkan's own everywhere else)
+    VkResult r = vk_sl_create_instance(&ci, &g_vk.inst);
     if (r != VK_SUCCESS && validate) {
         if (strict) {
             LOG("[vk] cannot create an instance with required validation (%d)\n", r);
@@ -187,7 +189,7 @@ static void create_instance(void) {
         ci.enabledLayerCount = 0;
         ci.enabledExtensionCount--;
         validate = false;
-        r = vkCreateInstance(&ci, NULL, &g_vk.inst);
+        r = vk_sl_create_instance(&ci, &g_vk.inst);
     }
     validating = validate;
     if (r != VK_SUCCESS) FATAL("vkCreateInstance: %d (is a Vulkan 1.3 driver installed?)\n", r);
@@ -237,6 +239,7 @@ static void pick_device(void) {
     g_vk.phys = pd[best];
     free(pd);
     vkGetPhysicalDeviceProperties(g_vk.phys, &g_vk.props);
+    vk_sl_physical(g_vk.inst, g_vk.phys, g_vk.props.vendorID);  // (SMRPG: NVIDIA Streamline, off if this GPU isn't NVIDIA's)
     uint32_t nq = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nq, NULL);
     VkQueueFamilyProperties *qp = calloc(nq, sizeof *qp);
@@ -643,7 +646,7 @@ static void create_device(void) {
                                   .queueCount = nq, .pQueuePriorities = prio};
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f, .queueCreateInfoCount = 1,
                              .pQueueCreateInfos = &qi, .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext};
-    VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
+    VK_CHECK(vk_sl_create_device(g_vk.phys, &di, &g_vk.dev));  // (SMRPG: Streamline adds what its features need)
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
     {
         VkQueue present = VK_NULL_HANDLE, acquire = VK_NULL_HANDLE;
@@ -653,6 +656,7 @@ static void create_device(void) {
         }
         vk_fg_queues(g_vk.queue, g_vk.qfam, present, acquire);
         vk_fsr_set_queue(g_vk.queue);
+        vk_sl_device_ready(g_vk.dev, g_vk.queue);  // (SMRPG: DLSS, DLSS-G and Reflex on this device)
         if (vk_fg_dll()) LOG("[vk] queues in the graphics family: %u of %u (AMD frame generation: %s)\n", nq, g_qfam_queues,
                              nq >= 2 ? "possible" : "no, there is no second queue");
     }
@@ -733,6 +737,13 @@ static HudImg hud_out;  // (in the swapchain's format)
 static void hud_free(HudImg *h);
 void vk_frame_suspend(void);
 void vk_frame_resume(void);
+
+// (SMRPG) NVIDIA DLSS Frame Generation (vk_sl.cpp): wanted with the setting on and NVIDIA DLSS as anti-aliasing, on a
+// GPU that runs it. The swapchain is made with it loaded (Streamline's), or without it when not wanted: loaded, every
+// frame goes through its own swapchain even while it generates nothing (its guide, section 18).
+bool vk_sl_fg_wanted(void) {
+    return g_settings.framegen && g_settings.antialias == AA_DLSS && vk_sl_fg_available();
+}
 
 // (SMRPG) AMD frame generation (vk_fg.cpp): wanted with the setting on, AMD FSR as anti-aliasing, its DLLs and the SDK
 // loaded (vk_fsr_init, once); the window's swapchain is then AMD's (create_swapchain).
@@ -826,6 +837,13 @@ static void create_swapchain(void) {
     for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
     hud_free(&hud_out);  // (SMRPG: the window without the menu, in the swapchain's size and format)
     g_vk.sc_count = 0;
+    // (SMRPG) NVIDIA Streamline (vk_sl.cpp): its swapchain goes before another is made, with DLSS-G off (with it loaded,
+    // its own swapchain holds the surface); DLSS-G is then loaded or unloaded for the next one
+    if (vk_sl_on() && !vk_fg_active() && old) {
+        vk_sl_fg_off();
+        vk_sc_destroy(old);
+        old = VK_NULL_HANDLE, ci.oldSwapchain = VK_NULL_HANDLE, g_vk.swapchain = VK_NULL_HANDLE;
+    }
     // (SMRPG) with frame generation, AMD's swapchain (vk_fg.cpp): the same one recreated in place; going from Vulkan's
     // to AMD's, Vulkan's goes first (a surface takes only one). If AMD's fails, Vulkan's.
     bool fg = fg_wanted();
@@ -836,19 +854,23 @@ static void create_swapchain(void) {
         if (fg) sr = vk_fg_create_swapchain(&ci, &g_vk.swapchain);
         else vk_fg_release();
     } else if (fg) {
-        if (old) vkDestroySwapchainKHR(g_vk.dev, old, NULL);
+        if (old) vk_sc_destroy(old);
         old = VK_NULL_HANDLE, ci.oldSwapchain = VK_NULL_HANDLE, g_vk.swapchain = VK_NULL_HANDLE;
         sr = vk_fg_create_swapchain(&ci, &g_vk.swapchain);
     }
     if (sr != VK_SUCCESS) {
         if (vk_fg_active()) vk_fg_release();
-        VK_CHECK(vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_vk.swapchain));
+        vk_sl_fg_set_loaded(vk_sl_fg_wanted());  // (SMRPG: with Streamline on, no swapchain exists at this point)
+        VK_CHECK(vk_sc_create(&ci, &g_vk.swapchain));
+    } else {
+        vk_sl_fg_set_loaded(false);  // (SMRPG: AMD's swapchain, without DLSS-G)
     }
     static const char *const modes[] = {"immediate", "mailbox", "fifo", "fifo-relaxed"};
     LOG("[vk] swapchain %ux%u, %u images, %s%s\n", ext.width, ext.height, count,
         ci.presentMode < 4 ? modes[ci.presentMode] : "other present mode",
-        vk_fg_active() ? " (AMD's, with frame generation)" : "");
-    if (old) vkDestroySwapchainKHR(g_vk.dev, old, NULL);
+        vk_fg_active() ? " (AMD's, with frame generation)" : vk_sl_fg_loaded() ? " (NVIDIA DLSS Frame Generation's)" :
+        vk_sl_on() ? " (through NVIDIA Streamline)" : "");
+    if (old) vk_sc_destroy(old);
     g_vk.sc_format = sf.format;
     g_vk.sc_extent = ext;
     g_vk.hdr_active = hdr;
@@ -875,7 +897,7 @@ static void create_swapchain(void) {
     }
     g_vk.sc_count = VK_SC_MAX;  // (SMRPG: the swapchain may come with more images than requested: up to VK_SC_MAX)
     if (vk_fg_active()) vk_fg_get_images(g_vk.swapchain, &g_vk.sc_count, g_vk.sc_images);
-    else vkGetSwapchainImagesKHR(g_vk.dev, g_vk.swapchain, &g_vk.sc_count, g_vk.sc_images);
+    else vk_sc_images(g_vk.swapchain, &g_vk.sc_count, g_vk.sc_images);
     for (uint32_t i = 0; i < g_vk.sc_count; i++) {
         VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = g_vk.sc_images[i],
                                     .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = sf.format,
@@ -888,7 +910,7 @@ static void recreate_swapchain(void) {
     rec_drain();  // (every queued present and submission made: the queue is idle for the wait)
     vk_lsfg_drop_pending();  // (SMRPG: the real frame Lossless Scaling generation left for later, on the old swapchain)
     vk_fg_wait_presents();  // (SMRPG: and the presents of AMD's swapchain, which go to its queue from its own threads)
-    vkDeviceWaitIdle(g_vk.dev);
+    vk_device_wait_idle();  // (SMRPG: Streamline's proxy with it on: DLSS-G's presents too)
     create_swapchain();
 }
 
@@ -977,10 +999,11 @@ static bool hud_make(HudImg *h, VkFormat fmt, VkExtent2D ext) {
 bool vk_fg_hudless_wanted(void) {
     static int off = -1;  // (tests) LARECOMP_FG_NOHUD=1: without it
     if (off < 0) off = getenv("LARECOMP_FG_NOHUD") && atoi(getenv("LARECOMP_FG_NOHUD")) != 0;
-    return !off && vk_fg_active() && !g_vk.hdr_active && (g_settings.show_fps || g_settings.timer);
+    return !off && (vk_fg_active() || vk_sl_fg_loaded()) && !g_vk.hdr_active && (g_settings.show_fps || g_settings.timer);
 }
 // (exec.c, when preparing the frame) the image without the menu, which this frame fills before presenting; empty
 // otherwise
+VkImageView vk_fg_hudless_view(void) { return vk_fg_hudless_wanted() && hud_out.img ? hud_out.view : VK_NULL_HANDLE; }
 FsrImage vk_fg_hudless(void) {
     FsrImage r = {0};
     if (vk_fg_hudless_wanted() && hud_out.img)
@@ -1006,7 +1029,7 @@ static void hud_copy(VkCommandBuffer cb) {  // (before the menu, with the window
 // (SMRPG) the next window image: from AMD's swapchain with frame generation, otherwise from Vulkan's
 static VkResult acquire_image(uint32_t *idx) {
     if (vk_fg_active()) return vk_fg_acquire(g_vk.swapchain, UINT64_MAX, acquire_sem[slot], idx);
-    return vkAcquireNextImageKHR(g_vk.dev, g_vk.swapchain, UINT64_MAX, acquire_sem[slot], VK_NULL_HANDLE, idx);
+    return vk_sc_acquire(g_vk.swapchain, UINT64_MAX, acquire_sem[slot], idx);
 }
 
 bool vk_frame_begin(const float clear[4]) {
@@ -1022,6 +1045,7 @@ bool vk_frame_begin(const float clear[4]) {
     if (!g_vk.swapchain || (uint32_t)w != g_vk.sc_extent.width || (uint32_t)h != g_vk.sc_extent.height ||
         g_vk.hdr_wanted != g_settings.hdr ||  // (SMRPG: the HDR setting changed in the menu)
         vk_fg_active() != fg_wanted() || vk_fg_rebuild_wanted() ||  // (SMRPG: frame generation, turned on or off)
+        (vk_sl_on() && vk_sl_fg_loaded() != vk_sl_fg_wanted()) ||  // (SMRPG: NVIDIA's, likewise)
         g_vk.sc_lsfg != vk_lsfg_wanted() || (g_vk.sc_lsfg && g_vk.sc_lsfg_extra != vk_lsfg_extra_images()))  // (SMRPG: Lossless Scaling)
         recreate_swapchain();
     if (!g_vk.swapchain) return false;
@@ -1214,6 +1238,11 @@ void vk_frame_end(const char *shot_path) {
         if (vk_fg_active()) {  // (SMRPG) a frame that didn't reach FSR: no generation (vk_fg.cpp)
             static const int none = 0;
             rec_CmdCallback(cb, vk_fg_frame_end_record, &none, sizeof none);
+        }
+        if (vk_sl_fg_loaded()) {  // (SMRPG) likewise, a frame that didn't reach DLSS (vk_sl.cpp)
+            extern uint64_t renderer_exec_frame(void);
+            uint64_t f = renderer_exec_frame();
+            rec_CmdCallback(cb, vk_sl_frame_end_record, &f, sizeof f);
         }
         vk_submit_extra(cur_frame.acquired, done_sem[img], VK_NULL_HANDLE);
         // the present follows the submission in the recorder's order (its wait for the display is the recorder's, counted
@@ -1510,6 +1539,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
     }
     static double mem_at = 60.0;  // (memory in steady state: a minute in, then every 10 minutes)
     if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + 600.0; }
+    vk_sl_submit_end(frame);  // (SMRPG: NVIDIA Reflex, the frame's work handed to the recorder)
 }
 
 // The game thread's side of a present: the frame counters and the per-frame hooks (input, pacing, test hooks).
@@ -1548,12 +1578,19 @@ void backend_present(NvnTexture *t) {
     { extern void rt_battle_poll(void); rt_battle_poll(); }  // (SMRPG: is the battle still on? hle/battle_rate.c)
     g_last_presented = t;
     uint64_t frame = total_frames, t0 = plat_now_ns();
+    // (SMRPG) NVIDIA Reflex's markers (vk_sl.cpp), by this frame's number: the game thread's frame ends here and its
+    // work goes to the render thread; the present markers are the recorder's (record.c)
+    vk_sl_sim_end(frame);
     if (rq_on()) rq_present(t, frame, true);
     else backend_present_now(t, frame);
     uint64_t t1 = plat_now_ns();
     g_present_ns += t1 - t0;  // (LARECOMP_LOG_PACE, pace.c)
     present_hooks();
     g_hooks_ns += plat_now_ns() - t1;
+    // (SMRPG) the next frame starts: Reflex's sleep, then its simulation. The sleep is a wait, idle for the frame pacer.
+    uint64_t t2 = plat_now_ns();
+    vk_sl_sim_start(total_frames);
+    g_blocked_ns += plat_now_ns() - t2;
 }
 
 // ================================================================== UI thread
@@ -1612,7 +1649,7 @@ void backend_quit(void) {
     if (!g_vk.dev) return;
     if (trace) LOG("[vk] quit: waiting for the GPU\n");
     vk_fg_wait_presents();  // (SMRPG: the in-flight presents of AMD's swapchain)
-    vkDeviceWaitIdle(g_vk.dev);
+    vk_device_wait_idle();
     if (trace) LOG("[vk] quit: saving the pipeline cache\n");
     vk_pipeline_cache_save();
 }
@@ -1673,8 +1710,14 @@ void ui_window_init(void) {
         extern void menu_apply_window_mode_now(void *win);
         menu_apply_window_mode_now(window);
     }
+    vk_sl_start();  // (SMRPG: NVIDIA Streamline must start before the instance; vk_sl.cpp)
     create_instance();
-    if (!SDL_Vulkan_CreateSurface(window, g_vk.inst, NULL, &g_vk.surface)) FATAL("SDL_Vulkan_CreateSurface: %s\n", SDL_GetError());
+    void *hwnd = NULL;  // (SMRPG: with Streamline, its surface proxy keeps the surface's window, which DLSS-G presents to)
+#ifdef _WIN32
+    hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+#endif
+    if (!vk_sl_create_surface(hwnd, g_vk.inst, &g_vk.surface) && !SDL_Vulkan_CreateSurface(window, g_vk.inst, NULL, &g_vk.surface))
+        FATAL("SDL_Vulkan_CreateSurface: %s\n", SDL_GetError());
     pick_device();
     create_device();
     create_swapchain();
@@ -1696,7 +1739,7 @@ void backend_reset(void) {
     rq_drain();  // (the render thread: everything queued ran; it idles while the game is down)
     rec_drain();  // (the recorder: everything the render thread queued is recorded and submitted)
     vk_fg_wait_presents();  // (SMRPG: the in-flight presents of AMD's swapchain)
-    vkDeviceWaitIdle(g_vk.dev);
+    vk_device_wait_idle();
     extern void vk_textures_reset(void);
     extern void vk_exec_reset(void);
     vk_textures_reset();

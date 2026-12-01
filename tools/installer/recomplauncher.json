@@ -80,14 +80,20 @@
         { "label": "SMAA", "set": { "antialias": "smaa" } },
         { "label": "AMD FSR", "set": { "antialias": "fsr" } }
       ],
-      "defaults": { "antialias": "off" }
+      "defaults": { "antialias": "smaa" }
     },
     {
       "id": "fps_limit",
       "label": "FPS limit",
       "group": "Display",
-      "help": "60 is the console's rate. Battles keep their speed at any limit.",
-      "slider": { "key": "fps_limit", "min": 30, "max": 240, "step": 1, "format": "%.0f" },
+      "help": "60 is the console's rate; 120, 180 and 240 are smoother. Battles keep the console's pace at any of them.",
+      "choices": [
+        { "label": "30", "set": { "fps_limit": "30" } },
+        { "label": "60", "set": { "fps_limit": "60" } },
+        { "label": "120", "set": { "fps_limit": "120" } },
+        { "label": "180", "set": { "fps_limit": "180" } },
+        { "label": "240", "set": { "fps_limit": "240" } }
+      ],
       "defaults": { "fps_limit": "60" }
     },
     {

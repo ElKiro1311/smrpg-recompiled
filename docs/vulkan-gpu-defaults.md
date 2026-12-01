@@ -8,7 +8,7 @@ switch or the default for that GPU (`[vk] ...` lines near the start).
 
 The defaults are set in `runtime/nvn/vulkan/exec.c` (`vk_exec_init` and nearby) and `runtime/nvn/vulkan/device.c`.
 
-Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x8086 Intel, 0x1002 AMD.
+Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x8086 Intel, 0x1002 AMD, 0x10DE NVIDIA.
 
 | Default | Where it's on | Tested on | Added | Switch |
 |---|---|---|---|---|
@@ -18,6 +18,8 @@ Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x8086 Intel, 0x1002 AM
 | Branch stacks as variables instead of arrays | Intel | | #462 | `LARECOMP_VK_STACK_ARRAYS=1` gives arrays |
 | Placeholder colour attachment for depth-only passes | Intel | UHD 630 on Windows (a driver crash without it, #8, #46) | | `LARECOMP_VK_PLACEHOLDER_COLOR` |
 | Guest heap as driver memory | RADV, PanVK | PanVK (Mali-G610), RADV | #564, #483 | `LARECOMP_VK_HEAP_DMABUF` |
+| Upload ring in system memory (not the BAR window) | NVIDIA | RTX 4060 Laptop, 566.07 (18-40 FPS to 60 outside Mushroom Castle) | | `LARECOMP_VK_RING_SYSMEM` |
+| NVIDIA Streamline: the instance, device, surface and swapchain through its proxies; DLSS, DLSS Frame Generation and Reflex (`vk_sl.cpp`) | NVIDIA, with its signed DLLs next to the executable | not yet (written on an RX 9070 XT, where it stays off) | | `LARECOMP_SL=0` turns it off |
 | Shader memory through copies (no heap import) | drivers without `VK_EXT_external_memory_host` | PanVK | #556 | none (automatic) |
 
 Notes:

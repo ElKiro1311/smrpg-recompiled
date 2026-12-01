@@ -616,6 +616,7 @@ static void configure(bool on, const FgPrepare *p) {
     static int dbg = -1;
     if (dbg < 0) dbg = getenv("LARECOMP_FG_DEBUG") ? atoi(getenv("LARECOMP_FG_DEBUG")) : 0;
     if (dbg == 1) cfg.flags = FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_TEAR_LINES | FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_RESET_INDICATORS;
+    if (dbg == 3) cfg.flags = FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_VIEW;  // (LARECOMP_FG_DEBUG=3: AMD's debug views in the generated frames)
     // only inside the game image: with black bars around it, generating over the whole window warped its edges
     if (p && p->pic[2] > 0 && p->pic[3] > 0 && (uint32_t)(p->pic[0] + p->pic[2]) <= F.sc_ext.width &&
         (uint32_t)(p->pic[1] + p->pic[3]) <= F.sc_ext.height)

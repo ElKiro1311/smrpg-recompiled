@@ -29,6 +29,7 @@
 #include "../../ui/menu.h"
 #include "vk_fg.h"
 #include "vk_fsr.h"
+#include "vk_sl.h"
 
 static uint64_t stat_draws, stat_skipped, stat_passes, stat_dispatches, stat_wait_ns, stat_flushes, stat_feedback_copies;
 // (the guest heap for shaders in chunks: with the heap import below)
@@ -675,7 +676,20 @@ static int new_chunk(uint64_t size) {
             }
         }
     }
-    if (sysmem || spill || getenv("LARECOMP_VK_RING_SYSMEM")) ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;  // (test: a GPU without resizable BAR)
+    // NVIDIA: the ring in system memory by default. SMRPG's vertex data is in the alias region (MapPhysicalMemory),
+    // which is copied every draw: ~65 MB a frame outside Mushroom Castle. Written across PCIe into the BAR window, the
+    // copies took 21 ms a frame on an RTX 4060 Laptop (566.07, PCIe 4.0 x8): the GPU, mostly idle, dropped to P5 and
+    // its link to PCIe 2.0, and the game fell to 18-40 FPS. In system memory: 60 FPS, the copies 2.7 ms a frame, the GPU
+    // reading them over DMA. On an RX 9070 XT (PCIe 5.0 x16) the BAR and system memory measured the same, so AMD keeps
+    // the BAR. LARECOMP_VK_RING_SYSMEM=1 on any GPU, =0 off.
+    static int ring_sysmem = -1;
+    if (ring_sysmem < 0) {
+        const char *rs = getenv("LARECOMP_VK_RING_SYSMEM");
+        ring_sysmem = rs ? atoi(rs) != 0 : g_vk.props.vendorID == 0x10DE;
+        LOG("[vk] transient ring: %s (%s)\n", ring_sysmem ? "system memory" : "device-local if it fits",
+            rs ? "LARECOMP_VK_RING_SYSMEM" : "default for this GPU");
+    }
+    if (sysmem || spill || ring_sysmem) ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
     VmaAllocationInfo info;
     VkResult r = vmaCreateBuffer(g_vk.vma, &bi, &ai, &c->buf, &c->mem, &info);
     bool moved = false;
@@ -1362,7 +1376,8 @@ static int content_extent(int e, bool scalable, float sc, float al) {
 
 static bool heap_whole_userptr(void);
 // ================================================================== (SMRPG) AMD FSR (vulkan/vk_fsr.cpp)
-// AMD's temporal anti-aliasing on URP's scene, before its post-processing. Every frame, from the passes that begin
+// AMD's temporal anti-aliasing on URP's scene, before its post-processing (and NVIDIA DLSS, vulkan/vk_sl.cpp, at the
+// same place with the same inputs: "FSR" below means either). Every frame, from the passes that begin
 // (fsr_pass_begin, called from begin_pass):
 //   S, D: the scene's color and depth, the first pass with both at the game's screen size;
 //   M: URP's motion vector texture (RG16F at that size, with its own depth), which the runtime makes it draw
@@ -1386,7 +1401,15 @@ static struct {
     uint32_t rw, rh, ow, oh;  // rendered and output size of the last frame with FSR
     FgCamera cam, prev_cam;   // this frame's camera (fsr_camera_scan; ok = 0: not found) and the previous frame's
     int cam_tries;            // draws to M examined this frame
+    // (SMRPG, NVIDIA DLSS-G: it needs the matrices every frame) this frame's view-projection and the previous one the
+    // motion vectors were drawn with (by columns), where they came from (CAM_*), and the last frame's
+    float vp[4][4], vp_prev[4][4];
+    int vp_src, scene_tries, cam_hit_try, held;  // (held: frames in a row with the last one held)
+    float last_vp[4][4];
+    FgCamera vp_cam, last_cam;  // (the camera from vp; the last frame's)
+    uint64_t last_vp_frame;   // (0: none yet)
 } fsr;
+enum { CAM_NONE, CAM_MOTION, CAM_SCENE, CAM_HELD };
 uint32_t nvn_depth_mode(void);
 
 // ---- (SMRPG) The frame's camera, for AMD frame generation 4 (vk_fg.cpp) and FSR's thresholds.
@@ -1473,7 +1496,8 @@ static bool camera_from_vp(float m[4][4], FgCamera *c) {
 // _PrevViewProjMatrix; in SMRPG, at vs c4 +0 and +64), sometimes the inverse too (UNITY_MATRIX_I_VP). Of the candidates
 // with the shape of a view-projection: if there is a single distinct one (still camera), that one; if one has its
 // inverse next to it, that one; if there are two, the previous one is the one that was already there in the previous
-// frame (its current one then) and the other is taken; with no history (the first time, a cut), the first.
+// frame (its current one then) and the other is taken; with no history (the first time, a cut), the first. (SMRPG,
+// NVIDIA DLSS-G) The other one is kept as the previous frame's (fsr.vp_prev), what the vectors were drawn with.
 static float cam_last[2][4][4];  // (the previous frame's candidates)
 static int cam_nlast;
 static bool m4_near(float a[4][4], float b[4][4]) {
@@ -1482,6 +1506,8 @@ static bool m4_near(float a[4][4], float b[4][4]) {
             if (fabsf(a[r][c] - b[r][c]) > 1e-5f + 1e-5f * fabsf(a[r][c])) return false;
     return true;
 }
+// (diagnostics, the [cam] line in fsr_dispatch) why a draw's scan found no camera
+static uint64_t cam_miss_none, cam_miss_shape;
 static bool fsr_camera_scan(uint32_t vmask, uint32_t fmask) {  // (the draw's constant buffer masks)
     float aspect = fsr.M && fsr.M->height ? (float)fsr.M->width / (float)fsr.M->height : 0;
     FgCamera c;
@@ -1541,14 +1567,47 @@ static bool fsr_camera_scan(uint32_t vmask, uint32_t fmask) {  // (the draw's co
     else if (with_inv >= 0) pick = with_inv, why = "with its inverse";
     else if (nc == 2 && seen[0] != seen[1]) pick = seen[0] ? 1 : 0, why = "the other is the previous frame's";
     else if (nc >= 2) pick = 0, why = "the first (no history)";
-    for (int k = 0; k < 2; k++) memcpy(cam_last[k], cand[k < nc ? k : 0], sizeof cam_last[k]);
-    cam_nlast = nc < 2 ? nc : 2;
+    // (SMRPG: a draw without candidates - an object's, now that more draws are examined - keeps the history)
+    if (nc) {
+        for (int k = 0; k < 2; k++) memcpy(cam_last[k], cand[k < nc ? k : 0], sizeof cam_last[k]);
+        cam_nlast = nc < 2 ? nc : 2;
+    }
     if (pick < 0 || !camera_from_vp(cand[pick], &c)) {
         static int missed;
         if (missed++ < 3) LOG("[fg] camera: no view-projection in the draw's %d registers\n", n);
+        if (pick < 0) cam_miss_none++;
+        else cam_miss_shape++;
+        static long miss_at = -1;  // (diagnostics) LARECOMP_FG_CAMMISS=<frame>: the buffers of two draws that missed
+        static int miss_dumps;
+        if (miss_at < 0) miss_at = getenv("LARECOMP_FG_CAMMISS") ? atol(getenv("LARECOMP_FG_CAMMISS")) : 0;
+        if (miss_at && (long)renderer_exec_frame() >= miss_at && miss_dumps < 2) {
+            miss_dumps++;
+            LOG("[fg-cam] frame %llu, draw %d to the motion texture: %d candidates, %d registers\n",
+                (unsigned long long)renderer_exec_frame(), fsr.cam_tries, nc, n);
+            for (int sg = 0; sg < 2; sg++)
+                for (int k = 3; k < 21; k++) {
+                    Range r = st.ubuf[sg][k - 3];
+                    if (!(((sg ? fmask : vmask) >> k) & 1) || !r.addr) continue;
+                    uint32_t size = r.size > 1024 ? 1024 : (uint32_t)r.size;
+                    LOG("[fg-cam] %s c%d (%llu bytes):", sg ? "fs" : "vs", k, (unsigned long long)r.size);
+                    const float *u = (const float *)(uintptr_t)r.addr;
+                    for (uint32_t i = 0; i < size / 4; i++) LOG("%s%.5g", i % 16 ? " " : "\n[fg-cam]   ", u[i]);
+                    LOG("\n");
+                }
+        }
         return false;
     }
     fsr.cam = c;
+    {   // (SMRPG) the previous frame's view-projection: the other candidate, the one already there in the previous
+        // frame if there are more; a single one: the camera didn't move
+        int other = -1;
+        for (int k = 0; k < nc && other < 0; k++)
+            if (k != pick && seen[k]) other = k;
+        if (other < 0 && nc == 2) other = 1 - pick;
+        memcpy(fsr.vp, cand[pick], sizeof fsr.vp);
+        memcpy(fsr.vp_prev, cand[other >= 0 ? other : pick], sizeof fsr.vp_prev);
+        fsr.vp_src = CAM_MOTION, fsr.vp_cam = c, fsr.held = 0;
+    }
     {   // (diagnostics) how many times each rule decided
         static uint64_t by[4], total;
         by[nc == 1 ? 0 : with_inv >= 0 ? 1 : (nc == 2 && seen[0] != seen[1]) ? 2 : 3]++;
@@ -1565,6 +1624,44 @@ static bool fsr_camera_scan(uint32_t vmask, uint32_t fmask) {  // (the draw's co
             c.znear, c.zfar);
     return true;
 }
+// (SMRPG, NVIDIA DLSS-G) The scene's first draws (the opaques into S) carry URP's per-camera constants, with the
+// camera's view-projection (unity_MatrixVP, unjittered: the jitter is ours, in the viewport). For a frame whose motion
+// pass gave no camera: of the candidates with its shape, the one the last frame had (a still camera), or the first;
+// the previous one, the last frame's (what URP drew the vectors with), if it was the frame before.
+static void fsr_scene_camera_scan(uint32_t vmask, uint32_t fmask) {
+    float aspect = fsr.S && fsr.S->height ? (float)fsr.S->width / (float)fsr.S->height : 0;
+    float cand[4][4][4];
+    int nc = 0, pick = -1;
+    for (int sg = 0; sg < 2 && nc < 4; sg++) {
+        uint32_t mask = sg ? fmask : vmask;
+        for (int k = 3; k < 21 && nc < 4; k++) {
+            if (!((mask >> k) & 1)) continue;
+            Range r = st.ubuf[sg][k - 3];
+            if (!r.addr || r.size < 64) continue;
+            uint32_t size = r.size > 4096 ? 4096 : (uint32_t)r.size;
+            for (uint32_t off = 0; off + 64 <= size && nc < 4; off += 16)
+                for (int tr = 0; tr < 2 && nc < 4; tr++) {
+                    float a[4][4];
+                    if (!m4_load((const float *)(uintptr_t)(r.addr + off), tr, a) || !vp_shape(a, aspect)) continue;
+                    int j = 0;
+                    while (j < nc && !m4_near(cand[j], a)) j++;
+                    if (j == nc) memcpy(cand[nc++], a, sizeof a);
+                }
+        }
+    }
+    bool consecutive = fsr.last_vp_frame && fsr.last_vp_frame + 1 == fsr.frame;
+    for (int j = 0; j < nc && pick < 0; j++)
+        if (consecutive && m4_near(cand[j], fsr.last_vp)) pick = j;
+    if (pick < 0 && nc) pick = 0;
+    FgCamera c;
+    if (pick < 0 || !camera_from_vp(cand[pick], &c)) return;
+    // (AMD frame generation keeps its own last camera, from the motion pass only: as it was measured)
+    if (g_settings.antialias == AA_DLSS) fsr.cam = c;
+    memcpy(fsr.vp, cand[pick], sizeof fsr.vp);
+    memcpy(fsr.vp_prev, consecutive ? fsr.last_vp : cand[pick], sizeof fsr.vp_prev);
+    fsr.vp_src = CAM_SCENE, fsr.vp_cam = c, fsr.held = 0;
+}
+
 extern void renderer_get_scale(float *sx, float *sy);  // (textures.c)
 extern void renderer_set_scale(float sx, float sy);
 static float fsr_ratio(void) {  // native, quality, balanced, performance, ultra performance
@@ -1573,6 +1670,7 @@ static float fsr_ratio(void) {  // native, quality, balanced, performance, ultra
     return m >= 0 && m <= 4 ? r[m] : 1.0f;
 }
 static bool fsr_enabled(void) {
+    if (g_settings.antialias == AA_DLSS) return vk_sl_dlss_available();  // (SMRPG: NVIDIA DLSS, vulkan/vk_sl.cpp)
     if (g_settings.antialias != AA_FSR) return false;
     static int ok = -1;
     if (ok < 0) ok = vk_fsr_available() && vk_fsr_init(g_vk.phys, g_vk.dev, vkGetDeviceProcAddr);
@@ -1581,8 +1679,73 @@ static bool fsr_enabled(void) {
 static bool fsr_scene_size(const NvnTexture *t) {
     return t && t->width == (uint32_t)g_guest_w && t->height == (uint32_t)g_guest_h && t->target == 1;
 }
+// (SMRPG) The motion vectors, copied as soon as their pass ends. The game never asks for them (the runtime forces URP's
+// motion vector pass for the temporal upscalers), so Unity's render texture pool treats their texture as free once it
+// is drawn and puts another one on the same memory later in the frame: on every other frame, by the time FSR / DLSS /
+// frame generation read it, it held the scene's colors (dumped with LARECOMP_DUMP_MV outside Mushroom Castle: frames
+// 3156 and 3158 with Mario's and the Toads' vectors, 3157 the castle as RG16F). Frame generation, which trusts the
+// vectors, then blended a jumping Mario into two instead of moving him (the "trail" of FSR 3.1 FG and DLSS-G on an
+// RTX 4060); the upscalers hid it better. They now read this copy. LARECOMP_FSR_MV_COPY=0: the texture as before.
+static TexBackend fsr_mcopy;
+static bool fsr_m_saved;
+static void fsr_save_motion(void) {
+    static int on = -1;
+    if (on < 0) on = !getenv("LARECOMP_FSR_MV_COPY") || atoi(getenv("LARECOMP_FSR_MV_COPY")) != 0;
+    fsr_m_saved = true;  // (once per frame, even if it fails: the dispatch then reads the texture as before)
+    TexBackend *src = fsr.M ? fsr.M->backend : NULL, *d = &fsr_mcopy;
+    if (!on || !src || !src->image || src->samples > 1) { fsr_m_saved = false; return; }
+    if (d->image && (d->width != src->width || d->height != src->height || d->format != src->format)) {
+        vk_views_forget(d);
+        vk_defer_image(d->image, d->mem);
+        d->image = VK_NULL_HANDLE;
+        d->mem = VK_NULL_HANDLE;
+    }
+    if (!d->image) {
+        VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = src->format,
+                                .extent = {src->width, src->height, 1}, .mipLevels = 1, .arrayLayers = 1,
+                                .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        if (vmaCreateImage(g_vk.vma, &ci, &ai, &d->image, &d->mem, NULL) != VK_SUCCESS) {
+            d->image = VK_NULL_HANDLE;
+            fsr_m_saved = false;
+            return;
+        }
+        d->format = src->format; d->width = src->width; d->height = src->height; d->depth = 1; d->layers = 1; d->levels = 1;
+        d->samples = 1; d->aspect = src->aspect; d->base_type = VK_IMAGE_VIEW_TYPE_2D;
+        vk_image_init_layout(vk_cmd(), d->image, d->aspect);
+        LOG("[fsr] motion vectors copied after their pass: %ux%u\n", d->width, d->height);
+    }
+    VkCommandBuffer cb = vk_cmd();
+    vk_full_barrier(cb);  // (begin_pass put one before this pass too: the copy also before what this pass draws)
+    // Upside down, within the rendered area: URP's motion vector pass draws them flipped vertically against the scene
+    // (on the Switch nothing ever reads them). The camera's own vectors are the same everywhere, so only their sign
+    // showed (FSR's and frame generation's measured Y scales); a character's are in the wrong place: AMD's debug view
+    // (LARECOMP_FG_DEBUG=3) showed jumping Mario's vectors at y ~ 470 of 720 with Mario at ~250, so frame generation
+    // found none where he was and blended him into two (the "trail" with FSR 3.1 FG and DLSS-G). The values stay as
+    // they are: the measured signs still apply. LARECOMP_FSR_MV_FLIP=0: copied as they are.
+    static int flip = -1;
+    if (flip < 0) flip = !getenv("LARECOMP_FSR_MV_FLIP") || atoi(getenv("LARECOMP_FSR_MV_FLIP")) != 0;
+    float fx = src->scalable && src->ax > 0 ? src->sx / src->ax : 1, fy = src->scalable && src->ay > 0 ? src->sy / src->ay : 1;
+    int32_t rw = (int32_t)lroundf(src->width * fx), rh = (int32_t)lroundf(src->height * fy);
+    if (rw < 1 || rw > (int32_t)src->width) rw = (int32_t)src->width;
+    if (rh < 1 || rh > (int32_t)src->height) rh = (int32_t)src->height;
+    if (flip) {
+        VkImageBlit b = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {rw, rh, 1}},
+                         .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstOffsets = {{0, rh, 0}, {rw, 0, 1}}};
+        rec_CmdBlitImage(cb, src->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+    } else {
+        VkImageCopy c = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                         .extent = {src->width, src->height, 1}};
+        rec_CmdCopyImage(cb, src->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    }
+    vk_full_barrier(cb);
+}
+
 static void fsr_dispatch(void) {
     TexBackend *bs = fsr.S ? fsr.S->backend : NULL, *bd = fsr.D ? fsr.D->backend : NULL, *bm = fsr.M ? fsr.M->backend : NULL;
+    if (bm && fsr_m_saved && fsr_mcopy.image && fsr_mcopy.width == bm->width && fsr_mcopy.height == bm->height) bm = &fsr_mcopy;
     if (!bs || !bd || !bm || !bs->image || !bd->image || !bm->image) return;
     if (bs->width != bd->width || bs->height != bd->height || bs->width != bm->width || bs->height != bm->height) return;
     static float mvx = 0, mvy = 0;
@@ -1604,6 +1767,29 @@ static void fsr_dispatch(void) {
         if (oh > bs->height) oh = bs->height;
     }
     if (!rw || !rh || !ow || !oh) return;
+    // (SMRPG, NVIDIA DLSS-G) no camera in this frame's draws: the last frame's, if it was the frame before (held: as if
+    // it hadn't moved; the generation then leans on the motion vectors), for 8 frames at most
+    if (!fsr.vp_src && fsr.last_vp_frame && fsr.last_vp_frame + 1 == fsr.frame && fsr.last_cam.ok && fsr.held < 8) {
+        memcpy(fsr.vp, fsr.last_vp, sizeof fsr.vp);
+        memcpy(fsr.vp_prev, fsr.last_vp, sizeof fsr.vp_prev);
+        fsr.vp_src = CAM_HELD, fsr.held++;
+    }
+    {   // (diagnostics) where this frame's camera came from (the motion pass, the scene's draws, held from the last
+        // frame), and how often the earlier rule - the motion pass's first 4 draws only - would have found it; every
+        // 1200 frames with FSR or DLSS. LARECOMP_FG_CAMDUMP=<frame> dumps the buffers of the draws examined.
+        static uint64_t nf, by[4], old_rule, no_draw;
+        nf++, by[fsr.vp_src]++;
+        old_rule += fsr.vp_src == CAM_MOTION && fsr.cam_hit_try < 4;
+        no_draw += fsr.cam_tries == 0;  // (no draw into the motion texture before FSR)
+        if (nf % 1200 == 0)
+            LOG("[cam] %llu frames with %s: camera from the motion pass %llu (the first 4 draws only: %llu), from the "
+                "scene's draws %llu, held from the last frame %llu, none %llu; %llu frames without draws into the motion "
+                "texture; draws without one: %llu without a view-projection, %llu unusable\n", (unsigned long long)nf,
+                g_settings.antialias == AA_DLSS ? "DLSS" : "FSR", (unsigned long long)by[CAM_MOTION],
+                (unsigned long long)old_rule, (unsigned long long)by[CAM_SCENE], (unsigned long long)by[CAM_HELD],
+                (unsigned long long)by[CAM_NONE], (unsigned long long)no_draw, (unsigned long long)cam_miss_none,
+                (unsigned long long)cam_miss_shape);
+    }
     {   // (diagnostics) every 600 frames with FSR: in how many of them the camera was found, and the last one
         static uint64_t nf, nc;
         nf++, nc += fsr.cam.ok != 0;
@@ -1651,8 +1837,104 @@ static void fsr_dispatch(void) {
     d.reset = d.reset || cut;
     fsr.reset = false;
     fsr.rw = rw, fsr.rh = rh, fsr.ow = ow, fsr.oh = oh;
-    gp_mark(vk_cmd(), "AMD FSR %ux%u -> %ux%u (version %d)", rw, rh, ow, oh, d.version);  // (LARECOMP_GPUPROF_AT: its row)
-    rec_CmdCallback(vk_cmd(), vk_fsr_record, &d, sizeof d);
+    if (g_settings.antialias == AA_DLSS) {  // (SMRPG) NVIDIA DLSS and its frame generation (vk_sl.cpp)
+        SlFrame sf;
+        memset(&sf, 0, sizeof sf);
+        sf.f = d;
+        // (views made here, on the translating thread, before the packet that names them; the depth's, depth only)
+        static const VkComponentMapping id = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                                              VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY};
+        sf.color_view = vk_image_view(bs, VK_IMAGE_VIEW_TYPE_2D, bs->format, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
+        sf.depth_view = vk_image_view(bd, VK_IMAGE_VIEW_TYPE_2D, bd->format, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_DEPTH_BIT);
+        sf.mv_view = vk_image_view(bm, VK_IMAGE_VIEW_TYPE_2D, bm->format, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
+        sf.frame = fsr.frame;
+        sf.mode = g_settings.fsr_mode;
+        sf.dlss = true;
+        sf.fg = vk_sl_fg_loaded();
+        sf.paused = menu_is_open();
+        extern int g_fg_pic[4];  // (device.c: where the game's image ended up in the window)
+        memcpy(sf.pic, g_fg_pic, sizeof sf.pic);
+        extern VkImageView vk_fg_hudless_view(void);  // (device.c)
+        sf.hudless = vk_fg_hudless();
+        sf.hudless_view = vk_fg_hudless_view();
+        sf.win_w = g_vk.sc_extent.width, sf.win_h = g_vk.sc_extent.height;
+        // the camera: the view-projections and the axes, near and far planes and field of view derived from them
+        const FgCamera *c = fsr.vp_src == CAM_HELD ? &fsr.last_cam : &fsr.vp_cam;
+        if (fsr.vp_src != CAM_NONE && c->ok) {
+            memcpy(sf.cam.vp, fsr.vp, sizeof sf.cam.vp);
+            memcpy(sf.cam.vp_prev, fsr.vp_prev, sizeof sf.cam.vp_prev);
+            memcpy(sf.cam.pos, c->pos, sizeof sf.cam.pos), memcpy(sf.cam.up, c->up, sizeof sf.cam.up);
+            memcpy(sf.cam.right, c->right, sizeof sf.cam.right), memcpy(sf.cam.fwd, c->fwd, sizeof sf.cam.fwd);
+            sf.cam.fov_y = c->fov_y, sf.cam.znear = c->znear, sf.cam.zfar = c->zfar;
+            sf.cam.ok = 1;
+        }
+        gp_mark(vk_cmd(), "NVIDIA DLSS %ux%u -> %ux%u (mode %d)", rw, rh, ow, oh, sf.mode);  // (LARECOMP_GPUPROF_AT: its row)
+        rec_CmdCallback(vk_cmd(), vk_sl_frame_record, &sf, sizeof sf);
+    } else {
+        gp_mark(vk_cmd(), "AMD FSR %ux%u -> %ux%u (version %d)", rw, rh, ow, oh, d.version);  // (LARECOMP_GPUPROF_AT: its row)
+        rec_CmdCallback(vk_cmd(), vk_fsr_record, &d, sizeof d);
+    }
+    {   // (debug) LARECOMP_DUMP_MV=<frame>: URP's motion vectors as FSR / frame generation get them, three frames from
+        // <frame> on, with their real values (the pass dumps squeeze RG16F into 8 bits: black): build/mv_<frame>.png
+        // (red/green = 128 + x/y * LARECOMP_DUMP_MV_SCALE, default 20000 - UVs of the rendered area per frame) and the
+        // count of non-zero vectors and the largest, in the log. Read back one frame later (the single readback buffer).
+        static long at = -2;
+        static int left;
+        static VkSpan span;
+        static uint64_t seq;
+        static uint32_t w, h;
+        static long fno = -1;
+        static float scale;
+        if (at == -2) {
+            const char *e = getenv("LARECOMP_DUMP_MV");
+            at = e ? atol(e) : -1, left = 3;
+            scale = getenv("LARECOMP_DUMP_MV_SCALE") ? (float)atof(getenv("LARECOMP_DUMP_MV_SCALE")) : 20000.0f;
+        }
+        if (fno >= 0) {  // the previous one, submitted since: wait for it and save it
+            vk_wait_seq(seq);
+            uint8_t *px = malloc((size_t)w * h * 4);
+            const uint16_t *hv = (const uint16_t *)span.ptr;
+            uint64_t nz = 0;
+            float mx = 0;
+            for (uint64_t i = 0; px && i < (uint64_t)w * h; i++) {
+                float v[2];
+                for (int k = 0; k < 2; k++) {  // (half to float: normal (m | 1024) * 2^(e - 25), subnormal m * 2^-24)
+                    uint16_t x = hv[i * 2 + k];
+                    int e = (x >> 10) & 0x1f, m = x & 0x3ff;
+                    float f = e == 0 ? ldexpf((float)m, -24) : e == 31 ? (m ? NAN : INFINITY) : ldexpf((float)(m | 0x400), e - 25);
+                    v[k] = (x & 0x8000) ? -f : f;
+                }
+                if (v[0] != 0 || v[1] != 0) nz++;
+                float a = fabsf(v[0]) > fabsf(v[1]) ? fabsf(v[0]) : fabsf(v[1]);
+                if (a > mx && isfinite(a)) mx = a;
+                for (int k = 0; k < 2; k++) {
+                    float c = 128.0f + v[k] * scale;
+                    px[i * 4 + k] = (uint8_t)(c < 0 ? 0 : c > 255 ? 255 : c);
+                }
+                px[i * 4 + 2] = v[0] != 0 || v[1] != 0 ? 255 : 0, px[i * 4 + 3] = 255;
+            }
+            char path[64];
+            snprintf(path, sizeof path, "build/mv_%ld.png", fno);
+            if (px) vk_save_png(path, px, w, h);
+            LOG("[mv] frame %ld: %ux%u, %llu non-zero vectors (blue), largest %.6f (UV per frame)\n", fno, w, h,
+                (unsigned long long)nz, mx);
+            free(px);
+            fno = -1;
+        }
+        if (at >= 0 && left > 0 && (long)renderer_exec_frame() >= at && bm && bm->image &&
+            bm->format == VK_FORMAT_R16G16_SFLOAT) {
+            left--;
+            w = rw, h = rh;  // (the rendered area, at the image's top left)
+            span = vk_readback((uint64_t)w * h * 4);
+            VkCommandBuffer cb = vk_cmd();
+            vk_full_barrier(cb);
+            VkBufferImageCopy rg = {.bufferOffset = span.off, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                    .imageExtent = {w, h, 1}};
+            rec_CmdCopyImageToBuffer(cb, bm->image, VK_IMAGE_LAYOUT_GENERAL, span.buf, 1, &rg);
+            vk_full_barrier(cb);
+            seq = vk_pending_seq(), fno = (long)renderer_exec_frame();
+        }
+    }
     if (vk_fg_active()) {  // (SMRPG) AMD frame generation: this frame configured and prepared (vk_fg.cpp)
         extern int g_fg_pic[4];  // (device.c: where the game's image ended up in the window)
         FgPrepare p;
@@ -1675,7 +1957,7 @@ static void fsr_dispatch(void) {
         p.hudless = vk_fg_hudless();
         rec_CmdCallback(vk_cmd(), vk_fg_prepare_record, &p, sizeof p);
     }
-    ss_forget();  // (FSR binds its own pipelines and sets: whatever comes next sets it all again)
+    ss_forget();  // (FSR and DLSS bind their own pipelines and sets: whatever comes next sets it all again)
     if (fsr.low) {  // the scene is already upscaled: what follows (post-processing, UI) runs at full scale
         renderer_set_scale(fsr.full_x, fsr.full_y);
         renderer_mark_gpu_owned(fsr.S);  // (its contents, at that scale)
@@ -1689,12 +1971,20 @@ static void fsr_pass_begin(void) {
     if (fr != fsr.frame) {  // a new frame
         fsr.armed = fsr.phase == 4;
         if (fsr.D) fsr.lastD = fsr.D;
+        uint64_t last_frame = fsr.frame;
         fsr.frame = fr;
         fsr.S = fsr.D = fsr.M = NULL;
         fsr.phase = 0;
+        fsr_m_saved = false;
         fsr.seq++;
         if (fsr.cam.ok) fsr.prev_cam = fsr.cam;
+        if (fsr.vp_src) {  // (SMRPG: the last frame's view-projection, for DLSS-G's previous one; vk_sl.cpp)
+            memcpy(fsr.last_vp, fsr.vp, sizeof fsr.last_vp);
+            if (fsr.vp_src != CAM_HELD) fsr.last_cam = fsr.vp_cam;
+            fsr.last_vp_frame = last_frame;
+        }
         fsr.cam.ok = 0, fsr.cam_tries = 0;  // (draw_ looks for this frame's in the motion pass)
+        fsr.vp_src = CAM_NONE, fsr.scene_tries = 0, fsr.cam_hit_try = 0;
         // (upscaling) the scene at a lower resolution until FSR: the frame's render scale, which the present has just
         // set, goes down; fsr_dispatch restores it. Only when armed (the previous frame reached FSR) and without
         // dynamic resolution.
@@ -1710,6 +2000,7 @@ static void fsr_pass_begin(void) {
     }
     if (fsr.phase == 4) return;
     NvnTexture *c0 = st.rt.ncolor ? st.rt.color[0] : NULL, *dt = st.rt.depth;
+    if (fsr.phase >= 2 && fsr.M && c0 != fsr.M && !fsr_m_saved) fsr_save_motion();  // (the first pass after the vectors')
     if (fsr.phase >= 2 && c0 != fsr.S && (c0 != fsr.M || fsr.phase == 3)) {
         fsr_dispatch();
         fsr.phase = 4;
@@ -5183,6 +5474,13 @@ void vc_flush(void) {
 static bool guest_direct(int kind, uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {  // kind: 0 vertex, 1 index (bind_note)
     static int copy = -1;
     if (copy < 0) copy = getenv("LARECOMP_VK_COPY_VERTICES") != NULL;
+    static int log_copies = -1;  // (debug) LARECOMP_LOG_COPIES=1: the first ranges copied instead of read in place, and why
+    if (log_copies < 0) log_copies = getenv("LARECOMP_LOG_COPIES") ? 40 : 0;
+    if (log_copies > 0 && (copy || addr < HEAP_BASE || addr - HEAP_BASE + size > HEAP_MAX || (!gc_lazy && !gmem_buf))) {
+        log_copies--;
+        LOG("[copies] %s %llx+%llu: %s\n", kind ? "index" : "vertex", (unsigned long long)addr, (unsigned long long)size,
+            copy ? "LARECOMP_VK_COPY_VERTICES" : addr < HEAP_BASE ? "below the guest heap" : addr - HEAP_BASE + size > HEAP_MAX ? "past the guest heap" : "no heap import yet");
+    }
     if (copy || addr < HEAP_BASE) return false;
     bind_note(kind, addr, size);
     if (gc_lazy) {
@@ -6077,6 +6375,13 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     snap_apply(0, pr->vi->ssbo_read);  // (overlap) the storage slots the shaders read: a copy where the CPU rewrites the range
     snap_apply(1, pr->fi->ssbo_read);
+    {   // (debug) LARECOMP_SKIP_SHADOWMAP=1: nothing drawn into the main light's shadow map (the 2048-wide depth-only
+        // pass), so no real-time shadows: is the trail around Mario with temporal AA / frame generation his shadow,
+        // which moves over ground whose motion vectors say it is still?
+        static int noshadow = -1;
+        if (noshadow < 0) noshadow = getenv("LARECOMP_SKIP_SHADOWMAP") && atoi(getenv("LARECOMP_SKIP_SHADOWMAP")) != 0;
+        if (noshadow && st.rt.ncolor == 0 && st.rt.depth && st.rt.depth->width == 2048) { SKIP(SK_DEBUG_SKIP); return; }
+    }
     {   // fragment-shader hash: interior backdrop detection (widescreen), skip lists, item twinkle (renderer.m)
         static uint64_t last_fs, last_hash;
         uint64_t fs = st.program->stages[1].code_addr;
@@ -6104,11 +6409,6 @@ static void draw_(CmdRec *r, bool indexed) {
         if (st.ubuf[0][5].addr) widescreen_scene_ubo((const float *)(uintptr_t)st.ubuf[0][5].addr, st.ubuf[0][5].size);
     }
     if (g_debug_frame) debug_draw(pr, r, indexed);
-    // (SMRPG) the frame's camera: in the first draws to the motion texture (the camera vectors draw)
-    if (fsr.phase == 2 && fsr.M && st.rt.ncolor && st.rt.color[0] == fsr.M && fsr.cam_tries < 4) {
-        fsr.cam_tries++;
-        if (fsr_camera_scan(pr->vi->cbuf_mask, pr->fi->cbuf_mask)) fsr.cam_tries = 99;
-    }
     if (ct_on()) ct_draw(pr, "draw");
     alias_draw_check();
     resolve_feedback(pr);
@@ -6118,6 +6418,20 @@ static void draw_(CmdRec *r, bool indexed) {
     for (int i = 0; i < st.rt.ncolor; i++)
         if (st.rt.color[i] && ((st.channel_mask >> (i * 4)) & 0xF)) snapshots_invalidate(st.rt.color[i]);
     begin_pass();
+    // (SMRPG) the frame's camera: in the first draws to the motion texture (the camera vectors draw), after begin_pass,
+    // which is where this draw's pass makes it the motion texture: before, a motion pass with that one draw alone (a
+    // still scene, nothing else moving) was never examined. Up to 16 draws: with 4, before it, DLSS-G (which needs it
+    // on every frame) had it on about a third of them. A camera from the scene's draws (below)
+    // is replaced by the motion pass's, which has the previous frame's matrices too.
+    if (fsr.phase == 2 && fsr.M && st.rt.ncolor && st.rt.color[0] == fsr.M && fsr.cam_tries < 16) {
+        if (fsr_camera_scan(pr->vi->cbuf_mask, pr->fi->cbuf_mask)) fsr.cam_hit_try = fsr.cam_tries, fsr.cam_tries = 99;
+        else fsr.cam_tries++;
+    }
+    // (SMRPG) ... and before it, in the scene's first draws (URP's per-camera constants), in case it has none
+    if (fsr.phase == 1 && fsr.S && st.rt.ncolor && st.rt.color[0] == fsr.S && fsr.vp_src == CAM_NONE && fsr.scene_tries < 4) {
+        fsr.scene_tries++;
+        fsr_scene_camera_scan(pr->vi->cbuf_mask, pr->fi->cbuf_mask);
+    }
     VkCommandBuffer cb = vk_cmd();
 
     uint32_t mode = (uint32_t)r->x[0];
@@ -6500,7 +6814,13 @@ static void draw_(CmdRec *r, bool indexed) {
             Range v = st.vbuf[s];
             VkBuffer dbuf;
             VkDeviceSize doff;
-            if (v.addr && v.size && guest_direct(0, v.addr, v.size, &dbuf, &doff)) {
+            // (SMRPG) The motion vector pass's draws copy their vertices instead of reading the guest's in place:
+            // with the GPU overlap the game already skins the next frame into the buffer that holds this frame's
+            // previous positions (Unity double-buffers them) while the GPU still draws this frame, and a jumping
+            // Mario got vectors near zero or reversed (dumped with LARECOMP_DUMP_MV; LARECOMP_GPU_OVERLAP=0 gave the
+            // right ones) - frame generation then blended him into two. Copied at translation, they are this frame's.
+            bool mv_pass = fsr.M && st.rt.ncolor && st.rt.color[0] == fsr.M;
+            if (v.addr && v.size && !mv_pass && guest_direct(0, v.addr, v.size, &dbuf, &doff)) {
                 if (ss_on && (ss.vb_known >> s & 1) && ss.vb[s] == dbuf && ss.vo[s] == doff) continue;
                 ss.vb[s] = dbuf; ss.vo[s] = doff; ss.vb_known |= 1u << s;
                 rec_CmdBindVertexBuffers(cb, (uint32_t)s, 1, &dbuf, &doff);

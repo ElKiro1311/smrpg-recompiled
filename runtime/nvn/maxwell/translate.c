@@ -1981,7 +1981,13 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
     } else if (OPM(0xf0c8000000000000ull, 0xfff8000000000000ull)) {  // S2R
         int sr = (int)bits(w, 20, 8);
         switch (sr) {
-        case 0x12: set_reg(c, d, "0xbf800000u"); break;  // y_direction: -1 (lower-left)
+        // y_direction: the sign the game's compiled dFdy / ddy applies to FSWZADD's (lane 2 - lane 0), i.e. which way
+        // window y runs against the rows of a quad. The host's quads always have lane 2 on the row below. With a
+        // lower-left origin (Link's Awakening; key->flip_y) the guest's y runs up those rows: -1. With an upper-left
+        // origin (SMRPG: nvnDeviceSetWindowOriginMode 1) it runs down them: +1. A fixed -1 flipped every screen-space
+        // derivative in SMRPG: URP's decals rebuild the surface normal from ddx/ddy of the depth, got it pointing
+        // down, and their angle fade made the field's character shadows (FakeShadow decals) fully transparent (#3).
+        case 0x12: set_reg(c, d, c->key && !c->key->flip_y ? "0x3f800000u" : "0xbf800000u"); break;
         case 0x21: set_reg(c, d, "tid.x"); break;
         case 0x22: set_reg(c, d, "tid.y"); break;
         case 0x23: set_reg(c, d, "tid.z"); break;

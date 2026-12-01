@@ -270,6 +270,8 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_TICK_SCALE` | number | Scale the game's clock (default 1). |
 | `LARECOMP_BATTLE_FIX` | `0` | Battles as the game asks: one logic step per image at the FPS limit (the battle runs fast above 60 — the old behaviour, for comparison). |
 | `LARECOMP_BATTLE_FPS` | `30` | The debug battle mode: vsync forced to 60 Hz in battle and two logic steps per image (as the game's own 30 fps debug mode). |
+| `LARECOMP_BATTLE_TURNS` | `0` | The battle logic paced, but the characters' bone turns (head, upper body) counted once per image as the game does (they run fast above 60 — the old behaviour, for comparison). |
+| `LARECOMP_LOG_TURNS` | `1` | A `[turn]` line for each finished bone turn in battle: its counts, the logic steps and ms it took (one step per count at any FPS limit). |
 | `LARECOMP_INTERP` | `on`, `off` (or `0`), `measure` | Override the frame generation setting. `measure` logs and matches without extra images. |
 | `LARECOMP_INTERP_HZ` | Hz | Use this display refresh rate for frame generation instead of the one reported. |
 | `LARECOMP_PCORE` | 0 | Linux / Windows: no pinning to performance cores. |

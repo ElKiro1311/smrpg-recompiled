@@ -65,6 +65,9 @@ folder. Please don't report them to LASRecomp: this port isn't theirs.
 - [LASRecomp](https://github.com/peiikai/LASRecomp), by Peiikai and contributors (MIT): the recompiler, the runtime and
   the renderer. Its original README is in [`docs/README-LASRecomp.md`](docs/README-LASRecomp.md).
 - [nxnative](https://github.com/seedds/nxnative), a reference for how this game behaves.
+- NVIDIA Streamline SDK (MIT) for NVIDIA DLSS, DLSS Frame Generation and Reflex on GeForce RTX cards: the support is
+  built in, but NVIDIA's DLLs, under their own licenses, don't come with the releases yet
+  ([`third_party/nvidia-streamline`](third_party/nvidia-streamline)).
 - AMD FidelityFX SDK (FSR and frame generation; its DLLs go apart: [`third_party/amd-fsr`](third_party/amd-fsr)), Vulkan
   Memory Allocator, Dear ImGui, SMAA, [lsfg-vk-android](https://github.com/GameNative/lsfg-vk-android) (Lossless Scaling
   frame generation) and what the installer distributes (SDL3, FFmpeg LGPL, Opus, shaderc, LLVM/clang/lld, Python,

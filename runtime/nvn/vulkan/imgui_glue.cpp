@@ -6,6 +6,7 @@
 extern "C" {
 #include "vk.h"
 #include "record.h"
+#include "vk_sl.h"
 }
 
 // imgui_impl_vulkan.cpp: fixed vertex input draws nothing on this driver while dynamic vertex input is enabled.
@@ -47,7 +48,7 @@ extern "C" bool vk_imgui_backend_init(void) {
 extern "C" void vk_imgui_backend_shutdown(void) {
     if (!ImGui::GetIO().BackendRendererUserData) return;
     rec_drain();  // (the queue is the recorder's: idle for the wait below)
-    vkDeviceWaitIdle(g_vk.dev);
+    vk_device_wait_idle();  // (SMRPG: through NVIDIA Streamline with it on, vk_sl.cpp)
     ImGui_ImplVulkan_Shutdown();
 }
 

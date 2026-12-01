@@ -45,6 +45,8 @@ Settings g_settings = {
     .res_auto = true,
     .supersample = 1,  // (SMRPG: no supersampling, no extra sharpness; 16x anisotropic: cheap, and sharper at an angle)
     .sharpness = 0,
+    .antialias = AA_SMAA,  // (SMRPG: off left jagged edges at the display's resolution, seen on a 1920x1200 laptop;
+                           // SMAA costs next to nothing: 3.25 ms a frame against 3.26 without, RX 9070 XT at 2160p)
     .aniso = 16,
     .fps_limit = 60,
     .shader_wait = 2,
@@ -55,6 +57,7 @@ Settings g_settings = {
     .hdr_boost = 5,
     .true_black = true,
     .movie_fit = 1,
+    .reflex = 1,  // (SMRPG: NVIDIA Reflex on, as NVIDIA's checklist asks; only with Streamline, vulkan/vk_sl.cpp)
     .lsfg_flow = 75,  // (SMRPG: Lossless Scaling's default; lsfg_perf, quality mode on PC)
     .livesplit_host = "localhost:16834",
 #ifndef __APPLE__
@@ -164,7 +167,8 @@ void settings_resolve_defaults(bool integrated) {
     LOG("[settings] %s GPU: upscaler %s (%s), resolution %s (%s), anti-aliasing %s\n", integrated ? "integrated" : "discrete / other",
         g_settings.upscaler == UPSCALE_BILINEAR ? "bilinear" : g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" : "metalfx",
         g_settings.upscaler_auto ? "default" : "chosen", res_name(g_settings.res_mode), g_settings.res_auto ? "default" : "chosen",
-        g_settings.antialias == AA_SMAA ? "smaa" : g_settings.antialias == AA_FSR ? "fsr" : "off");
+        g_settings.antialias == AA_SMAA ? "smaa" : g_settings.antialias == AA_FSR ? "fsr" :
+        g_settings.antialias == AA_DLSS ? "dlss" : "off");
 }
 
 // (SMRPG) The defaults (the initializer above, before reading larecomp.ini: the menu's "Reset") and the values of this
@@ -195,6 +199,7 @@ void settings_reset_video(void) {
     s->show_fps = d->show_fps;
     s->true_black = d->true_black, s->movie_fit = d->movie_fit;
     s->lsfg = d->lsfg, s->lsfg_flow = d->lsfg_flow, s->lsfg_perf = d->lsfg_perf;
+    s->reflex = d->reflex;
 }
 void settings_reset_audio(void) {
     const Settings *d = &g_settings_defaults;
@@ -254,7 +259,12 @@ static void settings_load_file(void) {
             g_settings.supersample = n >= 16 ? 16 : n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1;
         }
         else if (!strcmp(key, "sharpness")) { int n = atoi(val); g_settings.sharpness = n < 0 ? 0 : n > 10 ? 10 : n; }
-        else if (!strcmp(key, "fps_limit")) { int n = atoi(val); g_settings.fps_limit = n < 30 ? 30 : n > 240 ? 240 : n; }
+        else if (!strcmp(key, "fps_limit")) {
+            // (SMRPG) 30, or a multiple of 60 up to 240, so that a battle's logic steps (60 a second) last the same
+            // number of frames each; another value (from an older version) becomes the multiple below it
+            int n = atoi(val);
+            g_settings.fps_limit = n < 60 ? 30 : n >= 240 ? 240 : n / 60 * 60;
+        }
         else if (!strcmp(key, "tex_detail")) { int n = atoi(val); g_settings.tex_detail = n < 0 ? 0 : n > 2 ? 2 : n; }
         else if (!strcmp(key, "shader_wait")) { int n = atoi(val); g_settings.shader_wait = n < 0 || n > 2 ? 2 : n; }
         else if (!strcmp(key, "fsr_mode")) { int n = atoi(val); g_settings.fsr_mode = n < 0 ? 0 : n > 4 ? 4 : n; }
@@ -272,6 +282,7 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "lsfg")) { int n = atoi(val); g_settings.lsfg = n >= 2 && n <= 4 ? n : 0; }
         else if (!strcmp(key, "lsfg_flow")) { int n = atoi(val); g_settings.lsfg_flow = n < 25 ? 25 : n > 100 ? 100 : n; }
         else if (!strcmp(key, "lsfg_perf")) g_settings.lsfg_perf = atoi(val) != 0;
+        else if (!strcmp(key, "reflex")) { int n = atoi(val); g_settings.reflex = n < 0 ? 0 : n > 2 ? 2 : n; }
         else if (!strcmp(key, "aniso")) {  // (SMRPG) 0 = the game's own
             int n = atoi(val);
             g_settings.aniso = n >= 16 ? 16 : n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 0;
@@ -281,7 +292,8 @@ static void settings_load_file(void) {
             if (!g_settings.upscaler_auto) g_settings.upscaler = !strcmp(val, "bilinear") ? UPSCALE_BILINEAR : UPSCALE_SHARP;
             else g_settings.upscaler = g_default_upscaler;
         }
-        else if (!strcmp(key, "antialias")) g_settings.antialias = !strcmp(val, "off") ? AA_OFF : !strcmp(val, "fsr") ? AA_FSR : AA_SMAA;  // ("fxaa": SMAA now)
+        else if (!strcmp(key, "antialias"))  // ("fxaa": SMAA now)
+            g_settings.antialias = !strcmp(val, "off") ? AA_OFF : !strcmp(val, "fsr") ? AA_FSR : !strcmp(val, "dlss") ? AA_DLSS : AA_SMAA;
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
         else if (!strcmp(key, "dpad_move")) g_settings.dpad_move = atoi(val) != 0;
         else if (!strcmp(key, "rumble")) g_settings.rumble = atoi(val) != 0;
@@ -367,7 +379,8 @@ void settings_save(void) {
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
     fprintf(f, "upscaler = %s\n", g_settings.upscaler_auto ? "auto" : g_settings.upscaler == UPSCALE_METALFX ? "metalfx" :
                                    g_settings.upscaler == UPSCALE_FSR1 ? "fsr1" : "bilinear");
-    fprintf(f, "antialias = %s\n", g_settings.antialias == AA_SMAA ? "smaa" : g_settings.antialias == AA_FSR ? "fsr" : "off");
+    fprintf(f, "antialias = %s\n", g_settings.antialias == AA_SMAA ? "smaa" : g_settings.antialias == AA_FSR ? "fsr" :
+                                    g_settings.antialias == AA_DLSS ? "dlss" : "off");
     fprintf(f, "resolution = %s\n", g_settings.res_auto ? "auto" : res_name(g_settings.res_mode));
     fprintf(f, "supersample = %d\n", g_settings.supersample);
     fprintf(f, "sharpness = %d\n", g_settings.sharpness);
@@ -390,6 +403,7 @@ void settings_save(void) {
     fprintf(f, "lsfg = %d\n", g_settings.lsfg);
     fprintf(f, "lsfg_flow = %d\n", g_settings.lsfg_flow);
     fprintf(f, "lsfg_perf = %d\n", g_settings.lsfg_perf ? 1 : 0);
+    fprintf(f, "reflex = %d\n", g_settings.reflex);
     fprintf(f, "inv_keys = %d\n", g_settings.inv_keys);
     fprintf(f, "dpad_move = %d\n", g_settings.dpad_move);
     fprintf(f, "rumble = %d\n", g_settings.rumble);

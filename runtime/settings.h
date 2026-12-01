@@ -27,7 +27,8 @@ enum { UPSCALE_BILINEAR = 0, UPSCALE_METALFX = 1 /* macOS */, UPSCALE_FSR1 = 2 /
 #else
 #define UPSCALE_SHARP UPSCALE_FSR1
 #endif
-enum { AA_OFF = 0, AA_SMAA = 1, AA_FSR = 2 };  // (SMRPG: AA_FSR, AMD FSR temporal; vulkan/vk_fsr.cpp)
+// (SMRPG: AA_FSR, AMD FSR temporal, vulkan/vk_fsr.cpp; AA_DLSS, NVIDIA DLSS through Streamline, vulkan/vk_sl.cpp)
+enum { AA_OFF = 0, AA_SMAA = 1, AA_FSR = 2, AA_DLSS = 3 };
 enum { PROMPTS_AUTO = 0, PROMPTS_NINTENDO = 1, PROMPTS_XBOX = 2, PROMPTS_PLAYSTATION = 3 };
 // Which face button confirms in our own menus (runtime/ui/pad_nav.mm); the game's input is never affected
 enum { MENU_CONFIRM_GAME = 0, MENU_CONFIRM_CONTROLLER = 1 };
@@ -58,8 +59,10 @@ typedef struct {
     int shader_wait;     // (SMRPG) 0 draws with new shaders are skipped, 1 they wait, 2 they wait up to 10 ms per frame
                          // (exec.c draw_waits_for_build)
     int fsr_mode;        // (SMRPG) 0 native (anti-aliasing), 1 quality (x1.5), 2 balanced (x1.7), 3 performance (x2), 4 ultra (x3)
+                         // (also NVIDIA DLSS's: 0 DLAA, then its quality, balanced, performance and ultra performance)
     int fsr_version;     // (SMRPG) 0 automatic (the best one the GPU can run), 4, 3 (3.1) or 2 (2.3): vulkan/vk_fsr.cpp
-    bool framegen;       // (SMRPG) AMD FSR frame generation (with AMD FSR as the anti-aliasing): vulkan/vk_fg.cpp
+    bool framegen;       // (SMRPG) frame generation: AMD FSR's with AMD FSR as the anti-aliasing (vulkan/vk_fg.cpp),
+                         // NVIDIA DLSS's with NVIDIA DLSS (vulkan/vk_sl.cpp)
     int fg_version;      // (SMRPG) its version: 0 automatic (FG 4 on the RX 9000s, 3.1 on the rest), 4 or 3 (3.1)
     bool tex_pack;       // (SMRPG) HD textures: the ones in <data>/textures replace the game's (vulkan/texpack.c)
     bool tex_dump;       // (SMRPG) dump every new game texture to <data>/textures-dump as PNG
@@ -69,6 +72,7 @@ typedef struct {
     int hdr_boost;       // (SMRPG) highlight boost, 0..10
     bool true_black;     // (SMRPG) true black: the game's color-grading (LUT) black goes to 0 (vulkan/exec.c lut_black_fix)
     int movie_fit;       // (SMRPG) widescreen movies: 0 black bars, 1 fill the screen (hle/movie_fit.c)
+    int reflex;          // (SMRPG) NVIDIA Reflex low latency (vulkan/vk_sl.cpp): 0 off, 1 on, 2 on + boost
     int lsfg;            // (SMRPG) Lossless Scaling frame generation (vulkan/vk_lsfg.c): 0 off, 2, 3 or 4 (multiplier)
     int lsfg_flow;       // (SMRPG) its "flow scale", in %: 25 .. 100
     bool lsfg_perf;      // (SMRPG) its performance mode (LSFG 3.1 "performance")

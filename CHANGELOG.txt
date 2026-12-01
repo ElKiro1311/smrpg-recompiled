@@ -11,6 +11,81 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.54.0-beta (2026-12-01) - Battles keep their speed above 60 FPS; the characters' shadows are back; frame generation
+without the trail; full speed on NVIDIA laptops; NVIDIA DLSS support
+  1. Battles keep their speed above 60 FPS (issue #5), and the FPS limit is 30, 60, 120, 180 or 240 (multiples of 60,
+     so that every logic step lasts the same number of frames; a larecomp.ini with another value takes the multiple of
+     60 below it, 30 below 60; RecompLauncher offers the same five). The battle logic (BattleManager.update ->
+     update_common) was already paced to 60 steps a second, but what sped up were the turns the battle gives some of
+     the characters' bones on top of their animation (Mario's head and upper body turning toward the enemy and back):
+     BattleCharacterMotion.ComponentObject.late_update counts its calls, and the game makes them once per drawn frame.
+     Now (tools/game_overrides.c) a drawn frame counts as many as the logic steps it took, and on the frames between
+     two steps the turn is put back as the last step left it, on the pose the animation gives the bone that frame.
+     Stepping the whole late update (late_update_common) to the logic instead, tried first on an RTX 4060 laptop, left
+     Mario's head out of place on the frames between steps. Measured on an RX 9070 XT over the same battle: a 10-count
+     turn took 10 logic steps (158-168 ms) at 60, 120, 180 and 240 FPS, against 3 (56 ms) at 180 before; the
+     "[battle] ends" log line says how many logic steps the turns took per count (1.00 at all four; 0.92 at 30, where
+     a turn that starts on a frame with two steps starts one count early). LARECOMP_LOG_TURNS=1 lists every turn;
+     LARECOMP_BATTLE_TURNS=0 brings back the old ones, for comparison.
+  2. The characters' shadows in the field are back (issue #3). The game draws them as decals (each character's
+     silhouette in a 2048x2048 atlas, projected onto the ground by URP decal boxes), and the decal shader rebuilds the
+     ground's normal from screen-space derivatives of the depth to fade out surfaces that face away. Every dFdy of the
+     game's shaders is multiplied by the GPU's Y direction (S2R SR_Y_DIRECTION), which the shader translator answered
+     with -1, right for Link's Awakening's lower-left window origin; this game sets an upper-left one, where it is +1.
+     The ground's normal came out pointing down and every shadow fully transparent. It now follows the window origin
+     (runtime/nvn/maxwell/translate.c), which also corrects the few other shaders that take derivatives (one of the
+     characters' own). RX 9070 XT, with SMAA and with AMD FSR 4: shadows under Mario and the Toads outside the castle
+     and in the throne room. (The battle shadows come from the main light's shadow map: they were always there.)
+  3. Frame generation without the trail around moving characters (AMD FSR frame generation 3.1, which NVIDIA and older
+     Radeon cards run, and NVIDIA DLSS-G: a jumping Mario was blended into two). The motion vectors that FSR, DLSS and
+     frame generation read were wrong three ways:
+     - the game never asks for them (the runtime forces URP's motion vector pass), so Unity's render texture pool took
+       their texture for free once drawn and put another one on its memory later in the frame: on every other frame
+       it held the scene's colors by the time it was read. They are now copied as soon as their pass ends (exec.c
+       fsr_save_motion; LARECOMP_FSR_MV_COPY=0: as before);
+     - with the CPU / GPU overlap the game already skins the next frame into the buffer that holds this frame's
+       previous positions while the GPU still draws this frame, and a jumping Mario got vectors near zero or reversed:
+       the motion vector pass's draws now copy their vertices at translation instead of reading the guest's in place;
+     - URP's motion vector pass draws them upside down against the scene (on the Switch nothing reads them): the
+       camera's own vectors are the same everywhere, so only their sign had shown, but a character's were in the
+       wrong place, and frame generation found none where he was. They are flipped back in the copy
+       (LARECOMP_FSR_MV_FLIP=0: as they are). AMD's debug view (LARECOMP_FG_DEBUG=3, new) shows them on Mario now.
+     And the frame's camera, which DLSS-G needs on every frame (and AMD's FG 4 too), was found on about a third of the
+     frames: its draw was examined before its pass made it the motion texture. Now after, with up to 16 draws, the
+     scene's first draws (URP's camera constants) and the last frame's camera as fallbacks (camera on 8379 of 8400
+     frames on an RX 9070 XT). Tested on an RX 9070 XT with frame generation 3.1 forced: the generated frames show
+     one sharp Mario mid-jump instead of two.
+  4. Full speed on NVIDIA laptops: the game fell to 18-40 FPS outside Mushroom Castle on an RTX 4060 Laptop (driver
+     566.07, i7-13650HX, PCIe 4.0 x8). This game's vertex data is in the alias region (MapPhysicalMemory), not the
+     guest heap, so every draw copies it into the upload ring: ~65 MB a frame there. The ring was in the BAR window
+     (device-local, host-visible), written by the CPU across PCIe: 21 ms a frame, and the GPU, mostly idle, dropped to
+     P5 and its link to PCIe 2.0, slower still. On NVIDIA the ring is now in system memory, which the GPU reads over
+     DMA: 60 FPS, the copies 2.7 ms a frame, the GPU back at P0. An RX 9070 XT (PCIe 5.0 x16) measured the same both
+     ways, so AMD keeps the BAR. LARECOMP_VK_RING_SYSMEM=1 / =0 overrides it (docs/vulkan-gpu-defaults.md).
+  5. Anti-aliasing: SMAA is the default instead of off (jagged edges at the display's resolution, seen on a 1920x1200
+     laptop); it costs next to nothing (3.25 ms a frame against 3.26 without, RX 9070 XT at 2160p). A larecomp.ini
+     that already says "antialias = off" keeps it: Menu > Video > Anti-aliasing. RecompLauncher's default too.
+  6. NVIDIA DLSS, DLSS Frame Generation and Reflex on GeForce RTX cards, through NVIDIA Streamline 2.14
+     (runtime/nvn/vulkan/vk_sl.cpp): Anti-aliasing "NVIDIA DLSS" (DLAA, or DLSS quality / balanced / performance /
+     ultra performance up to the internal resolution: the same inputs and place as AMD FSR), with "Frame generation"
+     there being DLSS's (RTX 40 and later; not together with AMD's or Lossless Scaling's), and "NVIDIA Reflex". It
+     needs NVIDIA's signed Streamline DLLs next to the executable, which this release does NOT include yet (their
+     license, the NVIDIA RTX SDKs', has to be accepted first): without them nothing of it is loaded and the options
+     don't show. With them (make installer, WITH_STREAMLINE=1 by default for local builds): only on NVIDIA GPUs, the
+     DLLs' signatures checked, without over-the-air updates or downloaded plugins, its log in lasrecomp.log ("[sl]"
+     lines); LARECOMP_SL=0 turns it off. Tried on an RTX 4060 Laptop: DLSS, DLSS-G (two frames shown per game frame)
+     and Reflex load and run; a crash when turning DLSS-G on (views made on swapchain images that weren't there: the
+     image count is now asked first) is fixed. The FPS counter says "(N with generation)" with DLSS-G too.
+  7. Tools: tools/run_test.sh closes only its own copy of the game and whatever copy it started (a copy restarted by
+     plat_exec stayed and held the data folder, and wmic is gone from current Windows 11: PowerShell instead), so
+     several tests can run at once. LARECOMP_DUMP_MV=<frame> saves the motion vectors with their real values
+     (build/mv_<frame>.png); LARECOMP_SKIP_SHADOWMAP=1 draws nothing into the main light's shadow map;
+     LARECOMP_LOG_COPIES=1 logs the first vertex and index ranges copied instead of read in place, and why. The Spanish
+     menu texts are rebuilt when runtime/ui/lang_es.inc changes (an incremental build kept the old ones).
+  Tested on the RTX 4060 Laptop (Intel + NVIDIA hybrid graphics: the game picks the RTX, the [pcore] line sees 12
+  performance and 8 efficiency threads), with the save from issue #2: the throne room's carpet is red as on AMD
+  (the blue carpet of #2 does not show on this GPU), and walking out of the castle no longer crashes.
+
 0.53.0-beta (2026-11-30) - RecompLauncher support; no more crash when leaving Mushroom Castle; the mouse cursor
 hides by itself
   1. RecompLauncher (recomplauncher.com) can install and update the port: the release also carries
