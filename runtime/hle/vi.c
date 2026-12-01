@@ -14,14 +14,15 @@ volatile uint64_t g_vsync_period_ns;  // (SMRPG) the current period (0 before th
 uint64_t g_native_window;
 
 // (SMRPG) the vsync period: 60 Hz like the console, or the "FPS limit" from the settings (Unity paces itself with this
-// event: more vsyncs per second, more frames per second). LARECOMP_VSYNC_HZ fixes it for testing. In battle, 60 Hz only
-// in 30 mode (LARECOMP_BATTLE_FPS=30, two steps per frame); in 60 mode, the "FPS limit": BattleManager.update paces its
-// logic steps by real time (hle/battle_rate.c). In a minigame, 60 Hz (hle/minigame_rate.c: several count frames).
+// event: more vsyncs per second, more frames per second). LARECOMP_VSYNC_HZ fixes it for testing. In battle, 60 Hz when
+// the limit is higher (since 0.56.2) and in 30 mode (LARECOMP_BATTLE_FPS=30, two steps per frame); at the "FPS limit"
+// only with LARECOMP_BATTLE_60=0 or LARECOMP_BATTLE_FIX=0, BattleManager.update pacing its logic steps by real time
+// (hle/battle_rate.c). In a minigame, 60 Hz (hle/minigame_rate.c: several count frames).
 static uint64_t vsync_period_ns(void) {
     static int env = -1;
     if (env < 0) env = getenv("LARECOMP_VSYNC_HZ") ? atoi(getenv("LARECOMP_VSYNC_HZ")) : 0;
     extern int settings_fps_limit(void);
-    extern int rt_battle_vsync_hz(int hz);  // (SMRPG: in battle, 60 Hz only in 30 mode; hle/battle_rate.c)
+    extern int rt_battle_vsync_hz(int hz);  // (SMRPG: in battle, 60 Hz if the limit is higher; hle/battle_rate.c)
     extern int rt_minigame_vsync_hz(int hz);  // (SMRPG: 60 Hz while a minigame runs; hle/minigame_rate.c)
     int hz = env > 0 ? env : settings_fps_limit();
     hz = rt_minigame_vsync_hz(rt_battle_vsync_hz(hz));

@@ -658,7 +658,8 @@ static void create_device(void) {
         vk_fsr_set_queue(g_vk.queue);
         vk_sl_device_ready(g_vk.dev, g_vk.queue);  // (SMRPG: DLSS, DLSS-G and Reflex on this device)
         if (vk_fg_dll()) LOG("[vk] queues in the graphics family: %u of %u (AMD frame generation: %s)\n", nq, g_qfam_queues,
-                             nq >= 2 ? "possible" : "no, there is no second queue");
+                             nq < 2 ? "no, there is no second queue"
+                             : vk_fg_layer_blocks() ? "no, Mirillis Action!'s Vulkan layer is loaded" : "possible");
     }
     if (g_vk.vids) {
         g_vk.set_vertex_input = (PFN_vkCmdSetVertexInputEXT)vkGetDeviceProcAddr(g_vk.dev, "vkCmdSetVertexInputEXT");

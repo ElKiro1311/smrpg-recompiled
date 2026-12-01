@@ -18,6 +18,8 @@
  "no disponible (falta amd_fidelityfx_framegeneration_vk.dll junto al programa)"},
 {"not available (the GPU has no second graphics queue)",
  "no disponible (la tarjeta no da una segunda cola gráfica)"},
+{"not available: Mirillis Action!'s Vulkan layer is loaded and crashes with it (close or uninstall Action!)",
+ "no disponible: la capa de Vulkan de Mirillis Action! está cargada y falla con ella (cierra o desinstala Action!)"},
 {"AMD's swapchain functions",
  "las funciones de la swapchain de AMD"},
 {"ready (starts with the first FSR frame)",
@@ -339,10 +341,10 @@
  "Muestra las imágenes por segundo en la esquina superior derecha."},
 {"FPS limit",
  "Límite de FPS"},
-{"How many frames per second the game draws: 60 is what the console does; 120, 180 and 240 are smoother. Battles keep "
- "the console's pace at any of them.",
- "Cuántas imágenes por segundo dibuja el juego: 60 es lo de la consola; 120, 180 y 240 son más fluidas. Los combates "
- "van al ritmo de la consola con cualquiera."},
+{"How many frames per second the game draws: 60 is what the console does; 120, 180 and 240 are smoother. Battles, "
+ "minigames and the world map run at 60, as on the console.",
+ "Cuántas imágenes por segundo dibuja el juego: 60 es lo de la consola; 120, 180 y 240 son más fluidas. Los combates, "
+ "los minijuegos y el mapa del mundo van a 60, como en la consola."},
 {"On (fill the screen)",
  "Sí, llenar la pantalla"},
 {"Off (16:9 with bars)",

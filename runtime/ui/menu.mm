@@ -1120,7 +1120,7 @@ static void tab_display_smrpg(void) {
         for (int i = 0; i < 5; i++) if (flv[i] == g_settings.fps_limit) fi = i;
         if (opt_choice("FPS limit", &fi, fl, 5, 1, with_impact(IM_FPS,
                        "How many frames per second the game draws: 60 is what the console does; 120, 180 and 240 are "
-                       "smoother. Battles keep the console's pace at any of them."), false))
+                       "smoother. Battles, minigames and the world map run at 60, as on the console."), false))
             g_settings.fps_limit = flv[fi];
     }
     {

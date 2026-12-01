@@ -216,6 +216,10 @@ test it and what is known about the game.
   Unicorn) goes with each release: Capstone's and lz4's inside, next to Unicorn's; LLVM/clang/lld, Python 3.12.10 and
   the libraries of its Windows build, and MSYS2's source packages attached (`make release-sources`,
   tools/installer/third_party_sources.txt), also to every earlier release; licenses\SOURCES.txt lists them.
+- **0.56.2-beta:** battles at 60 Hz again while they last (hle/battle_rate.c rt_battle_vsync_hz; issue #5: the logic
+  was paced at 60 but a player still saw battles at 120 run fast); LARECOMP_BATTLE_60=0 keeps the 0.55.0 drawing at
+  the FPS limit. AMD frame generation stays off while Mirillis Action!'s Vulkan layer is loaded (issue #9: it crashed
+  inside MirillisActionVulkanLayer.dll while AMD's swapchain was made).
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

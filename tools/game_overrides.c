@@ -380,8 +380,9 @@ void f_7001cd0500(Cpu *c) {
 // main 0x7001cd9250 = BattleManager.update (static; once per frame from the Update of an object in the scene). The
 // original: the _instance == null guard and ONE call to update_common, and a second one if _frame_rate is 30 (the debug
 // mode, which at a 60 Hz vsync gives 30 frames with two steps). With battle pacing (hle/battle_rate.c): while the
-// battle has its rate of 60 set, the vsync ticks at the "FPS limit" and the update_common steps are paced here by real
-// time (60 per second: 0, 1, 2 or 3 per frame; 0 doesn't call update_common); on the step that is due, the controller
+// battle has its rate of 60 set, the update_common steps are paced here by real time (60 per second: at the battle's
+// 60 Hz vsync one per frame; at the "FPS limit" with LARECOMP_BATTLE_60=0, 0, 1, 2 or 3 per frame; 0 doesn't call
+// update_common); on the step that is due, the controller
 // snapshot (ControllerObserver._npadState) carries the press/release edges seen since the previous step, so that no
 // press is lost between steps. With no battle, with the rate at 0 (the tail end of the battle), with
 // LARECOMP_BATTLE_FPS=30 or with LARECOMP_BATTLE_FIX=0 (the plan answers -1): the usual behavior.

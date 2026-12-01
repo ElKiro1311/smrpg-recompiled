@@ -454,13 +454,44 @@ extern "C" bool vk_fg_dll(void) {
 // With the DLL, always all three queues: the setting can be turned on while playing and an idle queue costs nothing
 extern "C" uint32_t vk_fg_queue_count(void) { return vk_fg_dll() ? 3 : 1; }
 
+// (SMRPG) A Vulkan layer that crashes while AMD's library makes its swapchain: Mirillis Action!'s, which that screen
+// recorder installs so that Windows loads it into Vulkan games (issue #9: a read at 0x88 inside
+// MirillisActionVulkanLayer.dll, called from amd_fidelityfx_framegeneration_vk.dll in ffxCreateContext, right when
+// generation was turned on). With it in the process (layers load with the instance, before the device and this),
+// generation isn't used and its status says why. LARECOMP_FG_LAYER_CHECK=0: try it anyway (a newer version of the layer
+// may cope); LARECOMP_FG_BAD_LAYER=<dll>: (tests) take that DLL for such a layer, if it is already loaded when the
+// device is made (vulkan-1.dll, say: this is checked once, then).
+static bool bad_layer_loaded(void) {
+    static int bad = -1;
+    if (bad < 0) {
+        const char *check = getenv("LARECOMP_FG_LAYER_CHECK"), *test = getenv("LARECOMP_FG_BAD_LAYER");
+        const char *dll = test && *test ? test : "MirillisActionVulkanLayer.dll";
+        bool loaded = GetModuleHandleA(dll) != nullptr, allowed = check && atoi(check) == 0;
+        bad = loaded && !allowed;
+        if (loaded)  // (in the log either way: a crash with the override still says the layer was there)
+            flog("[fg] %s is loaded: Mirillis Action!'s Vulkan layer crashes while AMD's swapchain is made (issue #9), %s",
+                 dll, allowed ? "and LARECOMP_FG_LAYER_CHECK=0 lets frame generation try anyway"
+                              : "so frame generation stays off (LARECOMP_FG_LAYER_CHECK=0: try it anyway)");
+    }
+    return bad;
+}
+
+// (device.c, its line about the queues) whether that layer keeps AMD's frame generation off
+extern "C" bool vk_fg_layer_blocks(void) { return vk_fg_dll() && bad_layer_loaded(); }
+
 extern "C" void vk_fg_queues(VkQueue game, uint32_t family, VkQueue present, VkQueue acquire) {
     F.game = game, F.family = family, F.present = present, F.acquire = acquire;
     if (vk_fg_dll() && !present)
         snprintf(F.status, sizeof F.status, "%s", tr("not available (the GPU has no second graphics queue)"));
+    else if (vk_fg_dll() && bad_layer_loaded())
+        snprintf(F.status, sizeof F.status, "%s",
+                 tr("not available: Mirillis Action!'s Vulkan layer is loaded and crashes with it (close or uninstall "
+                    "Action!)"));
 }
 
-extern "C" bool vk_fg_usable(void) { return !F.failed && F.present && F.acquire && vk_fg_dll() && api(); }
+extern "C" bool vk_fg_usable(void) {
+    return !F.failed && F.present && F.acquire && vk_fg_dll() && !bad_layer_loaded() && api();
+}
 
 // AMD's swapchain is in place: the window's VkSwapchainKHR is its object, and every swapchain call has to go through
 // its functions (also after a failure, until device.c swaps it: Vulkan's must never see it)

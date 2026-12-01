@@ -44,6 +44,7 @@ uint32_t vk_fg_queue_count(void);  // graphics family queues worth requesting: 3
 // (device.c, with the device created) the game queue and the two extra ones for AMD's present and acquire
 void vk_fg_queues(VkQueue game, uint32_t family, VkQueue present, VkQueue acquire);
 bool vk_fg_usable(void);           // the SDK loaded, the queues there and no earlier failure (device.c checks the setting)
+bool vk_fg_layer_blocks(void);     // (SMRPG) Mirillis Action!'s Vulkan layer is loaded: AMD's generation stays off (#9)
 bool vk_fg_active(void);           // the window's swapchain is AMD's
 bool vk_fg_generating(void);       // ... and the last prepared frame was generating
 bool vk_fg_rebuild_wanted(void);   // the generation context is unusable (another version or a larger scene): device.c

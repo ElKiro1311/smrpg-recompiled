@@ -1,4 +1,6 @@
-// (SMRPG) Battles: logic at 60 steps per second, drawing at whatever "FPS limit" the player has set.
+// (SMRPG) Battles: logic at 60 steps per second, and since 0.56.2 the vsync at 60 Hz while a battle lasts (as on the
+// console; rt_battle_vsync_hz says why). What follows about drawing at the "FPS limit" in battle is what
+// LARECOMP_BATTLE_60=0 does (0.55.0 to 0.56.1); the pacing below still runs at 60 Hz, where it takes one step per frame.
 //
 // Battle logic (BattleManager.update_common, main 0x7001cd9360: turns, hits, the timed-hit windows, sounds, camera
 // moves) advances in steps of 1/60 s: BattleManager.update (main 0x7001cd9250, replaced in tools/game_overrides.c)
@@ -57,6 +59,7 @@ static uint64_t npad_addr;             // ControllerObserver._npadState (class s
 static int pace_started;               // the battle's first frame: one step right away, like the original
 static uint64_t battle_t0_ns;          // when the battle started, for the call rate at the end
 static uint64_t steps_run;             // steps planned by the pacing (counted by whoever asks for them)
+static uint64_t paced_frames, frames_no_step, frames_more_steps;  // frames paced, and those with 0 or 2+ steps
 static uint64_t update_calls;          // ACTUAL calls to update_common (counted by whoever makes them: must match
                                        // steps_run - if not, someone is taking extra steps)
 static int frame_steps = -1;           // what the plan gave (-1: not paced) on Unity frame frame_of_steps
@@ -67,6 +70,7 @@ static uint64_t turn_steps, turn_counts, turn_done, turn_holds;  // finished tur
 static void pace_clear(void) {
     acc_ns = last_ns = 0, last_vs = 0, pend_down = pend_up = last_buttons = 0, npad_addr = 0, pace_started = 0;
     steps_run = update_calls = 0, frame_steps = frame_of_steps = -1;
+    paced_frames = frames_no_step = frames_more_steps = 0;
     memset(turns, 0, sizeof turns), turn_steps = turn_counts = turn_done = turn_holds = 0;
 }
 
@@ -75,6 +79,12 @@ RT_ON_RESET(battle_rate_reset) { bm_statics = 0, battle_on = 0; pace_clear(); } 
 static int fix_on(void) {
     static int on = -1;
     if (on < 0) on = !getenv("LARECOMP_BATTLE_FIX") || atoi(getenv("LARECOMP_BATTLE_FIX")) != 0;
+    return on;
+}
+
+static int battle60_on(void) {  // (LARECOMP_BATTLE_60=0: battles at the FPS limit, as in 0.55.0 to 0.56.1: rt_battle_vsync_hz)
+    static int on = -1;
+    if (on < 0) on = !getenv("LARECOMP_BATTLE_60") || atoi(getenv("LARECOMP_BATTLE_60")) != 0;
     return on;
 }
 
@@ -99,8 +109,10 @@ int rt_battle_frame_rate(uint64_t statics, int requested) {
     bm_statics = statics;  // (the battle is seen on the next frame, rt_battle_poll: _frame_rate is set on return)
     want = getenv("LARECOMP_BATTLE_FPS") && atoi(getenv("LARECOMP_BATTLE_FPS")) == 30 ? 30 : 60;
     pace_clear();  // (the first frame that sees the battle starts the pacing; no phantom edges from before)
-    LOG("[battle] the game asks for %d FPS: %d (%s), drawing at the FPS limit while it lasts (frame %llu)\n", requested, want,
+    LOG("[battle] the game asks for %d FPS: %d (%s), %s (frame %llu)\n", requested, want,
         want == 60 ? "60 logic steps per second spread over real time" : "debug mode: two steps per frame",
+        want == 30 || battle60_on() ? "the vsync at 60 Hz while it lasts (if the FPS limit is higher)"
+                                    : "drawing at the FPS limit while it lasts (LARECOMP_BATTLE_60=0)",
         (unsigned long long)renderer_present_count());
     return want;
 }
@@ -120,18 +132,30 @@ void rt_battle_poll(void) {
     }
     if (!on && battle_on)
         LOG("[battle] ends (frame %llu, %lld ms, %llu logic steps, %llu calls to update_common, %.1f per second; %llu "
-            "bone turns, %.2f logic steps per count, %llu re-applied without a step)\n",
+            "bone turns, %.2f logic steps per count, %llu re-applied without a step; %llu frames paced, %llu without a "
+            "step and %llu with two or more)\n",
             (unsigned long long)renderer_present_count(), (long long)(plat_now_ns() / 1000000),
             (unsigned long long)steps_run, (unsigned long long)update_calls,
             update_calls * 1000.0 / (double)((plat_now_ns() - battle_t0_ns) / 1000000 + 1),
             (unsigned long long)turn_done, turn_counts ? (double)turn_steps / (double)turn_counts : 0.0,
-            (unsigned long long)turn_holds);
+            (unsigned long long)turn_holds, (unsigned long long)paced_frames, (unsigned long long)frames_no_step,
+            (unsigned long long)frames_more_steps);
     battle_on = on;
 }
 
-// (hle/vi.c, the vsync thread) 60 Hz in battle only in 30 mode (its two steps per frame); in 60 mode, the "FPS limit":
-// BattleManager.update paces the steps by real time
-int rt_battle_vsync_hz(int hz) { return battle_on && want == 30 ? 60 : hz; }
+// (hle/vi.c, the vsync thread) in battle the vsync ticks at 60 Hz, as on the console, when the "FPS limit" is higher
+// (since 0.56.2), and in 30 mode (its two steps per frame). From 0.55.0 to 0.56.1 it ticked at the FPS limit, with the
+// steps paced by real time and what the logic moves drawn between them: the logic took its 60 steps a second (the
+// end-of-battle lines of issue #5's log: 33 of its 35 battles at 120 FPS, the longer ones at 59.6 to 60.0 steps a
+// second), and still the player saw the battles at 120 FPS run fast, the animations and the button prompts too.
+// Whatever of the battle still counts drawn frames, at 60 Hz each frame has its step, as the game was made for; frame
+// generation still multiplies what is drawn.
+// LARECOMP_BATTLE_60=0: at the FPS limit, as in 0.55.0 to 0.56.1 (for comparison and tests).
+int rt_battle_vsync_hz(int hz) {
+    if (!battle_on) return hz;
+    if (want == 30) return 60;
+    return battle60_on() && fix_on() && hz > 60 ? 60 : hz;
+}
 
 // (vk_lsfg.c battle_slow) true while a battle lasts: its logic takes 60 steps per second and needs 60 real frames to
 // take them in; if they don't fit, generation is turned off while it lasts
@@ -166,6 +190,21 @@ static uint64_t pace_now(int vs) {
     extern volatile uint64_t g_vsync_ns;  // (hle/vi.c: the latest vsync's time)
     return vs ? g_vsync_ns : plat_now_ns();
 }
+// The vsync's clock (with its half-vsync phase) also at 60 Hz, where each drawn frame has its own step (the battles
+// since 0.56.2, or a 60 FPS limit): on Update's time the step started out right on the boundary between two frames
+// (acc_ns 0 after the first frame's step, with no phase), so Update's jitter after its vsync could give a frame no
+// step and the next one two (a review of 0.56.2; the "[battle] ends" line counts those frames). On the vsync's clock the
+// frames are one period apart and the steps half a vsync off them: one each. Measured on the same battle at 60 Hz
+// (hidden, RX 9070 XT): on Update's time 1 frame without a step and 2 with two of 1295, on the vsync's 0 and 3 of 1056
+// (frames with two: stalls caught up) - rare either way, but this one can't drift onto the boundary.
+// LARECOMP_BATTLE_CLOCK60=0: at 60 Hz, Update's time, as before (for comparison).
+static int pace_on_vsync(void) {
+    extern volatile uint64_t g_vsync_period_ns;
+    static int at60 = -1;
+    if (at60 < 0) at60 = !getenv("LARECOMP_BATTLE_CLOCK60") || atoi(getenv("LARECOMP_BATTLE_CLOCK60")) != 0;
+    uint64_t vp = g_vsync_period_ns;
+    return drawn_between() || (at60 && vp && vp * 10 >= PERIOD * 9 && vp * 10 <= PERIOD * 11);
+}
 static uint64_t pace_phase(int vs) {
     extern volatile uint64_t g_vsync_period_ns;
     return vs ? g_vsync_period_ns / 2 : 0;
@@ -177,7 +216,7 @@ static int plan_steps(int rate, uint64_t *npad) {
     if (!n) return -1;
     *npad = n;
     uint64_t b = LD64(n + 8);
-    int vs = drawn_between();
+    int vs = pace_on_vsync();
     if (!pace_started) {  // (the battle's first frame: one step right away, like the original)
         pace_started = 1;
         last_buttons = b, acc_ns = PERIOD + pace_phase(vs), last_ns = pace_now(vs), last_vs = vs;
@@ -195,6 +234,7 @@ static int plan_steps(int rate, uint64_t *npad) {
     if (steps > 3) steps = 3;
     acc_ns -= (uint64_t)steps * PERIOD;
     steps_run += (uint64_t)steps;
+    paced_frames++, frames_no_step += steps == 0, frames_more_steps += steps >= 2;
     return steps;
 }
 // (frame: Unity's Time.frameCount, so that what runs later in the same frame can ask for its steps)

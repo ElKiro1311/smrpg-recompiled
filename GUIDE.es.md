@@ -69,7 +69,7 @@ Para un monitor ultrawide de alta frecuencia con HDR y una tarjeta potente (prob
 | Modo de pantalla | Ventana sin bordes | Ocupa el monitor a su resolución sin ser pantalla completa (Alt+Tab al momento) |
 | Pantalla ancha | Sí, llenar la pantalla | En 21:9, más escena a los lados (nada se estira); sigue a la ventana también en marcha |
 | Vídeos en pantalla ancha | Llenar la pantalla | Las películas cubren el 21:9 sin estirarse (recortan un poco arriba y abajo); el fondo del título, en 16:9 |
-| Límite de FPS | 240 (o el más alto de 120 y 180 que alcance tu monitor); con generación, la mitad (120) | Fuera de los combates el juego cuenta por tiempo; la lógica de los combates va siempre a 60 pasos por segundo, como en la consola, y lo que mueve se dibuja con suavidad entre sus pasos; los minijuegos y el mapa del mundo van a 60, como en la consola (cuentan imágenes) |
+| Límite de FPS | 240 (o el más alto de 120 y 180 que alcance tu monitor); con generación, la mitad (120) | Fuera de los combates el juego cuenta por tiempo; los combates, los minijuegos y el mapa del mundo van a 60, como en la consola (partes de ellos cuentan imágenes), y la generación de fotogramas sigue funcionando en ellos |
 | Negro puro | Sí | Quita el velo verdoso que el etalonaje del juego deja en el negro (cargas, lados de los vídeos, sombras) |
 | Resolución interna | Igual que la pantalla | Medido a 3440x1440: 3,9 ms por imagen; 4K, 7,6; 8K, 13,7 (y sin FSR) |
 | Antialiasing | AMD FSR | FSR 4 en las Radeon RX 9000 (FSR 3.1 en las demás). Trabaja a la resolución interna: en una RX 9070 XT, FSR 4 cuesta 1,4 ms por imagen a 3440x1440 y 3,1 ms a 2160p en 21:9 (de 240 a ~175 FPS); SMAA, casi nada |

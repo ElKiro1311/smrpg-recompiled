@@ -69,7 +69,7 @@ For a high refresh rate ultrawide monitor with HDR and a powerful GPU (tested: 3
 | Display mode | Borderless | Fills the monitor at its resolution without being exclusive full screen (instant Alt+Tab) |
 | Widescreen | On (fill the screen) | On 21:9, more of the scene at the sides (nothing is stretched); it follows the window while running too |
 | Widescreen movies | Fill the screen | Movies cover the 21:9 without stretching (they lose a little at the top and bottom); the title background stays in 16:9 |
-| FPS limit | 240 (or the highest of 120 and 180 your monitor reaches); with frame generation, half of it (120) | Outside battles the game goes by time; battles always run their logic at 60 steps per second, as on the console, and what it moves is drawn smoothly between its steps; minigames and the world map run at 60, as on the console (they count frames) |
+| FPS limit | 240 (or the highest of 120 and 180 your monitor reaches); with frame generation, half of it (120) | Outside battles the game goes by time; battles, minigames and the world map run at 60, as on the console (parts of them count frames), and frame generation still works on them |
 | True black | On | Removes the greenish veil the game's color grading leaves on black (loading screens, the sides of movies, shadows) |
 | Internal resolution | Match display | Measured at 3440x1440: 3.9 ms per frame; 4K, 7.6; 8K, 13.7 (without FSR) |
 | Anti-aliasing | AMD FSR | FSR 4 on Radeon RX 9000 (FSR 3.1 on the rest). It works at the internal resolution: on an RX 9070 XT, FSR 4 costs 1.4 ms per frame at 3440x1440 and 3.1 ms at 2160p in 21:9 (from 240 to ~175 FPS); SMAA, next to nothing |

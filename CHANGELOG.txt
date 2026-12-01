@@ -11,6 +11,29 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.56.2-beta (2026-12-01) - Battles at 60 FPS as on the console; frame generation off with Mirillis Action! instead of a crash
+  1. Battles (issue #5): the vsync ticks at 60 Hz while a battle lasts, as on the console, when the FPS limit is higher,
+     and goes back to the limit when it ends, as with the minigames and the world map since 0.55.1; frame generation
+     still multiplies what is drawn. From 0.55.0 to 0.56.1 battles were drawn at the FPS limit with their logic paced at
+     60 steps a second and drawn between steps: the log in issue #5 shows that pace (33 of its 35 battles at 120 FPS,
+     the longer ones at 59.6 to 60.0 steps a second), and still the player saw battles at 120 FPS run fast, animations
+     and button prompts too. At 60 Hz each drawn frame has its step, as the game was made for, whatever in the battle
+     still counts frames. LARECOMP_BATTLE_60=0 brings back the 0.55.0 behaviour, for tests. (A comparison of the same
+     battle at 60 and 180 FPS, run hidden, said nothing either way: the hidden window held 53 and 153 FPS, and the test's
+     presses and captures go by frame number, so the two battles didn't play out the same.) At 60 Hz the steps are now
+     paced on the vsync's clock, half a vsync off the frames, as above 60 (on Update's time they started out on the
+     boundary between frames); the "[battle] ends" line counts the frames without a step and with two or more (one
+     battle at 60 Hz: 0 and 3 of 1056; before, 1 and 2 of 1295). LARECOMP_BATTLE_CLOCK60=0: Update's time. The menu's
+     FPS limit text, GUIDE and debug-hooks.md say battles run at 60.
+  2. Frame generation (issue #9): turning AMD FSR frame generation on crashed the game inside
+     MirillisActionVulkanLayer.dll, the Vulkan layer of the screen recorder Mirillis Action!, which Windows loads into
+     Vulkan games (a read at 0x88, while AMD's library made its swapchain in ffxCreateContext; the rest of the stack:
+     vk_fg_create_swapchain from create_swapchain in vk_frame_begin). With that DLL loaded in the process, AMD frame
+     generation now stays off, its status in the menu says why (close or uninstall Action!: its layer can load while
+     the program is closed) and the startup line about the queues says so. LARECOMP_FG_LAYER_CHECK=0 tries it anyway
+     (the log still names the layer); LARECOMP_FG_BAD_LAYER=<dll> takes another DLL, already loaded when the device is
+     made, for it, for tests.
+
 0.56.1-beta (2026-12-01) - The source code of everything in the installer goes with each release
   1. Licenses: Unicorn (GPL 2) is loaded into the installer's process, which makes the installer a GPL 2 program, and the
      GPL 2 asks for the complete source code of everything that runs in that process to go with it. Until now only
