@@ -11,6 +11,33 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.56.0-beta (2026-12-01) - RecompLauncher checks the game's version; NVIDIA's DLLs stay out of the releases
+  1. RecompLauncher checks the copy you pick by its build ID: recomplauncher.json's check is now nup_build_id
+     (e968832cade2ad7cbd85b6c6dfe1d9c1, read from exefs/main of the folder, with no keys) instead of only exefs/main
+     being there, so another version of the game is refused right when it is picked, with the build it has, before the
+     setup runs. Valid against the launcher's current schema. (game.dumps, asked for in issue #8, is for a copy in one
+     file, read whole and matched by CRC32: it doesn't apply to an extracted folder.)
+  2. NVIDIA DLSS: the public releases don't include NVIDIA's DLLs, now on purpose. The NVIDIA RTX SDKs license (DLSS
+     and DLSS Frame Generation) asks, among other things, for an attribution with NVIDIA's marks on splash screens, in
+     the about box and in the credits, each use sent to NVIDIA at least two weeks before it is used, for its prior
+     written approval (no answer in ten business days means not approved). `make installer` now leaves them out by
+     default (WITH_STREAMLINE=0; any value but 0 or 1 is an error). WITH_STREAMLINE=1 puts them in, for whoever builds
+     it having accepted NVIDIA's licenses, in files named -with-NVIDIA-DLLs, and a check stops a default build that has
+     any of them. README, GUIDE, STATUS and LICENSES.txt say so (no "yet"). LICENSES.txt: the GPL 2 covers the
+     installer program (the .exe and what runs in its process, builder\) only, not the separate files it installs for
+     the game, which are merely aggregated with it (GPL 2, section 2); the Streamline headers built into
+     smrpg-recomp.exe (MIT) are listed with the port.
+  3. Fixes: the message for another version of the game said "1.0.0, 1.0.1 or 1.1.0" (Link's Awakening's versions):
+     now 1.0.0 without updates, the only one the port takes. The installer's check for personal paths also covers the
+     user folder of whoever builds it when MSYS2's make gets no USERPROFILE (cygpath gives the profile folder).
+  4. Tests: LARECOMP_BATTLE_TEST="<frame>:<encounter>,..." (up to 16) starts any battle from the field at those frames
+     through FieldSystem.StartBattle, as the game's own battle debug menus do but without their checks: any encounter
+     in data_tbl/encounter.tbl, bosses too. With it the battle interpolation of 0.55.0 was tested against bosses at 180
+     FPS: Mushroom Way's (2006: a whole battle, 59.2 logic steps a second, nothing lost, back to the field as usual) and
+     Bandit's Way's (2007: about 76 s until it was beaten; then its field script throws, as the field characters of its
+     event are missing). Kero Sewers' (2010) throws in its own battle event when started this way. Both happen without
+     the interpolation too (2010 also at 60 FPS): limits of the test, not of the port.
+
 0.55.2-beta (2026-12-01) - The beetle minigame at the console's speed too
   1. The beetle minigame (BakuretuKabutomusi_GameMain: the player's shots, the shells, the hearts) is a MonoBehaviour of
      its own, not one of the game's MiniGameController minigames, so 0.55.1 left it at the FPS limit - and none of its

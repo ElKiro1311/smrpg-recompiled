@@ -67,11 +67,12 @@ carpeta del juego. No en las de LASRecomp: este port no es cosa suya.
   renderizador. Su README original está en [`docs/README-LASRecomp.md`](docs/README-LASRecomp.md).
 - [nxnative](https://github.com/seedds/nxnative): referencia de cómo se comporta este juego.
 - NVIDIA Streamline SDK (MIT) para NVIDIA DLSS, DLSS Frame Generation y Reflex en las GeForce RTX: el soporte va
-  incluido, pero las DLL de NVIDIA, con sus propias licencias, todavía no van con las releases
+  incluido, pero las releases no llevan las DLL de NVIDIA, que tienen sus propias licencias: funciona en un instalador
+  construido con el SDK de NVIDIA por quien acepte esas licencias
   ([`third_party/nvidia-streamline`](third_party/nvidia-streamline)).
 - AMD FidelityFX SDK (FSR y generación de fotogramas; sus DLL van aparte: [`third_party/amd-fsr`](third_party/amd-fsr)),
   Vulkan Memory Allocator, Dear ImGui, SMAA, [lsfg-vk-android](https://github.com/GameNative/lsfg-vk-android) (la
-  generación de Lossless Scaling) y lo que repite el instalador (SDL3, FFmpeg LGPL, Opus, shaderc, LLVM/clang/lld,
+  generación de Lossless Scaling) y lo que reparte el instalador (SDL3, FFmpeg LGPL, Opus, shaderc, LLVM/clang/lld,
   Python, Capstone, Unicorn…): cada uno con su licencia, en `third_party/` y en la carpeta `licenses\` de la instalación.
 - El código de LASRecomp y el de este port van con la licencia MIT de [`LICENSE`](LICENSE). Esa licencia no cubre
   Super Mario RPG ni nada de Nintendo, ni lo de `third_party/`, que conserva su propia licencia.

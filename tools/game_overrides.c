@@ -929,6 +929,34 @@ static void minigame_tick(Cpu *c) {
     rt_minigame_note(inst, n ? (const char *)(uintptr_t)n : NULL);
 }
 
+// LARECOMP_BATTLE_TEST="<frame>:<encounter>,..." (tests, up to 16): at each frame (Time.frameCount)
+// FieldSystem.StartBattle(encounter id) starts that battle from the field, as the game's own battle debug menus do but
+// without their checks: any encounter in data_tbl/encounter.tbl, bosses too (the ones with _is_event_battle: 2006
+// Mushroom Way's boss, 2007 Bandit's Way's, 2010 Kero Sewers'...). Seen: 2006 goes back to the field as usual; 2007,
+// once won, throws in its field script (the field characters of its event are missing) and 2010 throws in its own
+// battle event (BattleEvent.trigger_2010_2), both with or without the interpolation, so limits of the test.
+void f_7001b32030(Cpu *c);  // FieldSystem.StartBattle(int encounterId)
+static void battle_test_tick(Cpu *c) {
+    static int n = -1, at[16], id[16];
+    if (n < 0) {
+        n = 0;
+        const char *v = getenv("LARECOMP_BATTLE_TEST");
+        for (int k; v && n < 16 && sscanf(v, "%d:%d%n", &at[n], &id[n], &k) == 2; v += k + (v[k] == ','), n++) {}
+        if (n || v) fprintf(stderr, "[battle] test: %d battle(s) to start%s%s\n", n,
+                            v && *v ? "; the rest of LARECOMP_BATTLE_TEST is ignored: " : "", v && *v ? v : "");
+    }
+    if (!n) return;
+    c->x[0] = 0, c->x[30] = 0x7001cd94c0ull;
+    f_70017a4990(c);  // (Time.frameCount)
+    int frame = (int32_t)c->x[0];
+    for (int i = 0; i < n; i++) {
+        if (frame != at[i]) continue;
+        fprintf(stderr, "[battle] test: FieldSystem.StartBattle(%d)\n", id[i]);
+        c->x[0] = (uint32_t)id[i], c->x[1] = 0, c->x[30] = 0x7001cd94c0ull;
+        f_7001b32030(c);
+    }
+}
+
 // LARECOMP_LOG_DT=1 (tests): once a second, Unity's Time.deltaTime and unscaledDeltaTime averaged over the frames since
 // the previous line, against the real time per frame (plat_now_ns), to check the game's clock at any FPS limit.
 void f_70017a4780(Cpu *c);  // Time.get_deltaTime
@@ -961,6 +989,7 @@ void f_7001cd94c0(Cpu *c) {
     shadow_tick(c);
     minigame_tick(c);
     dt_tick(c);
+    battle_test_tick(c);
     if (!(LD8(0x7003cb7056ull) & 1)) {  // (the original's metadata, the first time: BattleManager, UnityEngine.Object)
         c->x[0] = LD64(0x7003a57e48ull), c->x[30] = 0x7001cd94f0ull;
         f_70000c4150(c);

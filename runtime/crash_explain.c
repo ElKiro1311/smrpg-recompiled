@@ -81,8 +81,8 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
                  "files by itself.");
     } else if (has("unsupported version of the game")) {
         snprintf(head, sizeof head, "Wrong version of the game");
-        snprintf(what, sizeof what, "" APP_NAME " needs version 1.0.0, 1.0.1 or 1.1.0 of the game. Set up those game "
-                 "files on the start screen (Game Files).");
+        snprintf(what, sizeof what, "" APP_NAME " needs version 1.0.0 of the game, without updates. Run the setup "
+                 "again with those game files.");
     } else if (has("no font for the game's text")) {
         snprintf(head, sizeof head, "No font for the game's text");
         snprintf(what, sizeof what, "Import the Switch fonts in Settings (Game font), or reinstall " APP_NAME " - it "

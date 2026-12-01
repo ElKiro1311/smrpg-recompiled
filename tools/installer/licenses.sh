@@ -18,7 +18,7 @@ cp third_party/amd-fsr/AMD-FSR-SDK-LICENSE.md "$D/"
 # notices); DLSS and DLSS-G (NGX) go under the NVIDIA RTX SDKs license, Reflex under NVIDIA's SDK license
 SLSDK=${STREAMLINE:-../sdk-nvidia/sl}  # (as the Makefile)
 cp third_party/nvidia-streamline/LICENSE.txt "$D/NVIDIA-Streamline-LICENSE.txt"
-if [ "${WITH_STREAMLINE:-1}" != 0 ]; then  # (with NVIDIA's DLLs only: the Makefile's WITH_STREAMLINE)
+if [ "${WITH_STREAMLINE:-0}" = 1 ]; then  # (with NVIDIA's DLLs only: the Makefile's WITH_STREAMLINE=1)
     cp "$SLSDK/3rd-party-licenses.md" "$D/NVIDIA-Streamline-3rd-party-licenses.md"
     cp "$SLSDK/bin/x64/nvngx_dlss.license.txt" "$D/NVIDIA-RTX-SDKs-LICENSE.txt"
     cp "$SLSDK/bin/x64/reflex.license.txt" "$D/NVIDIA-Reflex-SDK-LICENSE.txt"

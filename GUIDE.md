@@ -36,9 +36,10 @@ To build the installer (from MSYS2 UCRT64, after `tools/setup_windows.ps1`):
 - the three AMD FSR DLLs (`amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll` and
   `amd_fidelityfx_framegeneration_vk.dll`) in `build/`, from `Kits/FidelityFX/signedbin/` in AMD's FidelityFX SDK
   (`third_party/amd-fsr/README.txt`);
-- NVIDIA's Streamline SDK 2.14 unpacked in `../sdk-nvidia/sl` (or `make installer STREAMLINE=<its folder>`): its signed
-  DLLs in `bin/x64` go with the installer (`third_party/nvidia-streamline/README.txt`); `make installer WITH_STREAMLINE=0`
-  leaves them out (the public releases, for now);
+- optionally, NVIDIA's Streamline SDK 2.14 unpacked in `../sdk-nvidia/sl`: `make installer WITH_STREAMLINE=1` (with
+  `STREAMLINE=<its folder>` if the SDK is elsewhere) puts its signed DLLs from `bin/x64` in the installer, named
+  `-with-NVIDIA-DLLs`, for whoever accepts NVIDIA's licenses (`third_party/nvidia-streamline/README.txt`); by default
+  they stay out, as in the public releases;
 - `build/lsfg/windows/lsfg.dll`: the code of [lsfg-vk-android](https://github.com/GameNative/lsfg-vk-android) (release
   branch, commit 437208a, with its submodules) in `../deps/src/lsfg-vk-android`, and `sh tools/lsfg/build.sh windows`;
 - and `make installer`, which makes `build/gen-venv` with `py -3.12` (python.org's Python 3.12) and downloads and checks

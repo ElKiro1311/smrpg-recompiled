@@ -9,7 +9,7 @@
       "label": "Your extracted copy of Super Mario RPG (Nintendo Switch, version 1.0.0 only): the folder with exefs and romfs.",
       "role": "game",
       "formats": [{ "type": "folder" }],
-      "check": { "file": "exefs/main" },
+      "check": { "nup_build_id": "e968832cade2ad7cbd85b6c6dfe1d9c1" },
       "optional": false
     }
   ],

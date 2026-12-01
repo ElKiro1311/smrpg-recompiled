@@ -189,8 +189,9 @@ test it and what is known about the game.
   counted per drawn frame; FPS limit 30/60/120/180/240), and the motion vectors that FSR, DLSS and frame generation
   read (aliased texture, overlap race on the skinned previous positions, drawn upside down: frame generation blended a
   jumping Mario into two). SMAA on by default. NVIDIA DLSS / DLSS-G / Reflex through Streamline (vk_sl.cpp), but its
-  DLLs are not in the public release yet (their license). Known: every vertex and index buffer of this game is in the
-  alias region (MapPhysicalMemory, above HEAP_BASE + HEAP_MAX) and is copied every draw (~65 MB a frame outdoors);
+  DLLs are not in the public releases (NVIDIA's licenses: see 0.56.0). Known: every vertex and index buffer of this
+  game is in the alias region (MapPhysicalMemory, above HEAP_BASE + HEAP_MAX) and is copied every draw (~65 MB a frame
+  outdoors);
   importing that region like the heap would remove the copies (LARECOMP_LOG_COPIES=1 shows them). The blue carpet on
   an RTX 5090 (#2) did not show on the RTX 4060.
 - **0.55.0-beta:** above 60 FPS, what the battle logic moves (characters, effects, afterimages, the camera) is drawn
@@ -206,6 +207,11 @@ test it and what is known about the game.
   (wld00) and with a quiz created by LARECOMP_MINIGAME_TEST; the minigames themselves not reached from the test saves.
 - **0.55.2-beta:** the beetle minigame (BakuretuKabutomusi_GameMain, not a MiniGameController) at 60 Hz too while its
   GamePlaying is set (not reached in tests); LARECOMP_LOG_DT=1 checks Unity's clock (right at 60 and 180 FPS).
+- **0.56.0-beta:** RecompLauncher checks the build ID (nup_build_id). The public releases don't include NVIDIA's DLLs
+  (the NVIDIA RTX SDKs license needs NVIDIA's approval of the attribution first): `make installer` defaults to
+  WITH_STREAMLINE=0. DLSS Frame Generation was tested on screen on the RTX 4060 Laptop with a 0.54.0 test build that
+  had them (vk_sl.cpp has not changed since): it generates (60 fps, 120 with generation), with no trail.
+  LARECOMP_BATTLE_TEST starts any battle (bosses too) for tests.
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:
