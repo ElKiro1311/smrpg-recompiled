@@ -97,6 +97,18 @@
       "defaults": { "fps_limit": "60" }
     },
     {
+      "id": "shadows",
+      "label": "Shadow resolution",
+      "group": "Display",
+      "help": "The game uses 2048 and its shadows come out blurred; 4096 and 8192 make them sharper, above all in battle.",
+      "choices": [
+        { "label": "Game default (2048)", "set": { "shadows": "0" } },
+        { "label": "4096", "set": { "shadows": "4096" } },
+        { "label": "8192", "set": { "shadows": "8192" } }
+      ],
+      "defaults": { "shadows": "4096" }
+    },
+    {
       "id": "hdr",
       "label": "HDR",
       "group": "Display",

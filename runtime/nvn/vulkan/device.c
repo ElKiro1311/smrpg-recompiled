@@ -1429,6 +1429,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
                     }
                     else if (!strcmp(key, "wide")) g_settings.aspect = val ? ASPECT_UNLOCKED : ASPECT_ORIGINAL;
                     else if (!strcmp(key, "aniso")) g_settings.aniso = val;
+                    else if (!strcmp(key, "shadows")) g_settings.shadows = val;
                     else if (!strcmp(key, "sharpness")) g_settings.sharpness = val;
                     else if (!strcmp(key, "tex_detail")) g_settings.tex_detail = val;
                     else if (!strcmp(key, "fps_limit")) g_settings.fps_limit = val;

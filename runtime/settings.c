@@ -48,6 +48,8 @@ Settings g_settings = {
     .antialias = AA_SMAA,  // (SMRPG: off left jagged edges at the display's resolution, seen on a 1920x1200 laptop;
                            // SMAA costs next to nothing: 3.25 ms a frame against 3.26 without, RX 9070 XT at 2160p)
     .aniso = 16,
+    .shadows = 4096,  // (SMRPG: the game's 2048 left Mario's battle shadow a blurred blob; 4096 costs 0.03 ms a frame
+                      // on an RX 9070 XT and up to ~50 MB of video memory and as much RAM, 8192 0.11 ms and ~250 MB)
     .fps_limit = 60,
     .shader_wait = 2,
     .tex_pack = true,
@@ -137,6 +139,7 @@ const char *settings_language_name(void) {
 }
 
 int settings_aniso(void) { return g_settings.aniso; }  // (SMRPG: the renderer, textures.c vk_sampler)
+int settings_shadows(void) { return g_settings.shadows; }  // (SMRPG: tools/game_overrides.c shadow_tick)
 int settings_tex_detail(void) { return g_settings.tex_detail; }
 int settings_shader_wait(void) { return g_settings.shader_wait; }
 int settings_tex_pack(void) { return g_settings.tex_pack; }  // (SMRPG: vulkan/texpack.c)
@@ -193,6 +196,7 @@ void settings_reset_video(void) {
     s->out_h = d->out_h, s->res_auto = true, s->res_mode = g_default_res_mode, s->upscaler_auto = true;
     s->upscaler = g_default_upscaler, s->antialias = d->antialias, s->supersample = d->supersample;
     s->sharpness = d->sharpness, s->aniso = d->aniso, s->fps_limit = d->fps_limit, s->tex_detail = d->tex_detail;
+    s->shadows = d->shadows;
     s->shader_wait = d->shader_wait, s->fsr_mode = d->fsr_mode, s->fsr_version = d->fsr_version;
     s->framegen = d->framegen, s->fg_version = d->fg_version, s->tex_pack = d->tex_pack, s->tex_dump = d->tex_dump;
     s->hdr = d->hdr, s->hdr_paper = d->hdr_paper, s->hdr_peak = d->hdr_peak, s->hdr_boost = d->hdr_boost;
@@ -286,6 +290,10 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "aniso")) {  // (SMRPG) 0 = the game's own
             int n = atoi(val);
             g_settings.aniso = n >= 16 ? 16 : n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 0;
+        }
+        else if (!strcmp(key, "shadows")) {  // (SMRPG) 0 (or 2048) = the game's own
+            int n = atoi(val);
+            g_settings.shadows = n >= 8192 ? 8192 : n >= 4096 ? 4096 : 0;
         }
         else if (!strcmp(key, "upscaler")) {  // (metalfx / fsr1: this OS's; auto: never chosen, the GPU's default)
             g_settings.upscaler_auto = !strcmp(val, "auto");
@@ -385,6 +393,7 @@ void settings_save(void) {
     fprintf(f, "supersample = %d\n", g_settings.supersample);
     fprintf(f, "sharpness = %d\n", g_settings.sharpness);
     fprintf(f, "aniso = %d\n", g_settings.aniso);
+    fprintf(f, "shadows = %d\n", g_settings.shadows);
     fprintf(f, "fps_limit = %d\n", g_settings.fps_limit);
     fprintf(f, "tex_detail = %d\n", g_settings.tex_detail);
     fprintf(f, "shader_wait = %d\n", g_settings.shader_wait);

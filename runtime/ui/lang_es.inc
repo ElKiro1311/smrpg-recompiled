@@ -227,6 +227,10 @@
  "GPU: unos %s ms por imagen (medido: 0,2 ms a 3440x1440)."},
 {"GPU: about %s ms per frame (measured: 0.4 ms with 16x at 3440x1440).",
  "GPU: unos %s ms por imagen (medido: 0,4 ms con 16x a 3440x1440)."},
+{"GPU: about %s ms more per frame (measured in battle: 0.03 ms with 4096, 0.11 ms with 8192).",
+ "GPU: unos %s ms más por imagen (medido en combate: 0,03 ms con 4096 y 0,11 ms con 8192)."},
+{"Video memory and RAM: up to %s more each for the shadow map (in the scenes with 4 cascades).",
+ "Memoria de vídeo y RAM: hasta %s más cada una para el mapa de sombras (en las escenas con 4 cascadas)."},
 {"Game default: nothing.",
  "El del juego: nada."},
 {"Each new shader is prepared on the CPU once (then it stays in the disk cache). \"Wait\" stops the game meanwhile: "
@@ -478,6 +482,14 @@
  "Filtrado anisótropo"},
 {"Sharp textures when seen at an angle (floors, paths). 16x costs next to nothing on a current GPU.",
  "Texturas nítidas cuando se ven en ángulo (suelos, caminos). 16x apenas cuesta en una tarjeta actual."},
+{"Game default (2048)",
+ "La del juego (2048)"},
+{"Shadow resolution",
+ "Resolución de las sombras"},
+{"Size of the sun's shadow map: the shadows of the characters, the trees and the scenery, above all in battle. The "
+ "game uses 2048 and its shadows come out blurred; 4096 and 8192 make them sharper.",
+ "Tamaño del mapa de sombras del sol: las sombras de los personajes, los árboles y el escenario, sobre todo en "
+ "combate. El juego usa 2048 y sus sombras salen borrosas; 4096 y 8192 las hacen más nítidas."},
 {"In the background",
  "En segundo plano"},
 {"Shader compilation",

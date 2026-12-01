@@ -272,6 +272,10 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_BATTLE_FPS` | `30` | The debug battle mode: vsync forced to 60 Hz in battle and two logic steps per image (as the game's own 30 fps debug mode). |
 | `LARECOMP_BATTLE_TURNS` | `0` | The battle logic paced, but the characters' bone turns (head, upper body) counted once per image as the game does (they run fast above 60 — the old behaviour, for comparison). |
 | `LARECOMP_LOG_TURNS` | `1` | A `[turn]` line for each finished bone turn in battle: its counts, the logic steps and ms it took (one step per count at any FPS limit). |
+| `LARECOMP_BATTLE_INTERP` | `0` | Above 60 FPS, what the battle logic moves (characters, effects, afterimages, camera) only moves on the images with a logic step, as before (no drawing between steps; the pacing back on the time Update runs at). |
+| `LARECOMP_LOG_INTERP` | `1` | In battle above 60 FPS: an `[interp]` line per image (logic steps, how far towards the next one, the camera's and the characters' positions as the logic left them and as drawn) and a summary at the end of each battle. |
+| `LARECOMP_SHADOW_RES` | pixels | The size of the sun's shadow map (256 to 8192), whatever the "Shadow resolution" setting says; a `[shadow]` line logs each change of the shadow settings URP reads (size, distance, cascades, soft shadows). |
+| `LARECOMP_SKIP_SHADOWMAP` | `1` | Nothing drawn into the sun's shadow map (the depth-only pass 2048 wide or more): no real-time shadows. |
 | `LARECOMP_INTERP` | `on`, `off` (or `0`), `measure` | Override the frame generation setting. `measure` logs and matches without extra images. |
 | `LARECOMP_INTERP_HZ` | Hz | Use this display refresh rate for frame generation instead of the one reported. |
 | `LARECOMP_PCORE` | 0 | Linux / Windows: no pinning to performance cores. |

@@ -23,13 +23,17 @@
 // (BattleCharacterMotion.ComponentObject.late_update, replaced in tools/game_overrides.c), which count calls: they take
 // the steps of each frame from here (rt_battle_frame_steps). The battle's end line says how many logic steps the turns
 // took per count (1.00: the console's pace; it was 0.35 at 180 FPS).
+// Above 60 FPS what the logic moves (the characters along their paths, the effects, the camera) changes only on the
+// drawn frames with a step: tools/game_overrides.c draws it between the last two steps on the frames in between, by how
+// far each frame is towards the next step (rt_battle_interp_alpha), and gives the logic its own state back before it
+// runs. Then the pacing's clock is the time of the vsync each frame started on (pace_now), not the time Update ran at.
 // With frame generation (vk_lsfg.c battle_slow): the battle needs 60 real frames to take its 60 steps in; if they don't
 // fit with the multiplier and the display, generation is turned off while it lasts, as before.
 // Tests: LARECOMP_BATTLE_FPS=30 (the debug mode: vsync at 60 Hz and two steps per frame, as before);
 // LARECOMP_BATTLE_FIX=0 (as the game does it: the rate it asks for and one step per frame at the "FPS limit", the
 // battle sped up, for comparison); LARECOMP_BATTLE_TURNS=0 (the logic paced, but the bones' turns once per drawn frame
 // as the game calls them, for comparison); LARECOMP_LOG_TURNS=1 (a line per finished turn: its counts, logic steps and
-// ms).
+// ms); LARECOMP_BATTLE_INTERP=0 (what the logic moves drawn only on the frames with a step, as before).
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -46,6 +50,7 @@ static volatile int battle_on;        // (what the vsync thread reads: that thre
 // ---- step pacing and press latching (tools/game_overrides.c, once per frame) ----
 static int want;                       // 60, or 30 with LARECOMP_BATTLE_FPS=30
 static uint64_t acc_ns, last_ns;       // what the logic owes, and when the previous frame was
+static int last_vs;                    //   (on the vsync's clock: see pace_now)
 static uint64_t pend_down, pend_up;    // edges seen since the previous step, latched until the next step due
 static uint64_t last_buttons;          // the snapshot's buttons on the previous frame (our own edges)
 static uint64_t npad_addr;             // ControllerObserver._npadState (class statics + 8)
@@ -60,7 +65,7 @@ static struct { uint64_t bone, step0, ns0; } turns[64];  // turns under way: bon
 static uint64_t turn_steps, turn_counts, turn_done, turn_holds;  // finished turns: logic steps they took, and counts;
                                                                  // re-applications on frames without a step
 static void pace_clear(void) {
-    acc_ns = last_ns = 0, pend_down = pend_up = last_buttons = 0, npad_addr = 0, pace_started = 0;
+    acc_ns = last_ns = 0, last_vs = 0, pend_down = pend_up = last_buttons = 0, npad_addr = 0, pace_started = 0;
     steps_run = update_calls = 0, frame_steps = frame_of_steps = -1;
     memset(turns, 0, sizeof turns), turn_steps = turn_counts = turn_done = turn_holds = 0;
 }
@@ -137,25 +142,55 @@ bool rt_battle_vsync_60(void) { return battle_on != 0; }
 // from this pacing for the accumulated time (0: no step is due this frame, and update_common is NOT called). The
 // address of the controller snapshot goes in *npad (0 only with -1). Along the way it latches the snapshot's edges
 // since the previous step.
+static const uint64_t PERIOD = 1000000000ull / 60;  // (one logic step)
+static int interp_on(void) {  // (LARECOMP_BATTLE_INTERP=0: what the logic moves drawn only on the frames with a step)
+    static int on = -1;
+    if (on < 0) on = !getenv("LARECOMP_BATTLE_INTERP") || atoi(getenv("LARECOMP_BATTLE_INTERP")) != 0;
+    return on;
+}
+static int drawn_between(void) {  // (the vsync faster than the logic: some drawn frames have no step of their own)
+    extern volatile uint64_t g_vsync_period_ns;  // (hle/vi.c)
+    uint64_t vp = g_vsync_period_ns;
+    return interp_on() && vp && vp * 10 <= PERIOD * 9;
+}
+// The clock the pacing reads, once per frame. While what the logic moves is drawn between its steps
+// (rt_battle_interp_alpha), the time of the vsync the frame started on: the frames are shown at the vsync's pace,
+// while BattleManager.update runs 0.1 to 5 ms after it depending on the frame (measured at 180 FPS, RX 9070 XT: from
+// one Update to the next 5.55 ms with a 1.12 ms standard deviation, from one vsync to the next 0.15 ms, one vsync per
+// frame): on Update's time the drawn objects moved in uneven strides (a fifth more or less from frame to frame at 180).
+// On the vsync's clock the frames are a whole number of vsyncs apart, and at 120, 180 and 240 FPS two, three or four
+// vsyncs make a step: the steps are kept half a vsync off the frames (pace_phase), or else the vsync timer's jitter
+// (~0.15 ms) put a step on one frame or the next and they came 2 and 4 frames apart instead of 3. At 60 Hz or slower
+// (or with LARECOMP_BATTLE_INTERP=0), the time now, as before.
+static uint64_t pace_now(int vs) {
+    extern volatile uint64_t g_vsync_ns;  // (hle/vi.c: the latest vsync's time)
+    return vs ? g_vsync_ns : plat_now_ns();
+}
+static uint64_t pace_phase(int vs) {
+    extern volatile uint64_t g_vsync_period_ns;
+    return vs ? g_vsync_period_ns / 2 : 0;
+}
 static int plan_steps(int rate, uint64_t *npad) {
-    static const uint64_t PERIOD = 1000000000ull / 60;
     *npad = 0;
     if (!fix_on() || want != 60 || !battle_on || rate != 60) return -1;
     uint64_t n = npad_state_addr();
     if (!n) return -1;
     *npad = n;
     uint64_t b = LD64(n + 8);
+    int vs = drawn_between();
     if (!pace_started) {  // (the battle's first frame: one step right away, like the original)
         pace_started = 1;
-        last_buttons = b, acc_ns = PERIOD, last_ns = plat_now_ns();
+        last_buttons = b, acc_ns = PERIOD + pace_phase(vs), last_ns = pace_now(vs), last_vs = vs;
     } else {
         pend_down |= b & ~last_buttons;   // (pressed since the previous step: the next step due gets it)
         pend_up |= ~b & last_buttons;      // (released: the same)
         last_buttons = b;
-        uint64_t now = plat_now_ns();
-        acc_ns += now - last_ns, last_ns = now;
+        uint64_t now = pace_now(vs);
+        if (vs == last_vs && now > last_ns) acc_ns += now - last_ns;  // (another clock: the FPS limit changed)
+        last_ns = now, last_vs = vs;
     }
-    if (acc_ns > 4 * PERIOD) acc_ns = 4 * PERIOD;  // (a very slow frame: lost logic, not a spiral)
+    uint64_t cap = 4 * PERIOD + pace_phase(vs);
+    if (acc_ns > cap) acc_ns = cap;  // (a very slow frame: lost logic, not a spiral)
     int steps = (int)(acc_ns / PERIOD);
     if (steps > 3) steps = 3;
     acc_ns -= (uint64_t)steps * PERIOD;
@@ -175,6 +210,17 @@ int rt_battle_frame_steps(int frame) {
     static int on = -1;
     if (on < 0) on = !getenv("LARECOMP_BATTLE_TURNS") || atoi(getenv("LARECOMP_BATTLE_TURNS")) != 0;
     return on && frame == frame_of_steps ? frame_steps : -1;
+}
+
+// (tools/game_overrides.c, BattleManager.late_update: once per drawn frame) how far this Unity frame is from the last
+// logic step towards the next one, for drawing what the logic moves in between: alpha = the time the pacing still
+// owes / one step, in [0, 1) (more only after a frame whose steps were capped); *steps = the steps this frame took.
+// -1: no interpolation on this frame - not paced (see rt_battle_plan), the vsync at 60 Hz or slower (each drawn frame
+// has its own step: drawn as before), or turned off with LARECOMP_BATTLE_INTERP=0.
+float rt_battle_interp_alpha(int frame, int *steps) {
+    if (frame != frame_of_steps || frame_steps < 0 || !last_vs || !drawn_between()) return -1.0f;
+    *steps = frame_steps;
+    return (float)((double)acc_ns / (double)PERIOD);
 }
 
 // (tools/game_overrides.c, after a bone's turn on a drawn frame) its count before and after (_rotate_current_frame),

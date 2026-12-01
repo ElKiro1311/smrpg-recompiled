@@ -54,6 +54,8 @@ typedef struct {
     int supersample;     // (SMRPG) 1 (off), 2, 4, 8, 16: drawn at sqrt(N) times the lines and downscaled to the window
     int sharpness;       // (SMRPG) 0 (off) .. 10: AMD RCAS at the final resolution (with FSR 1, 0 = its default)
     int aniso;           // (SMRPG) forced anisotropic filtering: 0 = the game's own, 2, 4, 8, 16
+    int shadows;         // (SMRPG) the size of the sun's shadow map, in pixels: 0 = the game's own (2048), 4096, 8192
+                         // (tools/game_overrides.c shadow_tick)
     int fps_limit;       // (SMRPG) frames per second: the pace of the vsync Unity waits for (60 = the console)
     int tex_detail;      // (SMRPG) texture detail: 0 normal, 1 high (LOD bias -0.5), 2 maximum (-1)
     int shader_wait;     // (SMRPG) 0 draws with new shaders are skipped, 1 they wait, 2 they wait up to 10 ms per frame

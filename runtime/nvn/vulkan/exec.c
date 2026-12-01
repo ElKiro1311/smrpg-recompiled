@@ -6375,12 +6375,12 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     snap_apply(0, pr->vi->ssbo_read);  // (overlap) the storage slots the shaders read: a copy where the CPU rewrites the range
     snap_apply(1, pr->fi->ssbo_read);
-    {   // (debug) LARECOMP_SKIP_SHADOWMAP=1: nothing drawn into the main light's shadow map (the 2048-wide depth-only
-        // pass), so no real-time shadows: is the trail around Mario with temporal AA / frame generation his shadow,
-        // which moves over ground whose motion vectors say it is still?
+    {   // (debug) LARECOMP_SKIP_SHADOWMAP=1: nothing drawn into the main light's shadow map (the depth-only pass 2048
+        // wide or more: the "Shadow resolution" setting), so no real-time shadows: is the trail around Mario with
+        // temporal AA / frame generation his shadow, which moves over ground whose motion vectors say it is still?
         static int noshadow = -1;
         if (noshadow < 0) noshadow = getenv("LARECOMP_SKIP_SHADOWMAP") && atoi(getenv("LARECOMP_SKIP_SHADOWMAP")) != 0;
-        if (noshadow && st.rt.ncolor == 0 && st.rt.depth && st.rt.depth->width == 2048) { SKIP(SK_DEBUG_SKIP); return; }
+        if (noshadow && st.rt.ncolor == 0 && st.rt.depth && st.rt.depth->width >= 2048) { SKIP(SK_DEBUG_SKIP); return; }
     }
     {   // fragment-shader hash: interior backdrop detection (widescreen), skip lists, item twinkle (renderer.m)
         static uint64_t last_fs, last_hash;

@@ -391,9 +391,396 @@ extern void rt_battle_step_view(int k, uint64_t npad, uint64_t *b_set, uint64_t 
 extern void rt_battle_step_note(void);
 void f_7001cd9360(Cpu *c);  // BattleManager.update_common
 void f_70017a4990(Cpu *c);  // UnityEngine.Time.get_frameCount
+
+// ---------------------------------------------------------------- what the battle logic moves, drawn between its steps
+// Above 60 FPS the battle logic still takes 60 steps a second (hle/battle_rate.c), and what it places - the characters
+// along their paths (BattleMotion units: set_position / set_eulerAngles / set_localScale of the motion's object, every
+// step), the effects (BattleEffectMotion, the same units), the afterimages (BattleAfterImageList.update) and the camera
+// (BattleCamera.update -> adjust_camera_transform: position and euler angles every step) - only moved on the drawn
+// frames that had a step: at 180 FPS in jumps every third frame, while the Animator moves the bones every frame.
+// Measured with the writes of every Transform setter in one battle (from where, and on which object): inside the steps
+// only those objects (and two bones, Head and Spine2, which the Animator also writes every frame); outside them the
+// UI, the bones' turns (ComponentObject.late_update) and a billboard child of an effect (BillBoardCotroller.Update).
+// So each drawn frame, after the late update (BattleManager.late_update -> late_update_common: the bones' turns, the
+// objects that follow another by its change in position), those objects are found again from BattleManager (the
+// camera, the five character lists update_common steps, each character's effect lists, the effect list) and the local
+// position, rotation and scale of each are drawn between their states after the last two frames that had steps:
+// lerp / slerp by how far this frame is towards the next step (rt_battle_interp_alpha, from the pacing's accumulator).
+// Before the next steps, at the start of BattleManager.update (before the battle's flows too, which run after Update),
+// each one gets its state back bit for bit, so the logic - and whatever follows in late_update_common - only ever
+// sees its own values: set_localRotation normalizes what it is given (a quaternion read back from a transform can come
+// back an ulp off), so after the setters (which also tell the renderers) a value that is not identical is written in
+// place, where Transform's own getters and setters keep it.
+// Not drawn in between: an object that changed on a drawn frame without a step (driven by something else, or put
+// somewhere by a flow: until it holds still between two steps again), a jump (see IP_CUT_*: a placement, a warp, a
+// camera cut), a change of parent, and the first step of a new object. One whose state is not the drawn one when it
+// is due back (written by someone else in between) keeps what was written. Measured over whole battles (a hook on every
+// Transform getter and setter, and Camera's conversions): while drawn in between, only the renderer (URP's camera
+// setup), Unity's mouse events (SendMouseEvents, before Update) and the enemy names' screen placement
+// (EnemyName.INFO.Update) read the camera, and nothing read or wrote the other objects. This draws those objects up to
+// one logic step (16.7 ms) behind the logic, as any such interpolation does. At 60 FPS or below (each drawn frame has
+// its step) nothing of this runs: drawn as before.
+// LARECOMP_BATTLE_INTERP=0: off; LARECOMP_LOG_INTERP=1: a line per drawn frame (the camera's and the characters'
+// positions, as the logic left them and as drawn) and a summary at the end of each battle.
+extern float rt_battle_interp_alpha(int frame, int *steps);
+void f_70017a5ea0(Cpu *c);  // Transform.get_localPosition -> (s0, s1, s2)
+void f_70017a5fd0(Cpu *c);  // Transform.set_localPosition(s0, s1, s2)
+void f_70017a7f10(Cpu *c);  // Transform.get_localRotation -> (s0, s1, s2, s3)
+void f_70017a7ff0(Cpu *c);  // Transform.set_localRotation(s0, s1, s2, s3)
+void f_70017a8710(Cpu *c);  // Transform.get_localScale -> (s0, s1, s2)
+void f_70017a87c0(Cpu *c);  // Transform.set_localScale(s0, s1, s2)
+void f_70017a7620(Cpu *c);  // Transform.get_parent
+void f_700179b4c0(Cpu *c);  // GameObject.get_transform
+void f_7001799d40(Cpu *c);  // Component.get_transform
+#define IP_RA 0x7001cd95f8ull     // (the return address the calls below carry: in BattleManager.late_update_common)
+// A jump: a move per step longer than IP_CUT_HARD, or longer than IP_CUT_MIN (IP_CUT_MIN_CHAR for a character) and
+// four times the one before (from rest or from a slow move: a placement, a warp), in world units - for the effects
+// drawn on a canvas (RectTransform), in its pixels, IP_CUT_UI to a unit; a turn of more than IP_CUT_DEG, or a scale
+// that changes by more than half. Measured in Mushroom Way's battles: characters setting off at 0.30 and 0.43 a step,
+// Mario's Jump leaving the ground at 0.757 a step (then 0.727, 0.698...: with IP_CUT_MIN for him too it was drawn as
+// a jump, all of its first step on one frame and then nothing for two at 180 FPS), effects placed 2.36 and 2.44 away,
+// a timing icon bobbing 1.6 to 9.6 pixels a step and placed 840 to 1830 pixels from where it was reset.
+#define IP_CUT_HARD 4.0f
+#define IP_CUT_MIN 0.75f
+#define IP_CUT_MIN_CHAR 1.5f
+#define IP_CUT_UI 100.0f
+#define IP_CUT_DEG 45.0f
+#define IP_MAX 256
+
+typedef struct { float p[3], q[4], s[3]; uint64_t parent; } Pose;  // local state; parent = its native object
+enum { IP_CAMERA, IP_CHARACTER, IP_EFFECT, IP_AFTERIMAGE };
+typedef struct {
+    uint64_t owner, obj, native;  // the game object that moves it (BattleMotion, BattleCamera, AfterImage), the wrapper
+                                  // of its GameObject (its Camera for the camera) and that wrapper's native object
+    Pose a, b;                    // after the step frame before last, and after the last one
+    Pose last, shown;             // as the logic left it on the last drawn frame, and as drawn there
+    uint32_t walk;                // the last walk that found it
+    float step_move;              // how far it moved per step on the last step frame
+    uint8_t kind, ui, conf, foreign, applied;  // ui: on a canvas; conf: has held still between steps since it last
+                                               // changed without one
+} IpObj;
+static IpObj ip[IP_MAX];
+static int ip_n, ip_applied;
+static uint32_t ip_walks;
+static struct { uint64_t frames, drawn, cuts, foreign, window, fixups, lost, ns; float max_move[4]; } ip_stat;
+extern uint64_t plat_now_ns(void);
+static int ip_log = -1;
+
+static void pose_trs(Cpu *c, uint64_t tf, Pose *o) {
+    c->x[0] = tf, c->x[1] = 0, c->x[30] = IP_RA;
+    f_70017a5ea0(c);
+    for (int i = 0; i < 3; i++) o->p[i] = sreg(c, i);
+    c->x[0] = tf, c->x[1] = 0, c->x[30] = IP_RA;
+    f_70017a7f10(c);
+    for (int i = 0; i < 4; i++) o->q[i] = sreg(c, i);
+    c->x[0] = tf, c->x[1] = 0, c->x[30] = IP_RA;
+    f_70017a8710(c);
+    for (int i = 0; i < 3; i++) o->s[i] = sreg(c, i);
+}
+static void pose_get(Cpu *c, uint64_t tf, Pose *o) {
+    pose_trs(c, tf, o);
+    c->x[0] = tf, c->x[1] = 0, c->x[30] = IP_RA;
+    f_70017a7620(c);  // (Transform.get_parent: only its native object is kept, to compare)
+    o->parent = c->x[0] ? LD64(c->x[0] + 0x10) : 0;
+}
+static int trs_eq(const Pose *x, const Pose *y) {  // (bit for bit)
+    return !memcmp(x->p, y->p, sizeof x->p) && !memcmp(x->q, y->q, sizeof x->q) && !memcmp(x->s, y->s, sizeof x->s);
+}
+// The transform's local position, rotation and scale where Unity 2021 keeps them: its TransformHierarchy (native
+// Transform +0x38) holds 0x30 bytes per transform at +0x18 (position, rotation, scale; the index at Transform +0x40),
+// as Transform::GetLocalPosition / SetLocalRotation (main 0x7000516f2c, 0x700051b820) read and write them, after
+// completing the hierarchy's job fence - which the getter called just before this has done.
+static uint64_t trs_slot(uint64_t tf) {
+    uint64_t n = LD64(tf + 0x10), h = n ? LD64(n + 0x38) : 0;
+    return h ? LD64(h + 0x18) + (uint64_t)LD32(n + 0x40) * 0x30 : 0;
+}
+// Sets what differs from cur to *to with Unity's setters (which tell the renderers). exact: it must end up bit for bit
+// *to (giving the logic its state back): what the setters left otherwise is written over in place. Returns 1 if so.
+static int pose_set(Cpu *c, uint64_t tf, const Pose *cur, const Pose *to, int exact) {
+    if (memcmp(cur->p, to->p, sizeof to->p)) {
+        c->x[0] = tf, c->x[1] = 0, c->x[30] = IP_RA;
+        for (int i = 0; i < 3; i++) set_sreg(c, i, to->p[i]);
+        f_70017a5fd0(c);
+    }
+    if (memcmp(cur->q, to->q, sizeof to->q)) {
+        c->x[0] = tf, c->x[1] = 0, c->x[30] = IP_RA;
+        for (int i = 0; i < 4; i++) set_sreg(c, i, to->q[i]);
+        f_70017a7ff0(c);
+    }
+    if (memcmp(cur->s, to->s, sizeof to->s)) {
+        c->x[0] = tf, c->x[1] = 0, c->x[30] = IP_RA;
+        for (int i = 0; i < 3; i++) set_sreg(c, i, to->s[i]);
+        f_70017a87c0(c);
+    }
+    if (!exact) return 0;
+    Pose now;
+    pose_trs(c, tf, &now);
+    if (trs_eq(&now, to)) return 0;
+    uint64_t slot = trs_slot(tf);
+    if (!slot) return 0;
+    memcpy((void *)(uintptr_t)slot, to->p, sizeof to->p);
+    memcpy((void *)(uintptr_t)(slot + 0x10), to->q, sizeof to->q);
+    memcpy((void *)(uintptr_t)(slot + 0x20), to->s, sizeof to->s);
+    return 1;
+}
+static void pose_lerp(Pose *o, const Pose *a, const Pose *b, float t) {
+    for (int i = 0; i < 3; i++) {
+        o->p[i] = a->p[i] + (b->p[i] - a->p[i]) * t;
+        o->s[i] = a->s[i] + (b->s[i] - a->s[i]) * t;
+    }
+    float d = a->q[0] * b->q[0] + a->q[1] * b->q[1] + a->q[2] * b->q[2] + a->q[3] * b->q[3], sb = 1.0f;
+    if (d < 0) d = -d, sb = -1.0f;  // (the shorter way round)
+    float wa = 1.0f - t, wb = t;
+    if (d < 0.9995f) {  // slerp; nearly the same rotation: a normalized lerp
+        float th = acosf(d), st = sinf(th);
+        wa = sinf((1.0f - t) * th) / st, wb = sinf(t * th) / st;
+    }
+    float n = 0;
+    for (int i = 0; i < 4; i++) o->q[i] = wa * a->q[i] + wb * sb * b->q[i], n += o->q[i] * o->q[i];
+    n = n > 0 ? 1.0f / sqrtf(n) : 1.0f;
+    for (int i = 0; i < 4; i++) o->q[i] *= n;
+    o->parent = b->parent;
+}
+static float pose_move(const Pose *a, const Pose *b) {
+    float dx = b->p[0] - a->p[0], dy = b->p[1] - a->p[1], dz = b->p[2] - a->p[2];
+    return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+// (b: the last step frame's state, s: this one's, after `steps` steps; prev: the move per step the time before; ui:
+// on a canvas, in pixels)
+// Returns 0 (not a jump), or why it is one: 1 a new parent, 2 too long a move, 3 a long move from rest or from a slow
+// one, 4 a turn, 5 a scale.
+static int pose_cut(const Pose *b, const Pose *s, int steps, float prev, int ui, int kind) {
+    float k = ui ? IP_CUT_UI : 1.0f, mv = pose_move(b, s) / (float)steps;
+    if (b->parent != s->parent) return 1;
+    if (mv > IP_CUT_HARD * k) return 2;
+    if (mv > (kind == IP_CHARACTER ? IP_CUT_MIN_CHAR : IP_CUT_MIN) * k && mv > 4.0f * prev) return 3;
+    float d = fabsf(b->q[0] * s->q[0] + b->q[1] * s->q[1] + b->q[2] * s->q[2] + b->q[3] * s->q[3]);
+    if (d < cosf(IP_CUT_DEG * 0.5f * 3.14159265f / 180.0f)) return 4;
+    for (int i = 0; i < 3; i++)
+        if (fabsf(s->s[i] - b->s[i]) > 0.5f * fmaxf(fabsf(b->s[i]), fabsf(s->s[i]))) return 5;
+    return 0;
+}
+static int is_rect(uint64_t tf) {  // (a RectTransform: its class's name, Il2CppClass +0x10)
+    uint64_t k = LD64(tf), n = k ? LD64(k + 0x10) : 0;
+    return n && !strcmp((const char *)(uintptr_t)n, "RectTransform");
+}
+static IpObj *ip_find(uint64_t owner, uint64_t obj, uint64_t native) {
+    for (int i = 0; i < ip_n; i++)
+        if (ip[i].owner == owner && ip[i].obj == obj && ip[i].native == native) return &ip[i];
+    return NULL;
+}
+
+// The objects the battle logic moves, found from BattleManager every time (never kept from one frame to the next:
+// a pointer kept is only compared). fn gets each one's game object, wrapper and Transform.
+typedef void (*IpFn)(Cpu *c, int kind, uint64_t owner, uint64_t obj, uint64_t tf, void *ctx);
+static void ip_take(Cpu *c, int kind, uint64_t owner, uint64_t obj, IpFn fn, void *ctx) {
+    if (!owner || !obj || !LD64(obj + 0x10)) return;  // (none, or destroyed: Unity clears the wrapper's native pointer)
+    c->x[0] = obj, c->x[1] = 0, c->x[30] = IP_RA;
+    if (kind == IP_CAMERA) f_7001799d40(c);  // Component.get_transform
+    else f_700179b4c0(c);                    // GameObject.get_transform
+    uint64_t tf = c->x[0];
+    if (!tf || !LD64(tf + 0x10)) return;
+    // (the wrappers in use go on the game thread's stack while fn calls the game: the garbage collector, if an
+    // allocation there - get_parent's wrapper - starts it, sees them there and not in our variables)
+    c->sp -= 32;
+    ST64(c->sp, owner), ST64(c->sp + 8, obj), ST64(c->sp + 16, tf), ST64(c->sp + 24, 0);
+    fn(c, kind, owner, obj, tf, ctx);
+    c->sp += 32;
+}
+// List<T>: _items +0x10 (an array: length +0x18, items from +0x20), _size +0x18
+static uint64_t ip_items(uint64_t list, int32_t *n) {
+    uint64_t arr = list ? LD64(list + 0x10) : 0;
+    *n = 0;
+    if (!arr) return 0;
+    int64_t size = (int32_t)LD32(list + 0x18), len = (int64_t)LD64(arr + 0x18);
+    *n = (int32_t)(size < 0 ? 0 : size > len ? len : size);
+    return arr + 0x20;
+}
+static void ip_motion(Cpu *c, int kind, uint64_t m, IpFn fn, void *ctx) {
+    if (!m) return;
+    ip_take(c, kind, m, LD64(m + 0x10), fn, ctx);  // BattleMotion._target_object
+    uint64_t ai = LD64(m + 0x28);  // _afterimage: BattleAfterImageList._list (+0x30), AfterImage._obj (+0x10)
+    int32_t n;
+    uint64_t it = ai ? ip_items(LD64(ai + 0x30), &n) : 0;
+    for (int32_t i = 0; it && i < n; i++) {
+        uint64_t a = LD64(it + 8 * (uint64_t)i);
+        if (a) ip_take(c, IP_AFTERIMAGE, a, LD64(a + 0x10), fn, ctx);
+    }
+}
+static void ip_effects(Cpu *c, uint64_t el, IpFn fn, void *ctx) {  // (BattleEffectList._effect_list; their _motion)
+    int32_t n;
+    uint64_t it = el ? ip_items(LD64(el + 0x10), &n) : 0;
+    for (int32_t i = 0; it && i < n; i++) {
+        uint64_t e = LD64(it + 8 * (uint64_t)i);
+        if (e) ip_motion(c, IP_EFFECT, LD64(e + 0x18), fn, ctx);
+    }
+}
+static void ip_walk(Cpu *c, uint64_t inst, IpFn fn, void *ctx) {
+    uint64_t bc = LD64(inst + 0x130);  // _battle_camera: its Camera (+0x10)
+    if (bc) ip_take(c, IP_CAMERA, bc, LD64(bc + 0x10), fn, ctx);
+    // the lists update_common steps: _pc_all_list, _enemy_list, _event_npc_list, _background_object_list,
+    // _delete_enemy_list (BattleCharacterList._chara_list; BattleCharacter._motion, a BattleCharacterMotion with its
+    // own effects: _effect_list +0xf0, _delete_effect_list +0xf8)
+    static const uint32_t lists[] = {0x100, 0xe0, 0xe8, 0xf0, 0x108};
+    for (int l = 0; l < 5; l++) {
+        uint64_t cl = LD64(inst + lists[l]);
+        int32_t n;
+        uint64_t it = cl ? ip_items(LD64(cl + 0x10), &n) : 0;
+        for (int32_t i = 0; it && i < n; i++) {
+            uint64_t ch = LD64(it + 8 * (uint64_t)i), m = ch ? LD64(ch + 0x18) : 0;
+            if (!m) continue;
+            ip_motion(c, IP_CHARACTER, m, fn, ctx);
+            ip_effects(c, LD64(m + 0xf0), fn, ctx);
+            ip_effects(c, LD64(m + 0xf8), fn, ctx);
+        }
+    }
+    ip_effects(c, LD64(inst + 0x160), fn, ctx);  // _effect_list
+}
+
+// (start of BattleManager.update: before the steps and the flows) each object drawn between steps gets its state back
+static void ip_restore_one(Cpu *c, int kind, uint64_t owner, uint64_t obj, uint64_t tf, void *ctx) {
+    (void)kind, (void)ctx;
+    IpObj *e = ip_find(owner, obj, LD64(obj + 0x10));
+    if (!e || !e->applied) return;
+    e->applied = 0, ip_applied--;
+    Pose cur;
+    pose_trs(c, tf, &cur);
+    if (!trs_eq(&cur, &e->shown)) {  // (written by someone else since it was drawn: that stays)
+        e->foreign = 1, e->conf = 0, ip_stat.window++;
+        return;
+    }
+    ip_stat.fixups += (uint64_t)pose_set(c, tf, &cur, &e->last, 1);
+}
+static void ip_restore(Cpu *c, uint64_t inst) {
+    if (!ip_applied) return;
+    uint64_t t0 = plat_now_ns();
+    if (inst) ip_walk(c, inst, ip_restore_one, NULL);
+    if (ip_applied) {  // (not found any more: gone with what was drawn)
+        ip_stat.lost += (uint64_t)ip_applied;
+        for (int i = 0; i < ip_n; i++) ip[i].applied = 0;
+        ip_applied = 0;
+    }
+    ip_stat.ns += plat_now_ns() - t0;
+}
+
+// (BattleManager.late_update, after late_update_common) the state each object is in now, and the drawn one
+typedef struct { float alpha; int steps, n, drawn; char line[700]; int len; } IpFrame;
+static void ip_note(IpFrame *f, const char *tag, const Pose *t, const Pose *d) {
+    if (f->len < (int)sizeof f->line - 120)
+        f->len += snprintf(f->line + f->len, sizeof f->line - (size_t)f->len, " | %s %.4f,%.4f,%.4f d %.4f,%.4f,%.4f",
+                           tag, t->p[0], t->p[1], t->p[2], d->p[0], d->p[1], d->p[2]);
+}
+static void ip_apply_one(Cpu *c, int kind, uint64_t owner, uint64_t obj, uint64_t tf, void *ctx) {
+    IpFrame *f = ctx;
+    uint64_t native = LD64(obj + 0x10);
+    IpObj *e = ip_find(owner, obj, native);
+    if (e && e->walk == ip_walks) return;  // (found twice in one walk)
+    Pose s;
+    pose_get(c, tf, &s);
+    f->n++;
+    if (!e) {
+        if (ip_n == IP_MAX) return;
+        e = &ip[ip_n++];
+        memset(e, 0, sizeof *e);
+        e->owner = owner, e->obj = obj, e->native = native, e->kind = (uint8_t)kind, e->ui = (uint8_t)is_rect(tf);
+        e->a = e->b = e->last = s;
+        e->walk = ip_walks;
+        return;
+    }
+    e->walk = ip_walks;
+    if (f->steps > 0) {  // a step frame: what the logic did
+        float prev = e->step_move;
+        e->step_move = pose_move(&e->b, &s) / (float)f->steps;
+        int cut = e->foreign ? 0 : pose_cut(&e->b, &s, f->steps, prev, e->ui, kind);
+        if (e->foreign || cut) {
+            ip_stat.cuts += !e->foreign && !trs_eq(&s, &e->b);
+            if (ip_log && cut) {
+                static const char *const kinds[] = {"camera", "character", "effect", "afterimage"};
+                static const char *const why[] = {"", "parent", "long move", "long move from rest", "turn", "scale"};
+                float d = fabsf(e->b.q[0] * s.q[0] + e->b.q[1] * s.q[1] + e->b.q[2] * s.q[2] + e->b.q[3] * s.q[3]);
+                fprintf(stderr, "[interp] jump (%s, %s%s): %.3f a step (%.3f the step before), turned %.1f deg\n",
+                        kinds[kind], why[cut], e->ui ? ", canvas pixels" : "", (double)e->step_move, (double)prev,
+                        (double)(2.0f * acosf(fminf(d, 1.0f)) * 180.0f / 3.14159265f));
+            }
+            e->a = e->b = s, e->foreign = 0;
+        } else if (trs_eq(&s, &e->b)) e->a = e->b = s;
+        else {
+            float mv = e->step_move / (e->ui ? IP_CUT_UI : 1.0f);
+            if (mv > ip_stat.max_move[kind]) ip_stat.max_move[kind] = mv;
+            if (f->steps > 1)  // (about where the step before the last one left it)
+                pose_lerp(&e->a, &e->b, &s, (float)(f->steps - 1) / (float)f->steps);
+            else e->a = e->b;
+            e->b = s;
+        }
+    } else if (!trs_eq(&s, &e->last) || s.parent != e->last.parent) {  // changed without a step: not the logic's alone
+        ip_stat.foreign += !e->foreign;
+        e->a = e->b = s, e->foreign = 1, e->conf = 0;
+    } else e->conf = 1;
+    e->last = s;
+    Pose d = s;
+    if (e->conf && !trs_eq(&e->a, &e->b)) {
+        pose_lerp(&d, &e->a, &e->b, f->alpha);
+        pose_set(c, tf, &s, &d, 0);
+        pose_trs(c, tf, &e->shown);
+        d = e->shown;
+        e->applied = 1, ip_applied++, f->drawn++;
+    }
+    if (ip_log && (kind == IP_CAMERA || kind == IP_CHARACTER))
+        ip_note(f, kind == IP_CAMERA ? "camera" : "character", &s, &d);
+}
+static void ip_summary(void) {
+    if (ip_log && ip_stat.frames) {
+        char line[400];
+        int len = snprintf(line, sizeof line, "[interp] battle: %llu frames, %.1f objects drawn between steps per "
+                           "frame; %llu jumps, %llu changed between steps, %llu written while drawn, %llu put back in "
+                           "place, %llu lost; largest step (camera, characters, effects, afterimages): %.3f %.3f %.3f "
+                           "%.3f; %.3f ms a frame\n",
+                           (unsigned long long)ip_stat.frames, (double)ip_stat.drawn / (double)ip_stat.frames,
+                           (unsigned long long)ip_stat.cuts, (unsigned long long)ip_stat.foreign,
+                           (unsigned long long)ip_stat.window, (unsigned long long)ip_stat.fixups,
+                           (unsigned long long)ip_stat.lost, (double)ip_stat.max_move[0], (double)ip_stat.max_move[1],
+                           (double)ip_stat.max_move[2], (double)ip_stat.max_move[3],
+                           (double)ip_stat.ns / 1e6 / (double)ip_stat.frames);
+        if (len > 0) fwrite(line, 1, (size_t)len < sizeof line ? (size_t)len : sizeof line - 1, stderr);
+    }
+    memset(&ip_stat, 0, sizeof ip_stat);
+}
+static void ip_apply(Cpu *c, uint64_t inst) {
+    if (ip_log < 0) ip_log = getenv("LARECOMP_LOG_INTERP") && atoi(getenv("LARECOMP_LOG_INTERP")) != 0;
+    ip_restore(c, inst);  // (normally done already, by BattleManager.update: never take a drawn state for the logic's)
+    c->x[0] = 0, c->x[30] = IP_RA;
+    f_70017a4990(c);  // (Time.frameCount)
+    int frame = (int32_t)c->x[0];
+    IpFrame f = {0};
+    f.alpha = rt_battle_interp_alpha(frame, &f.steps);
+    if (f.alpha > 1.0f) f.alpha = 1.0f;
+    if (f.alpha < 0) {  // (not interpolating: no history kept)
+        ip_n = 0;
+        if (ip_stat.frames) ip_summary();
+        return;
+    }
+    uint64_t t0 = plat_now_ns();
+    ip_walks++;
+    if (ip_log)
+        f.len = snprintf(f.line, sizeof f.line, "[interp] frame %d steps %d alpha %.3f", frame, f.steps,
+                         (double)f.alpha);
+    ip_walk(c, inst, ip_apply_one, &f);
+    int k = 0;
+    for (int i = 0; i < ip_n; i++)  // (forget what the walk didn't find)
+        if (ip[i].walk == ip_walks) ip[k++] = ip[i];
+    ip_n = k;
+    ip_stat.frames++, ip_stat.drawn += (uint64_t)f.drawn, ip_stat.ns += plat_now_ns() - t0;
+    if (ip_log && f.len > 0) {
+        f.len += snprintf(f.line + f.len, sizeof f.line - (size_t)f.len, " | %d objects, %d drawn between\n", f.n,
+                          f.drawn);
+        fwrite(f.line, 1, (size_t)f.len < sizeof f.line ? (size_t)f.len : sizeof f.line - 1, stderr);
+    }
+}
+
 void f_7001cd9250(Cpu *c) {
     uint64_t inst = 0, s = rt_battle_statics();
     if (s) inst = LD64(s + 0x10);
+    ip_restore(c, inst);  // (what was drawn between steps: the logic's own state back, before it runs)
     if (!inst) return;  // (the original's guard: _instance == null)
     int rate = (int)LD32(inst + 0x1c8);
     uint64_t npad = 0;
@@ -418,6 +805,86 @@ void f_7001cd9250(Cpu *c) {
         ST64(npad + 8, ob), ST64(npad + 0x28, op);
     }
     // (n == 0: no step is due this frame; the edges seen stay latched for the next step due)
+}
+
+// main 0x7001cd94c0 = BattleManager.late_update (static; once per drawn frame from GameMain.LateUpdate): the same as
+// the original (if _instance != null, late_update_common), and then what the logic moves is drawn between its steps
+// (above).
+void f_7001cd9590(Cpu *c);  // BattleManager.late_update_common
+void f_700179afe0(Cpu *c);  // UnityEngine.Object.op_Inequality
+
+// ---------------------------------------------------------------- the sun's shadow map, larger
+// The real-time shadows (the sun's, URP's main light: the battles' characters, the trees, the scenery) come from one
+// shadow map of 2048 pixels on the console, split in 2 or 4 cascades (RenderParam.Apply sets the distance, 70 or 72
+// units, and the cascades per scene): in a battle the whole arena falls in a cascade of 1024 x 1024 texels for ~70
+// units, and Mario's shadow came out a blurred blob. The "Shadows" setting (settings_shadows: 4096 or 8192; 0 = the
+// game's 2048) sets the size URP reads every frame (InitializeShadowData, main 0x70019b9000, from the asset:
+// m_MainLightShadowsSupported +0x78, m_MainLightShadowmapResolution +0x7c, m_ShadowDistance +0xa0,
+// m_ShadowCascadeCount +0xa4, m_SoftShadowsSupported +0xcc). URP sizes the atlas, its tiles and the soft shadows'
+// offsets from it; nothing else changes. The game's value is put back with 0. LARECOMP_SHADOW_RES=<px> overrides it
+// (tests); "[shadow]" lines log each change of these values.
+void f_70016782e0(Cpu *c);  // QualitySettings.get_renderPipeline
+extern int settings_shadows(void);
+static void shadow_tick(Cpu *c) {
+    static int env = -1, game_res = -1, last_res = -1, last_casc = -1, last_soft = -1;
+    static float last_dist = -1;
+    static uint64_t asset, asset_ok;
+    if (env < 0) env = getenv("LARECOMP_SHADOW_RES") ? atoi(getenv("LARECOMP_SHADOW_RES")) : 0;
+    c->x[0] = 0, c->x[30] = 0x7001cd94c0ull;
+    f_70016782e0(c);
+    uint64_t a = c->x[0];
+    if (!a) return;
+    if (a != asset) {  // (its class, by name: Il2CppClass +0x10)
+        uint64_t k = LD64(a), n = k ? LD64(k + 0x10) : 0;
+        asset = a, asset_ok = n && !strcmp((const char *)(uintptr_t)n, "UniversalRenderPipelineAsset");
+        game_res = asset_ok ? (int)LD32(a + 0x7c) : -1;  // (the game's own, before any change)
+    }
+    if (!asset_ok) return;
+    int want = env >= 256 && env <= 8192 ? env : settings_shadows();
+    if (want < 256 || want > 8192) want = game_res;
+    if (want > 0 && (int)LD32(a + 0x7c) != want) ST32(a + 0x7c, (uint32_t)want);
+    int res = (int)LD32(a + 0x7c), casc = (int)LD32(a + 0xa4), soft = LD8(a + 0xcc) & 1;
+    float dist;
+    uint32_t dw = LD32(a + 0xa0);
+    memcpy(&dist, &dw, 4);
+    if (res != last_res || casc != last_casc || soft != last_soft || dist != last_dist) {
+        fprintf(stderr, "[shadow] main light: %s, %d px, distance %.1f, %d cascade(s), soft %s\n",
+                LD8(a + 0x78) & 1 ? "on" : "off", res, (double)dist, casc, soft ? "on" : "off");
+        last_res = res, last_casc = casc, last_soft = soft, last_dist = dist;
+    }
+}
+
+void f_7001cd94c0(Cpu *c) {
+    uint64_t ret = c->x[30];
+    shadow_tick(c);
+    if (!(LD8(0x7003cb7056ull) & 1)) {  // (the original's metadata, the first time: BattleManager, UnityEngine.Object)
+        c->x[0] = LD64(0x7003a57e48ull), c->x[30] = 0x7001cd94f0ull;
+        f_70000c4150(c);
+        c->x[0] = LD64(0x7003a477b8ull), c->x[30] = 0x7001cd94fcull;
+        f_70000c4150(c);
+        ST8(0x7003cb7056ull, 1);
+    }
+    uint64_t bm_var = LD64(0x7003a57e48ull), obj_var = LD64(0x7003a477b8ull);
+    uint64_t k = LD64(bm_var);
+    if (!LD32(k + 0xe0)) {  // (BattleManager's static constructor)
+        c->x[0] = k, c->x[30] = 0x7001cd951cull;
+        f_70000c4330(c);
+        k = LD64(bm_var);
+    }
+    uint64_t inst = LD64(LD64(k + 0xb8) + 0x10);
+    uint64_t ok = LD64(obj_var);
+    if (!LD32(ok + 0xe0)) {  // (UnityEngine.Object's)
+        c->x[0] = ok, c->x[30] = 0x7001cd9538ull;
+        f_70000c4330(c);
+    }
+    c->x[0] = inst, c->x[1] = 0, c->x[2] = 0, c->x[30] = 0x7001cd9548ull;
+    f_700179afe0(c);  // (_instance != null)
+    if (c->x[0] & 1) {
+        c->x[0] = inst, c->x[30] = ret;
+        f_7001cd9590(c);
+        ip_apply(c, inst);  // (what the logic moves, drawn between its last two steps)
+    } else if (ip_n || ip_stat.frames) ip_n = 0, ip_summary();
+    c->x[30] = ret;
 }
 
 // ---------------------------------------------------------------- the bones' turns in battle, at any FPS limit

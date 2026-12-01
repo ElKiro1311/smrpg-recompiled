@@ -68,7 +68,7 @@ For a high refresh rate ultrawide monitor with HDR and a powerful GPU (tested: 3
 | Display mode | Borderless | Fills the monitor at its resolution without being exclusive full screen (instant Alt+Tab) |
 | Widescreen | On (fill the screen) | On 21:9, more of the scene at the sides (nothing is stretched); it follows the window while running too |
 | Widescreen movies | Fill the screen | Movies cover the 21:9 without stretching (they lose a little at the top and bottom); the title background stays in 16:9 |
-| FPS limit | 240 (or the highest of 120 and 180 your monitor reaches); with frame generation, half of it (120) | Outside battles the game goes by time; battles always run their logic at 60 steps per second, as on the console |
+| FPS limit | 240 (or the highest of 120 and 180 your monitor reaches); with frame generation, half of it (120) | Outside battles the game goes by time; battles always run their logic at 60 steps per second, as on the console, and what it moves is drawn smoothly between its steps |
 | True black | On | Removes the greenish veil the game's color grading leaves on black (loading screens, the sides of movies, shadows) |
 | Internal resolution | Match display | Measured at 3440x1440: 3.9 ms per frame; 4K, 7.6; 8K, 13.7 (without FSR) |
 | Anti-aliasing | AMD FSR | FSR 4 on Radeon RX 9000 (FSR 3.1 on the rest). It works at the internal resolution: on an RX 9070 XT, FSR 4 costs 1.4 ms per frame at 3440x1440 and 3.1 ms at 2160p in 21:9 (from 240 to ~175 FPS); SMAA, next to nothing |
@@ -77,6 +77,7 @@ For a high refresh rate ultrawide monitor with HDR and a powerful GPU (tested: 3
 | Supersampling | Off (or x2/x4 if the GPU has room to spare) | Can be combined with FSR |
 | Sharpness | 2-4 | Final sharpening (AMD RCAS) |
 | Anisotropic filtering | 16x | |
+| Shadow resolution | 8192 | The game's 2048 leaves the shadows blurred (above all in battle); 8192 makes them sharp for 0.11 ms per frame on an RX 9070 XT (4096, the default: 0.03 ms) |
 | HDR | On, if the monitor has it | |
 
 AMD FSR needs, next to `build/smrpg-recomp.exe`, the DLLs of AMD's FSR SDK 2.4 (`amd_fidelityfx_loader_vk.dll`,

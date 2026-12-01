@@ -193,6 +193,13 @@ test it and what is known about the game.
   alias region (MapPhysicalMemory, above HEAP_BASE + HEAP_MAX) and is copied every draw (~65 MB a frame outdoors);
   importing that region like the heap would remove the copies (LARECOMP_LOG_COPIES=1 shows them). The blue carpet on
   an RTX 5090 (#2) did not show on the RTX 4060.
+- **0.55.0-beta:** above 60 FPS, what the battle logic moves (characters, effects, afterimages, the camera) is drawn
+  between its last two logic steps (tools/game_overrides.c: a replica of BattleManager.late_update draws it after
+  late_update_common; BattleManager.update puts the logic's own state back bit for bit before the steps; jumps are not
+  drawn in between), with the battle pacing on the vsync's clock (hle/battle_rate.c). LARECOMP_BATTLE_INTERP=0 turns
+  it off. Tested in Mushroom Way's and Bandit's Way's battles only (no bosses, no special camera moves). Sharper sun
+  shadows: the "Shadow resolution" setting (4096 by default; the game's 2048 left the battle shadows blurred) writes
+  URP's m_MainLightShadowmapResolution every frame (shadow_tick).
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

@@ -11,6 +11,53 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.55.0-beta (2026-12-01) - Smooth battle motion above 60 FPS; sharper shadows
+  1. Battles move smoothly above 60 FPS: what the battle logic places 60 times a second - the characters along their
+     paths, the effects, their afterimages and the camera - moved only on the frames with a logic step (at 180 FPS in
+     jumps every third frame, while the Animator already moved the bones every frame); now it is drawn between its
+     last two logic steps on the frames in between. tools/game_overrides.c: after BattleManager.late_update's
+     late_update_common, those objects (found again from BattleManager every frame) get their local position,
+     rotation and scale between their states after the last two frames with steps (lerp / slerp, by how far the frame
+     is towards the next step); at the start of BattleManager.update, before the steps and the battle's flows, each
+     one gets its own state back bit for bit, so the battle logic never sees a drawn state. Checked with a hook on every
+     Transform getter and setter (and Camera's conversions) through whole battles: while they are drawn in between,
+     only the renderer, Unity's mouse events and the enemy names' placement read the camera, and nothing reads or
+     writes the other objects. Not drawn in between: jumps (a placement, a warp, a camera cut), a change of parent and
+     whatever something other than the logic's steps moves. What is drawn this way trails the logic by up to one step
+     (16.7 ms; half a step on average). Meanwhile the pacing (hle/battle_rate.c) reads the time of the vsync each
+     frame started on instead of the time Update ran at (which wandered by about 1 ms a frame), with the steps half a
+     vsync off the frames: a step every second, third or fourth frame at 120, 180 and 240 FPS. At 60 FPS and below
+     nothing changes. LARECOMP_BATTLE_INTERP=0 turns it off; LARECOMP_LOG_INTERP=1 logs the camera's and the
+     characters' positions every frame, as the logic left them and as drawn, and a summary per battle. Measured on an
+     RX 9070 XT, the same battle: an enemy flying in moved 0.433 units every third frame at 180 FPS and stood still on
+     the other two; now 0.144 every frame (from 0.135 to 0.152); at 120 FPS 0.217 every frame (every second before), at
+     240 0.108 (every fourth); the camera, in a test move, every frame as well. The logic at 59.3-59.4 steps a second
+     and 1.00 logic steps per bone-turn count at 120, 180 and 240 FPS, as in 0.54.0; 0.01 ms a frame.
+     A jump is a move per step over 4 units (100 for an effect on a canvas, in its pixels), or from rest (four times
+     the step before) over 0.75 units - 1.5 for the characters: Mario's Jump leaves the ground at 0.757 a step, and as a
+     jump it was drawn all at once and then held for two frames at 180 FPS; now drawn in between from the first step
+     (its largest move between two drawn frames: 0.253, from 0.757). The jumps seen in Mushroom Way's and Bandit's Way's
+     battles: the timing icon put back 840 to 1830 pixels away, effects placed 2.36 and 2.44 away. With
+     LARECOMP_LOG_INTERP=1, an "[interp] jump" line for each (what it was, why, how far). Also tested: Mushroom Way's
+     battle at 120 (59.3 steps a second), 180 and 240 FPS (59.3), with Mario's Jump (58.8; the test's own screenshots
+     take time from the logic: without them), a battle lost in Bandit's Way at 180 (the game over and the reload; 59.2),
+     180 FPS with LARECOMP_BATTLE_INTERP=0 (as 0.54.0) and 60 FPS (59.4, no "[interp]" frame lines: nothing of this
+     runs); 1.00 logic steps per bone-turn count in all of them.
+  2. Sharper shadows, above all in battle: a "Shadow resolution" setting (Video > Image; 4096 by default). The
+     real-time shadows (the sun's: the characters in battle, the trees, the scenery) come from one shadow map of 2048
+     pixels on the console, split in 2 or 4 cascades per scene (RenderParam.Apply: 70 or 72 units; 2 cascades in
+     Mushroom Way's battles): the arena fell in a cascade of 1024 x 1024 texels for ~70 units, and Mario's shadow came
+     out a blurred blob. tools/game_overrides.c (shadow_tick, every frame from BattleManager.late_update) sets the size
+     URP's asset gives InitializeShadowData (m_MainLightShadowmapResolution, +0x7c; QualitySettings.renderPipeline):
+     4096 or 8192, or "Game default" (the game's own 2048, put back); URP sizes the atlas, its tiles and the soft
+     shadows' filter from it. Side by side in battle (RX 9070 XT): the gap between Mario's legs shows at 4096, the shape
+     of his cap and the palm leaves' points at 8192. Measured in battle: 0.473 ms of GPU a frame with 2048, 0.507 with
+     4096, 0.582 with 8192 (it doesn't grow with the window: the shadow map's size is its own); with 8192, +250 MB of
+     video memory and +210 MB of RAM (the game's own copy of the map). The menu shows that cost; RecompLauncher has the
+     setting too (larecomp.ini: shadows = 0, 4096 or 8192). LARECOMP_SHADOW_RES=<px> overrides it for tests; a
+     "[shadow]" line logs each change of the shadow settings URP reads (size, distance, cascades, soft shadows).
+     LARECOMP_SKIP_SHADOWMAP now finds the map at any of those sizes.
+
 0.54.0-beta (2026-12-01) - Battles keep their speed above 60 FPS; the characters' shadows are back; frame generation
 without the trail; full speed on NVIDIA laptops; NVIDIA DLSS support
   1. Battles keep their speed above 60 FPS (issue #5), and the FPS limit is 30, 60, 120, 180 or 240 (multiples of 60,

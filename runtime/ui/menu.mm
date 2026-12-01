@@ -626,7 +626,7 @@ struct Impact {
     }
 };
 enum { IM_NONE, IM_OUTRES, IM_FPS, IM_WIDE, IM_RES, IM_AA, IM_FSRMODE, IM_FSRVER, IM_FG, IM_FGVER, IM_SS, IM_SHARP,
-       IM_ANISO, IM_SHADERS, IM_TEXDETAIL, IM_TEXHD, IM_TEXDUMP, IM_HDR, IM_LSFG };
+       IM_ANISO, IM_SHADERS, IM_TEXDETAIL, IM_TEXHD, IM_TEXDUMP, IM_HDR, IM_LSFG, IM_SHADOWS };
 static void impact_for(int which, Impact &im) {
     const PerfNow *n = g_pm;
     double P = n->px > 0 ? n->px : 1, k = P / 2.39, B = frame_budget_ms();
@@ -819,6 +819,24 @@ static void impact_for(int which, Impact &im) {
         if (g_settings.aniso) im.set(PM_GPU, "+%s ms", num(ms, 1));
         if (g_settings.aniso) im.add("GPU: about %s ms per frame (measured: 0.4 ms with 16x at 3440x1440).", num(ms, 1));
         else im.add("Game default: nothing.");
+        break;
+    }
+    case IM_SHADOWS: {  // (measured in battle on the test PC: +0.03 ms with 4096, +0.11 with 8192, at any resolution:
+                        // the shadow map's size doesn't depend on the window's. Memory: 4 bytes a texel, a square
+                        // atlas in the scenes with 4 cascades - with 8192, +250 MB of video memory and +210 MB of RAM
+                        // measured, the game's own copy of it)
+        int r = g_settings.shadows;
+        if (!r) {
+            im.add("Game default: nothing.");
+            break;
+        }
+        double ms = r >= 8192 ? 0.11 : 0.03, vb = ((double)r * r - 2048.0 * 2048.0) * 4;
+        im.lv[PM_GPU] = gpu_lv(ms), im.lv[PM_VRAM] = vram_lv(vb);
+        im.set(PM_GPU, "+%s ms", num(ms, 2)), im.set(PM_VRAM, "+%s", mem(vb)), im.set(PM_RAM, "+%s", mem(vb));
+        im.add("GPU: about %s ms more per frame (measured in battle: 0.03 ms with 4096, 0.11 ms with 8192).",
+               num(ms, 2));
+        im.add("Video memory and RAM: up to %s more each for the shadow map (in the scenes with 4 cascades).",
+               mem(vb));
         break;
     }
     case IM_SHADERS:
@@ -1311,6 +1329,17 @@ static void tab_display_smrpg(void) {
                        with_impact(IM_ANISO, "Sharp textures when seen at an angle (floors, paths). 16x costs next to "
                                              "nothing on a current GPU."), false))
             g_settings.aniso = afv[ai];
+    }
+    {
+        static const char *sh[] = {"Game default (2048)", "4096", "8192"};
+        static const int shv[] = {0, 4096, 8192};
+        int si = 0;
+        for (int i = 0; i < 3; i++) if (shv[i] == g_settings.shadows) si = i;
+        if (opt_choice("Shadow resolution", &si, sh, 3, 1,
+                       with_impact(IM_SHADOWS, "Size of the sun's shadow map: the shadows of the characters, the trees "
+                                               "and the scenery, above all in battle. The game uses 2048 and its "
+                                               "shadows come out blurred; 4096 and 8192 make them sharper."), false))
+            g_settings.shadows = shv[si];
     }
     {
         static const char *sw[] = {"In the background", "Wait", "Balanced"};
