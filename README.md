@@ -35,8 +35,12 @@ with Vulkan 1.3.
 
 Guide, controls and recommended settings: [`GUIDE.md`](GUIDE.md).
 
-Or install it with [RecompLauncher](https://recomplauncher.com): it downloads the release, asks for the same extracted folder,
-runs the same setup without a window and keeps your saves backed up. It never asks for keys or packaged copies (`.xci`/`.nsp`).
+Or install it with [RecompLauncher](https://recomplauncher.com): it downloads the release's portable zip (the program
+itself, no installer), asks for the same extracted folder, runs the same setup without a window
+(`smrpg-recomp.exe --prepare`) and keeps your saves backed up. It never asks for keys or packaged copies (`.xci`/`.nsp`).
+
+Mods of the game's files (RomFS) work as they come for emulators: each in a folder of its own inside `mods\`, next to
+`smrpg-recomp.exe`. See [Mods](GUIDE.md#mods) in the guide.
 
 <a href="https://recomplauncher.com/game/smrpg-recompiled"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 

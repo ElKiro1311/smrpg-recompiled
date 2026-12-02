@@ -35,9 +35,12 @@ Vulkan 1.3. Con Windows en español, el instalador sale en español.
 Guía, controles y ajustes recomendados: [`GUIDE.es.md`](GUIDE.es.md). El menú sale en español si el idioma del juego
 (Menú > Vídeo) es el español.
 
-O instálalo con [RecompLauncher](https://recomplauncher.com): descarga la release, te pide la misma carpeta extraída,
-hace la misma instalación sin ventana y guarda copias de tus partidas. Nunca pide llaves ni copias empaquetadas
-(`.xci`/`.nsp`).
+O instálalo con [RecompLauncher](https://recomplauncher.com): descarga el zip portátil de la release (el programa tal
+cual, sin instalador), te pide la misma carpeta extraída, hace la misma preparación sin ventana
+(`smrpg-recomp.exe --prepare`) y guarda copias de tus partidas. Nunca pide llaves ni copias empaquetadas (`.xci`/`.nsp`).
+
+Los mods de los archivos del juego (RomFS) funcionan tal como vienen para emuladores: cada uno en su propia carpeta dentro
+de `mods\`, junto a `smrpg-recomp.exe`. Mira [Mods](GUIDE.es.md#mods) en la guía.
 
 <a href="https://recomplauncher.com/game/smrpg-recompiled"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 

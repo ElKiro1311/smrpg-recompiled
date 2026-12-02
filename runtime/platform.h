@@ -63,6 +63,11 @@ static inline void plat_thread_perf_core(int role) { (void)role; }
 
 // ---- process
 void plat_init(void);                                // first thing in main()
+#ifdef _WIN32
+// (SMRPG) "smrpg-recomp.exe --prepare [--game=<copy>]", RecompLauncher's setup step: runs builder\prepare.exe on this
+// program's folder and returns its exit code (runtime/platform/windows.c). main() calls it before plat_init.
+int plat_prepare(void);
+#endif
 // The machine, for the log's first "[info]" line (runtime/main.c): nothing that identifies the player (no user name,
 // no paths). Fields left empty / 0 when unknown.
 typedef struct {

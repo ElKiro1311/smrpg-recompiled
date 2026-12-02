@@ -1040,3 +1040,86 @@ bool plat_onedrive_synced(const char *dir) {
 
 // End the process at once, skipping DLL teardown (from an atexit handler, after flushing). Exit status 0.
 void plat_terminate(void) { publish_log(); TerminateProcess(GetCurrentProcess(), 0); }
+
+// ------------------------------------------------------------------ RecompLauncher's setup step (SMRPG)
+// "smrpg-recomp.exe --prepare [--game=<the player's copy>]" (recomplauncher.json's prepare). The work - checking the
+// copy, putting it in extracted\ and building the game code on this PC - is the installer's, which comes without its
+// payload as builder\prepare.exe: it runs windowless on this program's folder (--in-place: the program is already
+// here, the launcher's download is a zip of it) and writes its "progress <0..1> <text>" lines straight to this
+// process's output, the launcher's pipe; its exit code is this one's. A job object ends it (and the copy of itself it
+// opens without Control Flow Guard) together with this process, so the launcher's Cancel stops the build as well.
+// Without --game it builds from the copy an earlier setup left in extracted\.
+static void prep_arg(wchar_t *cmd, size_t cap, const wchar_t *a) {  // (one argument, quoted for CommandLineToArgvW)
+    size_t n = wcslen(cmd);
+    if (n && n + 1 < cap) cmd[n++] = L' ';
+    if (n + 1 < cap) cmd[n++] = L'"';
+    for (const wchar_t *c = a;; c++) {
+        size_t bs = 0;
+        while (*c == L'\\') bs++, c++;
+        // backslashes are literal, except before a quote and before the closing quote: there they are doubled
+        size_t times = !*c ? bs * 2 : *c == L'"' ? bs * 2 + 1 : bs;
+        for (size_t k = 0; k < times && n + 1 < cap; k++) cmd[n++] = L'\\';
+        if (!*c) break;
+        if (n + 1 < cap) cmd[n++] = *c;
+    }
+    if (n + 1 < cap) cmd[n++] = L'"';
+    cmd[n] = 0;
+}
+
+int plat_prepare(void) {
+    static wchar_t dir[1024], helper[1100], dest[1100], cmd[32768];
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    DWORD dn = GetModuleFileNameW(NULL, dir, 1024);
+    wchar_t *slash = dn && dn < 1024 ? wcsrchr(dir, L'\\') : NULL;
+    if (!argv || !slash) {
+        printf("error: this program can't find its own folder\n");
+        fflush(stdout);
+        return 1;
+    }
+    *slash = 0;
+    if (!wcsncmp(dir, L"\\\\?\\", 4) && dir[4] && dir[5] == L':')  // (\\?\C:\...: started by that path; the installer
+        memmove(dir, dir + 4, (wcslen(dir + 4) + 1) * sizeof *dir);  // wants C:\...)
+    swprintf(helper, 1100, L"%ls\\builder\\prepare.exe", dir);
+    if (GetFileAttributesW(helper) == INVALID_FILE_ATTRIBUTES) {
+        printf("error: builder\\prepare.exe is missing from the game's folder: install the game again\n");
+        fflush(stdout);
+        LocalFree(argv);
+        return 1;
+    }
+    swprintf(dest, 1100, L"--dest=%ls", dir);
+    cmd[0] = 0;
+    const wchar_t *fixed[] = {helper, L"--auto", L"--hidden", L"--progress", L"--no-shortcuts", L"--in-place", dest};
+    for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) prep_arg(cmd, sizeof cmd / sizeof *cmd, fixed[i]);
+    for (int i = 1; i < argc; i++)  // (--game=<copy>, --lang es...: passed on as they came)
+        if (wcscmp(argv[i], L"--prepare")) prep_arg(cmd, sizeof cmd / sizeof *cmd, argv[i]);
+    LocalFree(argv);
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+        memset(&li, 0, sizeof li);
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
+    }
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(helper, cmd, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, dir, &si, &pi)) {
+        printf("error: builder\\prepare.exe could not be started (Windows error %lu)\n", GetLastError());
+        fflush(stdout);
+        return 1;
+    }
+    if (job) AssignProcessToJobObject(job, pi.hProcess);  // (inside the launcher's own job, if it has one: jobs nest)
+    ResumeThread(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    if (!GetExitCodeProcess(pi.hProcess, &code)) code = 1;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (int)code;  // (the job's handle closes with this process)
+}

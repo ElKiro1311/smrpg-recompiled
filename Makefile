@@ -400,16 +400,19 @@ installer: build/gen-venv/.ok $(BUILDER)/builder.dll
 	TMP="$$(cygpath -w build/installer)" TEMP="$$(cygpath -w build/installer)" \
 	$(CC) -O2 -Wall -Wno-unused-function -municode -mwindows $(PATHMAP) '-DINSTALLER_VERSION="$(APP_VER)"' \
 	    tools/installer/installer.c build/installer/installer_res.o -o build/installer/installer.exe $(INST_LIBS)  # (TMP: the one from outside may arrive wrong)
+	! grep -laiF -f build/installer/paths.txt build/installer/installer.exe
+	# (SMRPG) the installer without its payload goes in the program as builder\prepare.exe: what "smrpg-recomp.exe
+	# --prepare", RecompLauncher's setup step, runs on the program's own folder (--in-place), and what builds the game
+	# from the extracted copy when the program came as a zip
+	cp build/installer/installer.exe "$(SMRPG_DIST)/builder/prepare.exe"
 	rm -f "$(INST_EXE)"
 	build/installer/installer.exe --pack "$$(cygpath -w '$(SMRPG_DIST)')" "$$(cygpath -w '$(INST_EXE)')"
 	@ls -la "$(INST_EXE)"
-	# (SMRPG) RecompLauncher's asset: the same installer as SMRPG-Recomp-Setup.exe and tools/installer/recomplauncher.json,
-	# whose setup step runs it windowless (--auto --hidden --progress) on the player's extracted copy. Stored, not
-	# compressed: the installer's payload already is.
+	# (SMRPG) RecompLauncher's asset: a portable zip, as it runs no installers - recomplauncher.json (from the top of the
+	# repository, where recomplauncher.com reads it too) and the program's folder as game/, whose setup step is
+	# "game/smrpg-recomp.exe --prepare --game=<the player's extracted copy>"
 	rm -f "$(LAUNCHER_ZIP)"
-	$(GEN_VPY) -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_STORED); \
-	    z.write(sys.argv[2], 'SMRPG-Recomp-Setup.exe'); z.write(sys.argv[3], 'recomplauncher.json'); z.close()" \
-	    "$(LAUNCHER_ZIP)" "$(INST_EXE)" tools/installer/recomplauncher.json
+	$(GEN_VPY) -I tools/installer/launcher_zip.py "$(LAUNCHER_ZIP)" "$(SMRPG_DIST)" recomplauncher.json
 	@ls -la "$(LAUNCHER_ZIP)"
 
 # (SMRPG) What is attached to each release next to the installer: the source code of the rest of what runs inside the

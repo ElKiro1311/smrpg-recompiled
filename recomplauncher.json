@@ -9,15 +9,15 @@
       "label": "Your extracted copy of Super Mario RPG (Nintendo Switch, version 1.0.0 only): the folder with exefs and romfs.",
       "role": "game",
       "formats": [{ "type": "folder" }],
-      "check": { "nup_build_id": "e968832cade2ad7cbd85b6c6dfe1d9c1" },
+      "check": { "nup_build_id": "e968832cade2ad7cbd85b6c6dfe1d9c1", "ids": ["0100BC0018138000"] },
       "optional": false
     }
   ],
   "prepare": {
-    "program": ["SMRPG-Recomp-Setup.exe"],
-    "args": ["--auto", "--hidden", "--no-shortcuts", "--progress", "--dest={install}/game", "--game={input:game}"],
+    "program": ["game/smrpg-recomp.exe"],
+    "args": ["--prepare", "--game={input:game}"],
     "label": "Copying your game and building its code on this PC (10-15 minutes, once per version)",
-    "done": ["{install}/game/smrpg-recomp.exe", "{install}/game/extracted/lasgame.dll"],
+    "done": ["{install}/game/extracted/exefs/main", "{install}/game/extracted/lasgame.dll"],
     "keeps_copy": true
   },
   "start": {

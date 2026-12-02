@@ -144,6 +144,8 @@
  L"sin más detalle"},
 {L"Game code built.",
  L"Código del juego construido."},
+{L"Already built",
+ L"Ya está construido"},
 {L"Choose a full installation folder (with its drive, such as D:\\Games\\%ls).",
  L"Elige una carpeta de instalación completa (con su unidad, como D:\\Juegos\\%ls)."},
 {L"The path of the installation folder is too long (%d characters; at most %d): choose a shorter one.",

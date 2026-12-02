@@ -2,6 +2,7 @@
 #include "app_name.h"
 #include <SDL3/SDL.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -262,6 +263,15 @@ static int build_game_cli(const char *game_dir) {
 }
 
 int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--prepare")) {  // (SMRPG: RecompLauncher's setup step, before anything of the game)
+#ifdef _WIN32
+            return plat_prepare();
+#else
+            fputs("error: --prepare is only part of the Windows build\n", stderr);
+            return 1;
+#endif
+        }
     plat_init();
     log_startup_info();
     for (int i = 1; i + 1 < argc; i++)

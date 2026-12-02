@@ -22,6 +22,9 @@
 // Tests: --game G --dest D [--no-shortcuts] --auto: installs without asking and closes (code 0 = OK);
 //   --hidden: no window; --screenshot <file.bmp>: the window drawn into a BMP (off screen), then it closes;
 //   --copy-only: only step 1.
+// In place (--in-place, or this .exe without its payload as <installation>\builder\prepare.exe): the program is
+// already in the folder - RecompLauncher's release is a zip of it - so only steps 1 and 3: smrpg-recomp.exe --prepare
+// (RecompLauncher's setup step) runs it windowless on its own folder with --auto --hidden --progress.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -46,6 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <cpuid.h>
 #include <zstd.h>
 
 #ifndef INSTALLER_VERSION
@@ -1147,6 +1151,7 @@ static void remove_old_link(REFKNOWNFOLDERID where, const wchar_t *dest) {
 // ======================================================================== the installation
 static wchar_t g_game[1200], g_dest[1200];
 static bool g_links = true, g_only_copy, g_auto, g_hidden;
+static bool g_in_place;  // (--in-place: the program is already in the destination: no payload)
 static bool g_ok;
 
 // Can the copy be linked instead of copied? The same drive, and with hard links (NTFS yes; FAT32 and exFAT no). If one
@@ -1189,6 +1194,78 @@ static bool check_dest(const wchar_t *dest, const wchar_t *game) {
     return true;
 }
 
+// ======================================================================== built already? (RecompLauncher)
+// Every new release runs the launcher's setup step again: extracted\.builder\prepared.txt says which version's build
+// finished in that folder, and for which processor level. It goes before anything is written and comes back only once
+// the build has finished, so a build cut short never looks finished. In place and without a window (the setup step),
+// the same version already built for this PC's processor is not built again.
+
+// The level the builder compiles the game code for on this PC (game_builder.cpp cpu_level, the same test)
+static const char *cpu_level_now(void) {
+    static char env[32];
+    DWORD en = GetEnvironmentVariableA("SMRPG_BUILD_CPU", env, sizeof env);  // (tests: only the three levels)
+    if (en && en < sizeof env && (!strcmp(env, "x86-64") || !strcmp(env, "x86-64-v2") || !strcmp(env, "x86-64-v3")))
+        return env;
+    unsigned a, b, c, d, c1, d1, b7 = 0, c81 = 0;
+    if (!__get_cpuid(1, &a, &b, &c1, &d1)) return "x86-64";
+    if (__get_cpuid_max(0, NULL) >= 7) __cpuid_count(7, 0, a, b7, c, d);
+    if (__get_cpuid(0x80000001, &a, &b, &c81, &d)) {}
+    bool sse3 = c1 & 1, ssse3 = c1 & (1 << 9), sse41 = c1 & (1 << 19), sse42 = c1 & (1 << 20), popcnt = c1 & (1 << 23);
+    bool cx16 = c1 & (1 << 13), lahf = c81 & 1;
+    bool v2 = sse3 && ssse3 && sse41 && sse42 && popcnt && cx16 && lahf;
+    bool osxsave = c1 & (1 << 27), avx = c1 & (1 << 28), fma = c1 & (1 << 12), f16c = c1 & (1 << 29), movbe = c1 & (1 << 22);
+    bool avx2 = b7 & (1 << 5), bmi1 = b7 & (1 << 3), bmi2 = b7 & (1 << 8), lzcnt = c81 & (1 << 5);
+    bool ymm = false;
+    if (osxsave) {
+        unsigned lo, hi;
+        __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+        ymm = (lo & 6) == 6;  // (the system saves the XMM and YMM registers)
+    }
+    if (v2 && avx && ymm && avx2 && fma && bmi1 && bmi2 && f16c && movbe && lzcnt) return "x86-64-v3";
+    return v2 ? "x86-64-v2" : "x86-64";
+}
+static void stamp_text(char *out, size_t cap) { snprintf(out, cap, "%s %s\n", INSTALLER_VERSION, cpu_level_now()); }
+
+static void stamp_path(wchar_t *p, size_t cap, const wchar_t *dest) {
+    swprintf(p, cap, L"%ls\\extracted\\.builder\\prepared.txt", dest);
+}
+static void stamp_remove(const wchar_t *dest) {
+    wchar_t p[1300];
+    stamp_path(p, 1300, dest);
+    DeleteFileW(p);
+}
+static void stamp_write(const wchar_t *dest) {
+    char v[96];
+    wchar_t p[1300];
+    stamp_text(v, sizeof v);
+    stamp_path(p, 1300, dest);
+    HANDLE h = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD w;
+    WriteFile(h, v, (DWORD)strlen(v), &w, NULL);
+    CloseHandle(h);
+}
+static bool stamp_current(const wchar_t *dest) {  // (and the copy and the game code it built are still there)
+    static const wchar_t *const need[] = {L"extracted\\lasgame.dll", L"extracted\\exefs\\main", L"extracted\\exefs\\main.npdm",
+                                          L"extracted\\romfs"};
+    wchar_t p[1300];
+    char buf[96], want[96];
+    DWORD n = 0;
+    stamp_path(p, 1300, dest);
+    HANDLE h = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool ok = ReadFile(h, buf, sizeof buf - 1, &n, NULL);
+    CloseHandle(h);
+    buf[ok ? n : 0] = 0;
+    stamp_text(want, sizeof want);
+    ok = ok && !strcmp(buf, want);
+    for (size_t i = 0; ok && i < sizeof need / sizeof *need; i++) {
+        swprintf(p, 1300, L"%ls\\%ls", dest, need[i]);
+        ok = GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
+    }
+    return ok;
+}
+
 static DWORD WINAPI install_thread(void *arg) {
     (void)arg;
     g_error[0] = 0;
@@ -1198,23 +1275,30 @@ static DWORD WINAPI install_thread(void *arg) {
     if (check_dest(g_dest, g_game)) {
         open_log(g_dest);
         logf_("game: %s; destination: %s", u8(g_game), u8(g_dest));
-        bool desk = false, start = false;
+        bool desk = false, start = false, already = false;
         Game game;
         memset(&game, 0, sizeof game);
         if (g_only_copy) {
             g_ok = check_game(g_game, &game) && put_game(&game, g_dest, 0, 1);
-        } else if (game_running(g_dest)) {
+        } else if (!g_in_place && game_running(g_dest)) {  // (in place smrpg-recomp.exe --prepare itself runs this)
             fail(L"The game in that folder is open: close it and press Install again.");
+        } else if (g_in_place && g_auto && stamp_current(g_dest)) {
+            g_ok = already = true;  // (the launcher's setup step again for the same version: a reinstall, Easy Setup)
+            logf_("built already by this version (%s, for %s)", INSTALLER_VERSION, cpu_level_now());
+            set_status(1, L"Already built");
         } else {
             // first the copy of the game (checked in full before writing anything): if it is no good, an earlier
             // installation stays as it was, with its program; then the program and the build
-            g_ok = check_game(g_game, &game) && put_game(&game, g_dest, 0.01, 0.26);
+            g_ok = check_game(g_game, &game);
+            if (g_ok) stamp_remove(g_dest);
+            g_ok = g_ok && put_game(&game, g_dest, 0.01, 0.26);
             bool was_047 = g_ok && is_047(g_dest);  // (before copying the program: its LEEME.txt says so)
             if (g_ok) rename_old_parts(g_dest);
-            g_ok = g_ok && install_payload(g_dest, 0.26, 0.30);
+            g_ok = g_ok && (g_in_place || install_payload(g_dest, 0.26, 0.30));
             if (g_ok && was_047) remove_old_parts(g_dest);
             g_ok = g_ok && build_game(g_dest, 0.30, 0.99);
-            if (g_ok && g_links) {
+            if (g_ok) stamp_write(g_dest);
+            if (g_ok && g_links) {  // (RecompLauncher passes --no-shortcuts: its own entry starts the game)
                 set_status(0.995, L"Creating the shortcuts…");
                 desk = make_link(&FOLDERID_Desktop, L"desktop", g_dest);
                 start = make_link(&FOLDERID_Programs, L"start", g_dest);
@@ -1223,7 +1307,7 @@ static DWORD WINAPI install_thread(void *arg) {
             }
         }
         glist_free(&game.files);
-        if (g_ok) {
+        if (g_ok && !already) {
             DWORD s = (GetTickCount() - t0) / 1000;
             wchar_t links[400] = L"";
             if (g_links && !g_only_copy)
@@ -1679,6 +1763,25 @@ static bool relaunch_without_cfg(bool wait, DWORD *code) {
     return true;
 }
 
+// This .exe without its payload, inside an installation (<installation>\builder\prepare.exe, next to which
+// smrpg-recomp.exe is one folder up): that installation's folder, into out.
+static bool in_place_dest(wchar_t *out, size_t cap) {
+    wchar_t me[1200], exe[1300];
+    if (!GetModuleFileNameW(NULL, me, 1200)) return false;
+    if (!wcsncmp(me, L"\\\\?\\", 4) && me[4] && me[5] == L':')  // (started by its \\?\C:\... path: C:\...)
+        memmove(me, me + 4, (wcslen(me + 4) + 1) * sizeof *me);
+    wchar_t *s = wcsrchr(me, L'\\');
+    if (!s) return false;
+    *s = 0;  // (its folder)
+    s = wcsrchr(me, L'\\');
+    if (!s || _wcsicmp(s + 1, L"builder")) return false;
+    *s = 0;  // (the installation)
+    swprintf(exe, 1300, L"%ls\\smrpg-recomp.exe", me);
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES || wcslen(me) + 1 > cap) return false;
+    wcscpy(out, me);
+    return true;
+}
+
 // %LOCALAPPDATA%\Programs\SMRPG Recomp, or the folder with the old name if there is an installation there (to update
 // it)
 static void default_dest(void) {
@@ -1707,12 +1810,20 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
         else if (!wcscmp(argv[i], L"--lang") && i + 1 < argc) g_lang = !_wcsnicmp(argv[++i], L"es", 2);
         else if (!wcscmp(argv[i], L"--hidden")) g_hidden = true;
         else if (!wcscmp(argv[i], L"--copy-only")) g_only_copy = true;
+        else if (!wcscmp(argv[i], L"--in-place")) g_in_place = true;
         else if (!wcscmp(argv[i], L"--without-cfg")) relaunched = true;
     }
     if (!g_capture[0] && cfg_active()) {  // (#337: ver cfg_active)
         DWORD code = 1;
         if (!relaunched && relaunch_without_cfg(g_auto, &code)) return g_auto ? (int)code : 0;
         g_cfg_blocked = true;  // (build_game explains it: the builder is not even loaded)
+    }
+    if (!g_capture[0] && !g_only_copy && !payload_present()) {
+        wchar_t here[1200];  // (builder\prepare.exe: the installation it is in)
+        if (in_place_dest(here, 1200)) {
+            g_in_place = true;
+            if (!g_dest[0]) wcscpy(g_dest, here);
+        }
     }
     if (!g_dest[0]) default_dest();
     if (g_auto && (!g_game[0] || !is_dir(g_game))) {
@@ -1728,7 +1839,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
         install_thread(NULL);
         return leave(g_ok ? 0 : 1);
     }
-    if (!g_capture[0] && !g_only_copy && !payload_present())
+    if (!g_capture[0] && !g_only_copy && !g_in_place && !payload_present())
         MessageBoxW(NULL, tr(L"This installer is incomplete: it lacks the program (it is built with `make installer`)."),
                     APP_NAME, MB_ICONWARNING);
     INITCOMMONCONTROLSEX icc = {sizeof icc, ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES};

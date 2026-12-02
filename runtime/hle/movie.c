@@ -317,10 +317,12 @@ static void ex_set_data_source(Cpu *c) {
     e->ntracks = 0;
     e->have_pkt = e->eof = e->skippable = false;
     if (!path || !*path) { c->x[0] = 1; return; }
-    // "rom:/region_common/movie/title.webm" -> extracted/romfs/region_common/movie/title.webm
+    // "rom:/region_common/movie/title.webm" -> extracted/romfs/region_common/movie/title.webm (SMRPG: or a mod's file,
+    // when one replaces it: services/fs.c fs_romfs_host_path)
     const char *rel = path && strstr(path, ":/") ? strstr(path, ":/") + 2 : path;
     char host[1024];
-    snprintf(host, sizeof host, "%s/%s", g_romfs_dir, rel ? rel : "");
+    { extern void fs_romfs_host_path(const char *rel, char *out, size_t cap);
+      fs_romfs_host_path(rel, host, sizeof host); }
     LOG("[movie] open %s -> %s\n", path ? path : "(null)", host);
     { extern void pace_hitch(const char *why);  // nvn/pace.c
       pace_hitch("a movie"); }

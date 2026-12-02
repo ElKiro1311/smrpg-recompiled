@@ -21,6 +21,7 @@
 #include "../game_addresses.h"
 #include "../platform.h"
 #include "../romfs_build.h"
+#include "../paths.h"
 
 #define FS_PATH_NOT_FOUND MAKE_RESULT(2, 1)
 #define FS_PATH_EXISTS MAKE_RESULT(2, 2)
@@ -109,20 +110,164 @@ static void base_close(void) {
     g_base_open = false;
 }
 
+// ------------------------------------------------------------------ mods (SMRPG)
+// mods/<a mod>/ in the data root (next to the program), and next to the program too when the data root was moved on
+// the start screen (where a launcher puts them): each mod's romfs/ folder is laid over the game's files when the
+// game opens its data (romfs_layout_mods: a file with the same path is served from the mod, new ones are added). The
+// layouts mods come in on GameBanana and for emulators work as they are: "<mod>/romfs/...", the title ID's folder
+// "<mod>/0100bc0018138000/romfs/..." and Atmosphere's "<mod>/atmosphere/contents/0100BC0018138000/romfs/...": the
+// first romfs/ found, at most three folders down, never under another game's title ID. A mod whose folder name starts
+// with "_" is off (and hidden ones, with "."). In alphabetical order: when two mods change the same file, the first
+// one's is used.
+#define MODS_DIR "mods"
+#define MODS_MAX 64
+#define MODS_TITLE_ID "0100bc0018138000"
+
+static bool ascii_ieq(const char *a, const char *b) {  // (letters without case, as a PC's file system compares names)
+    for (; *a && *b; a++, b++) {
+        char x = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a, y = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
+        if (x != y) return false;
+    }
+    return *a == *b;
+}
+static bool other_title_id(const char *name) {  // a folder named with 16 hex digits that are another game's title ID
+    if (strlen(name) != 16) return false;
+    for (const char *p = name; *p; p++)
+        if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F'))) return false;
+    return !ascii_ieq(name, MODS_TITLE_ID);
+}
+static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+// The folders inside dir (not hidden ones), sorted by name. The caller frees them (free_names).
+static int sub_dirs(const char *dir, char ***out) {
+    *out = NULL;
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int n = 0, cap = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char p[1100];
+        struct stat sb;
+        if (snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= (int)sizeof p || stat(p, &sb) != 0 || !S_ISDIR(sb.st_mode))
+            continue;
+        if (n == cap) *out = realloc(*out, sizeof **out * (cap = cap ? cap * 2 : 16));
+        (*out)[n++] = strdup(e->d_name);
+    }
+    closedir(d);
+    if (n) qsort(*out, n, sizeof **out, by_name);
+    return n;
+}
+static void free_names(char **v, int n) {
+    for (int i = 0; i < n; i++) free(v[i]);
+    free(v);
+}
+// A folder named romfs exactly `depth` folders below dir (the first one by name): its path, into out.
+static bool romfs_at(const char *dir, int depth, char *out, size_t cap) {
+    char **v;
+    int n = sub_dirs(dir, &v);
+    bool found = false;
+    for (int i = 0; i < n && !found; i++) {
+        if (depth == 0) {
+            if (ascii_ieq(v[i], "romfs")) found = snprintf(out, cap, "%s/%s", dir, v[i]) < (int)cap;
+        } else if (!other_title_id(v[i])) {
+            char p[1100];
+            if (snprintf(p, sizeof p, "%s/%s", dir, v[i]) < (int)sizeof p) found = romfs_at(p, depth - 1, out, cap);
+        }
+    }
+    free_names(v, n);
+    return found;
+}
+// The mods that are on in the mods folder `root`: their romfs/ folders and names, appended at k, in order (the caller
+// frees both). Returns the new count.
+static int mods_find_in(const char *root, char **romfs, char **names, int k, int max) {
+    char **v;
+    int n = sub_dirs(root, &v);
+    for (int i = 0; i < n; i++) {
+        char dir[1100], r[1100];
+        if (v[i][0] == '_') {
+            LOG("[mods] %s: off (its name starts with _)\n", v[i]);
+            continue;
+        }
+        if (other_title_id(v[i])) {
+            LOG("[mods] %s: for another game (that title ID), left out\n", v[i]);
+            continue;
+        }
+        if (snprintf(dir, sizeof dir, "%s/%s", root, v[i]) >= (int)sizeof dir) continue;
+        bool found = false;
+        for (int depth = 0; depth <= 3 && !found; depth++) found = romfs_at(dir, depth, r, sizeof r);
+        if (!found) {
+            LOG("[mods] %s: no romfs folder in it (%s/%s/romfs/...), left out\n", v[i], root, v[i]);
+            continue;
+        }
+        if (k == max) {
+            LOG("[mods] more than %d mods: %s and the ones after it are left out\n", max, v[i]);
+            break;
+        }
+        romfs[k] = strdup(r), names[k] = strdup(v[i]), k++;
+    }
+    free_names(v, n);
+    return k;
+}
+static bool same_dir(const char *a, const char *b) {  // (as written: slashes either way, letters without case)
+    for (; *a && *b; a++, b++) {
+        char x = *a == '\\' ? '/' : *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a;
+        char y = *b == '\\' ? '/' : *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
+        if (x != y) return false;
+    }
+    return *a == *b;
+}
+// The mods that are on: the data root's mods/ first, then the program's own when the data root is elsewhere.
+static int mods_find(char **romfs, char **names, int max) {
+    int k = mods_find_in(MODS_DIR, romfs, names, 0, max);
+    char here[1100], beside[1100];
+    const char *data = rt_data_root();
+    if (data && rt_resource(MODS_DIR, NULL, beside, sizeof beside) &&
+        snprintf(here, sizeof here, "%s/" MODS_DIR, data) < (int)sizeof here && !same_dir(here, beside))
+        k = mods_find_in(beside, romfs, names, k, max);
+    return k;
+}
+
+// (SMRPG) The file on this PC that the RomFS path rel ("Data/..." or "rom:/Data/...") is served from - a mod's when
+// one replaces or adds it - into out: for what opens game files by itself (hle/movie.c, through FFmpeg). Before the
+// game opens its data, or with an image from an older version, the game's own folder.
+void fs_romfs_host_path(const char *rel, char *out, size_t cap) {
+    if (rel && strstr(rel, ":/")) rel = strstr(rel, ":/") + 2;
+    const char *h = g_base_open && g_base.nfiles ? romfs_layout_host(&g_base, rel ? rel : "") : NULL;
+    if (h) snprintf(out, cap, "%s", h);
+    else snprintf(out, cap, "%s/%s", g_romfs_dir, rel ? rel : "");
+}
+
 static void base_open(void) {
     if (g_base_open) return;
     char path[1100], why[256] = "";
     // SMRPG: it is enough for the romfs/ folder to exist (it used to look for region_common/, a Link's Awakening
     // folder; SMRPG's starts with Data/).
     struct stat sb;
-    if (stat(g_romfs_dir, &sb) == 0 && S_ISDIR(sb.st_mode) && romfs_layout(g_romfs_dir, &g_base, why, sizeof why)) {
-        LOG("[fs] romfs: %d files served from %s\n", g_base.nfiles, g_romfs_dir);
+    bool have_dir = stat(g_romfs_dir, &sb) == 0 && S_ISDIR(sb.st_mode);
+    char *mods[MODS_MAX], *names[MODS_MAX];
+    RomfsModStats st[MODS_MAX];
+    int nmods = have_dir ? mods_find(mods, names, MODS_MAX) : 0;
+    if (have_dir && romfs_layout_mods(g_romfs_dir, (const char *const *)mods, nmods, st, &g_base, why, sizeof why)) {
+        int from_mods = 0;
+        for (int i = 0; i < g_base.nfiles; i++) from_mods += g_base.files[i].mod >= 0;
+        if (from_mods) LOG("[fs] romfs: %d files served from %s, %d of them from mods\n", g_base.nfiles, g_romfs_dir,
+                           from_mods);
+        else LOG("[fs] romfs: %d files served from %s\n", g_base.nfiles, g_romfs_dir);
+        rt_mods_on = 0;
+        for (int i = 0; i < nmods; i++) {
+            if (!st[i].read) LOG("[mods] %s: %s can't be read, left out\n", names[i], mods[i]);
+            else LOG("[mods] %s: %d of the game's files replaced, %d added%s (%s)\n", names[i], st[i].replaced,
+                     st[i].added, st[i].kept ? ", some left to a mod before it" : "", mods[i]);
+            rt_mods_on += st[i].read;
+        }
+        if (rt_mods_on) LOG("[mods] %d mod%s on\n", rt_mods_on, rt_mods_on == 1 ? "" : "s");
     } else {
         snprintf(path, sizeof path, "%s.bin", g_romfs_dir);  // (an older version's image)
         g_base_fd = open(path, O_RDONLY);
         if (g_base_fd < 0) FATAL("cannot read the game data in %s %s(set up the game files on the start screen)\n",
                                  g_romfs_dir, why);
     }
+    for (int i = 0; i < nmods; i++) free(mods[i]), free(names[i]);
     g_base_open = true;
 }
 
@@ -441,13 +586,19 @@ static void rom_index(void) {
     int odd = 0, copies = 0, extra = 0;
     rt_romfs_bytes = 0;
     for (int i = 0; i < rom_nfiles; i++) {
-        if (game_dir[0] && game_romfs_exefs_copy(game_dir, rom_files[i].path, rom_files[i].size)) { copies++; continue; }
+        uint64_t size = rom_files[i].size;
+        // (SMRPG) a mod's file: the player's own file it stands in for is what's checked; one it adds isn't the game's
+        const RomfsLayoutFile *lf = rt_mods_on && g_base_open ? romfs_layout_find(&g_base, rom_files[i].path) : NULL;
+        if (lf && lf->mod >= 0) {
+            if (lf->game_size == ROMFS_ADDED) { extra++; continue; }
+            size = lf->game_size;
+        }
+        if (game_dir[0] && game_romfs_exefs_copy(game_dir, rom_files[i].path, size)) { copies++; continue; }
         if (!strcmp(rom_files[i].path, "_filelist.json")) { extra++; continue; }  // (SMRPG) the extractor's own
         // manifest, at the romfs root: not a game file (as tools/romfs_files.py and the launcher's walk)
-        rt_romfs_bytes += rom_files[i].size;  // (the game's sizes, not a seed's)
-        if (!game_romfs_check_file(check, rom_files[i].path, rom_files[i].size) && odd++ < 20)
-            LOG("[fs] romfs: not one of the game's files: %s (%llu bytes)\n", rom_files[i].path,
-                (unsigned long long)rom_files[i].size);
+        rt_romfs_bytes += size;  // (the game's sizes, not a seed's)
+        if (!game_romfs_check_file(check, rom_files[i].path, size) && odd++ < 20)
+            LOG("[fs] romfs: not one of the game's files: %s (%llu bytes)\n", rom_files[i].path, (unsigned long long)size);
     }
     rt_romfs_files = rom_nfiles - copies - extra;
     if (copies) LOG("[fs] romfs: %d %s of the game code at the root, ignored\n", copies, copies == 1 ? "copy" : "copies");

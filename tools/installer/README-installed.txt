@@ -11,13 +11,22 @@ What is in this folder
   extracted\       the files of your copy of the game and the game code built on your PC (lasgame.dll)
   save\            your saves              larecomp.ini   your settings        cache\   the shaders already prepared
   builder\, gamelib-src\: what the installer uses to build the game code on your PC, inside its own process (the
-                   generator in a bundled Python, and clang and lld): there is nothing else to install
+                   generator in a bundled Python, and clang and lld): there is nothing else to install.
+                   builder\prepare.exe is the installer without the program inside it: it builds the game code
+                   again in this folder (RecompLauncher runs it through smrpg-recomp.exe --prepare)
+  mods\           mods of the game's files, if you add any (below)
   licenses\        the licenses of everything that comes with the program
 
 Updating
   Close the game, run the new installer and choose this same folder both as the installation and as the copy of the
   game (the one it already has, extracted\, works). Your saves and settings stay, and only what changed is compiled
   again.
+
+Mods
+  Mods of the game's files (RomFS), as they come for emulators: each in a folder of its own inside mods\, with the
+  mod's romfs folder in it (mods\<mod>\romfs\... or mods\<mod>\0100BC0018138000\romfs\...). The game reads them when
+  it starts, without copying or changing your copy of the game; a folder whose name starts with _ is off, and
+  lasrecomp.log says what each one changed.
 
 Uninstalling
   Copy save\ first if you want to keep your saves. Then delete this folder and the shortcuts.

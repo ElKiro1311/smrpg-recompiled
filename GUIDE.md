@@ -46,6 +46,14 @@ To build the installer (from MSYS2 UCRT64, after `tools/setup_windows.ps1`):
   tools) and downloads and checks the MSYS2 packages of the Python that goes in the installer (3.14, with Capstone,
   Unicorn and lz4: `tools/installer/python_packages.txt`).
 
+RecompLauncher's download is a portable zip instead (`SMRPG-Recomp-<version>-Windows-x64.zip`): `recomplauncher.json`
+and the program as the installer leaves it, in `game\`, with `builder\prepare.exe` (the installer without the program
+inside it). Its setup step is the program itself: `game\smrpg-recomp.exe --prepare --game=<your extracted copy>` runs
+steps 1 and 3 in its own folder, without a window, writing its progress as `progress <0..1> <text>` lines (without
+`--game`, from the copy already in `extracted\`; when this version already built it for that PC's processor, it just
+says so). Opened by hand,
+`builder\prepare.exe` shows the installer's window for that folder.
+
 Testing the builder on its own: `tools/installer/test_builder.c`. Tests without a window:
 `installer.exe --game G --dest D [--no-shortcuts] --auto --hidden` (exit code 0 = fine), `--copy-only`,
 `--screenshot window.bmp`; `SMRPG_INSTALLER_SHORTCUTS=<folder>` leaves the shortcuts there.
@@ -112,6 +120,31 @@ don't share them.
 
 You can also put them there by hand: any PNG in `textures/` whose name starts with the 16-digit hash of its dump, with the
 same proportions and at least the same size.
+
+## Mods
+
+Mods that change the game's files (its RomFS: models, textures, text, sounds) work as they do on emulators. Put each
+one in a folder of its own inside `mods\`, in the game's folder, next to `smrpg-recomp.exe` (if you moved the data
+folder on the start screen, its own `mods\` works too):
+
+```
+mods\
+  My Mod\romfs\...                                       the mod's romfs folder
+  Another Mod\0100BC0018138000\romfs\...                  as it comes for emulators: that works too
+  _Off For Now\romfs\...                                  a name that starts with _ : off
+```
+
+- The game reads them when it starts: a file of the game with the same path is replaced by the mod's, and one the game
+  doesn't have is added. Nothing is copied and your copy of the game is never changed: deleting the mod's folder undoes
+  it.
+- They go in alphabetical order: when two mods change the same file, the first one's is used. `lasrecomp.log` says what
+  each one did (its `[mods]` lines).
+- The mod's `romfs` folder is looked for up to three folders down (`<mod>\romfs`, `<mod>\0100BC0018138000\romfs`,
+  `<mod>\atmosphere\contents\0100BC0018138000\romfs`); a folder named for another game's title ID is skipped.
+- Only mods of the game's files: mods that patch the game's program (`exefs`, cheats) don't apply to the recompiled
+  code. The port plays version 1.0.0 of the game: a mod that needs a later update of it may not match.
+- Mods for the game: [GameBanana](https://gamebanana.com/games/18647). RecompLauncher can't install this kind of mod by
+  itself yet: put them in `mods\` by hand.
 
 ## What is done
 

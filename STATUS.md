@@ -225,6 +225,10 @@ test it and what is known about the game.
   logic's steps (generator patches, tools/patches.py
   SMRPG_PATCHES; hle/battle_rate.c and tools/game_overrides.c ov_battle_gate). The installer's Python is MSYS2's 3.14
   (tools/installer/python_packages.txt): no Microsoft runtime, every part of the installer with its source code.
+- **0.58.0-beta:** mods of the game's files: each `mods\<mod>\...\romfs` laid over the RomFS image when the game opens
+  its data (runtime/romfs_build.c romfs_layout_mods, services/fs.c; movies too, hle/movie.c). RecompLauncher's download
+  is a portable zip of the program; its setup step is `smrpg-recomp.exe --prepare` (platform/windows.c plat_prepare),
+  which runs `builder\prepare.exe`, the installer without its payload, in place (`--in-place`).
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

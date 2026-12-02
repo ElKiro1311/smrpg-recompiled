@@ -149,12 +149,12 @@ REL=https://github.com/ElKiro1311/smrpg-recompiled/releases/tag/${APP_VER:?APP_V
     echo "$t"
     echo "$t" | sed 's/./=/g'
     echo "The installer is distributed under the GPL 2, as Unicorn is loaded into its process (README-LICENSES.txt): the"
-    echo "complete source code of everything that runs in that process (the .exe and builder\\) goes with it, and so does"
-    echo "that of the LGPL/GPL libraries next to smrpg-recomp.exe."
+    echo "complete source code of everything that runs in that process (the .exe, also as builder\\prepare.exe, and"
+    echo "builder\\) goes with it, and so does that of the LGPL/GPL libraries next to smrpg-recomp.exe."
     echo
     echo "In this folder (sources\\):"
-    echo "  installer-source.zip   the installer and its builder (builder.dll), with the Makefile and the scripts that"
-    echo "                         build them (the code of the whole port is the release's \"Source code\")"
+    echo "  installer-source.zip   the installer (builder\\prepare.exe too) and its builder (builder.dll), with the Makefile"
+    echo "                         and the scripts that build them (the code of the whole port is the release's \"Source code\")"
     echo "  mingw-w64-unicorn-2.1.4-5.src.tar.zst     Unicorn 2.1.4 (libunicorn.dll and its Python bindings)"
     echo "  mingw-w64-capstone-5.0.9-1.src.tar.zst    Capstone 5.0.9 (libcapstone.dll and its Python bindings)"
     echo "  mingw-w64-python-lz4-4.4.5-3.src.tar.zst  lz4 4.4.5 (the Python bindings, with the LZ4 library)"

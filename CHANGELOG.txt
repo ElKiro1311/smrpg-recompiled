@@ -11,6 +11,51 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.58.0-beta (2026-12-02) - Mods of the game's files (RomFS); RecompLauncher installs the program from a portable zip
+  1. Mods: each folder in mods\ (next to smrpg-recomp.exe; also in the data folder, when it was moved on the start
+     screen) with a mod's romfs folder in it is laid over the game's files when the game opens its data
+     (runtime/romfs_build.c romfs_layout_mods, runtime/services/fs.c). A file with the same path - letters compared
+     without case, as Windows does - is served from the mod, at its own size; one the game doesn't have is added, and
+     so is a whole folder. Nothing is copied and the player's copy is never changed. The layouts mods come in for
+     emulators work as they are: <mod>\romfs, <mod>\0100BC0018138000\romfs and
+     <mod>\atmosphere\contents\0100BC0018138000\romfs (the first romfs folder up to three folders down, never under
+     another game's title ID). In alphabetical order, the first mod keeps a file two of them change; a folder whose
+     name starts with "_" is off. lasrecomp.log has a [mods] line for each one (the game's files it replaces, the ones
+     it adds). Movies, which FFmpeg opens from the disk, come from a mod too when one replaces them (hle/movie.c,
+     through the image's own tables: romfs_layout_host). Tested with a game tree and two mods (replaced, added, a file
+     against a folder of the same name, letters in another case, the hash lookups the game makes, each mod's counts);
+     without mods the image is byte for byte the one 0.57.0 served (header, tables and file list compared on the full
+     RomFS, 1,935 files), and each of those 1,935 paths finds its own file through the tables. Mods that patch the
+     game's program (exefs) don't apply to recompiled code. GUIDE.md: Mods.
+     The check of the player's copy (the crash dialog's "incomplete" and "damaged or changed") looks at the player's
+     own files, never a mod's: a mod's file counts as the game's file it stands in for, at that file's size, and one it
+     adds isn't counted (RomfsLayoutFile.mod and game_size, found through the image's tables: romfs_layout_find). With
+     mods on, a crash the dialog can't explain otherwise says to start the game without them first
+     (runtime/crash_explain.c). Tested in the game, hidden and muted: the title screen's movie played from a mod's copy
+     (held open in mods\ while it plays), the [mods] lines, a mod that is off, one for another game and one without a
+     romfs folder left out, and nothing said against the copy.
+  2. RecompLauncher's download is now a portable zip, not the installer (the launcher runs no installers):
+     recomplauncher.json and the program's folder as game\, as the installer leaves it. Its setup step is the program
+     itself, "game\smrpg-recomp.exe --prepare --game=<the extracted copy>" (runtime/platform/windows.c plat_prepare,
+     before anything of the game starts): it runs builder\prepare.exe - the installer without the program inside it -
+     windowless on its own folder, which only checks the copy, puts it in extracted\ and builds the game code
+     (--in-place), with the same "progress" lines on the launcher's pipe, in a job object so that the launcher's Cancel
+     stops the build too. The same version already built in that folder for this PC's processor (x86-64, -v2 or -v3)
+     says "progress 1 Already built" and ends (extracted\.builder\prepared.txt: removed before anything is written,
+     written once the build has finished). An installation made by the launcher from an earlier release updates in
+     place: the launcher takes away the old SMRPG-Recomp-Setup.exe and the zip's files replace the program where the
+     installer had put it. Run by hand, builder\prepare.exe opens the installer's window for its own folder. Tested as
+     the launcher runs it: a new folder from the zip (the copy linked, the game code built in 17 minutes with 4
+     threads, its "done" files there), Cancel in the middle of a build (no helper left running, no stamp; the next run
+     builds it all), an update over an installation from 0.57.0 (the game code reused: 4 seconds) and the step run
+     again ("Already built" at once).
+  3. recomplauncher.json is at the top of the repository (where recomplauncher.com looks for it, and where `make
+     installer` takes it from), and its check of the copy has the game's title ID (0100BC0018138000) next to the
+     build ID, for the launcher's copy checks.
+  4. The installer is still attached to every release for everyone else, used as before; it now installs
+     builder\prepare.exe too.
+  Updating doesn't build the game code again: the generator and the generated code are 0.57.0's.
+
 0.57.0-beta (2026-12-02) - "Battles above 60 FPS" (experimental) with its own FPS limit; FPS limits of 90 and 150; the
 installer's Python, all of it with source code
   1. A new setting, Video > "Battles above 60 FPS" (off by default: battles at 60, as in 0.56.2): battles at the FPS

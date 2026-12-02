@@ -28,6 +28,8 @@ typedef struct {
     uint64_t size, data_off;
     uint32_t off;  // entry offset in the file table
     Dir *parent;
+    int mod;             // (romfs_layout_mods) the mod it comes from, or -1: the game's own
+    uint64_t game_size;  // the game's own file's size (a mod's file in its place keeps it), or ROMFS_ADDED
 } File;
 struct Dir {
     char *name, *path;
@@ -64,7 +66,8 @@ static Dir *scan(const char *path, const char *name, Dir *parent, int depth) {
             dir->dirs[dir->ndirs++] = c;
         } else if (S_ISREG(st.st_mode)) {
             File *f = calloc(1, sizeof *f);
-            f->name = strdup(e->d_name), f->path = p, f->size = (uint64_t)st.st_size, f->parent = dir;
+            f->name = strdup(e->d_name), f->path = p, f->size = (uint64_t)st.st_size, f->parent = dir, f->mod = -1;
+            f->game_size = f->size;
             if (dir->nfiles == cf) dir->files = realloc(dir->files, sizeof *dir->files * (cf = cf ? cf * 2 : 16));
             dir->files[dir->nfiles++] = f;
         } else {
@@ -79,8 +82,9 @@ static Dir *scan(const char *path, const char *name, Dir *parent, int depth) {
 
 static void free_tree(Dir *d) {
     if (!d) return;
-    for (int i = 0; i < d->ndirs; i++) free_tree(d->dirs[i]);
-    for (int i = 0; i < d->nfiles; i++) free(d->files[i]->name), free(d->files[i]->path), free(d->files[i]);
+    for (int i = 0; i < d->ndirs; i++) free_tree(d->dirs[i]);  // (NULL: moved into another tree)
+    for (int i = 0; i < d->nfiles; i++)
+        if (d->files[i]) free(d->files[i]->name), free(d->files[i]->path), free(d->files[i]);
     free(d->dirs), free(d->files), free(d->name), free(d->path), free(d);
 }
 
@@ -129,7 +133,84 @@ uint64_t romfs_dir_bytes(const char *dir) {
     return n;
 }
 
+// ------------------------------------------------------------------ mods laid over the game's files
+static bool name_eq(const char *a, const char *b) {  // (ASCII letters without case: how a PC's file system matches)
+    for (; *a && *b; a++, b++) {
+        unsigned char x = (unsigned char)*a, y = (unsigned char)*b;
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (y >= 'A' && y <= 'Z') y += 32;
+        if (x != y) return false;
+    }
+    return *a == *b;
+}
+static File *find_file(Dir *d, const char *name) {
+    for (int i = 0; i < d->nfiles; i++) if (name_eq(d->files[i]->name, name)) return d->files[i];
+    return NULL;
+}
+static Dir *find_dir(Dir *d, const char *name) {
+    for (int i = 0; i < d->ndirs; i++) if (name_eq(d->dirs[i]->name, name)) return d->dirs[i];
+    return NULL;
+}
+static void push_file(Dir *d, File *f) {
+    d->files = realloc(d->files, sizeof *d->files * (d->nfiles + 1));
+    d->files[d->nfiles++] = f;
+}
+static void push_dir(Dir *d, Dir *c) {
+    d->dirs = realloc(d->dirs, sizeof *d->dirs * (d->ndirs + 1));
+    d->dirs[d->ndirs++] = c;
+}
+static int mark_mod(Dir *d, int m) {  // a folder only the mod has: all of its files are the mod's (how many)
+    int n = d->nfiles;
+    for (int i = 0; i < d->nfiles; i++) d->files[i]->mod = m, d->files[i]->game_size = ROMFS_ADDED;
+    for (int i = 0; i < d->ndirs; i++) n += mark_mod(d->dirs[i], m);
+    return n;
+}
+// The mod's folder `mod` over the game's `base` (the same folder in both trees). What moves into base is taken out of
+// the mod's tree (its entry becomes NULL), so each tree frees only what it still holds.
+static void over_dir(Dir *base, Dir *mod, int m, RomfsModStats *st) {
+    bool new_files = false, new_dirs = false;
+    for (int i = 0; i < mod->nfiles; i++) {
+        File *mf = mod->files[i], *bf = find_file(base, mf->name);
+        if (bf) {
+            if (bf->mod >= 0) { st->kept++; continue; }  // (an earlier mod has it: the first one wins)
+            free(bf->path);
+            bf->path = mf->path, mf->path = NULL;
+            bf->size = mf->size, bf->mod = m;  // (game_size stays the game's file's)
+            st->replaced++;
+        } else if (find_dir(base, mf->name)) {
+            st->kept++;  // (the game has a folder with that name)
+        } else {
+            mf->parent = base, mf->mod = m, mf->game_size = ROMFS_ADDED;
+            push_file(base, mf);
+            mod->files[i] = NULL;
+            new_files = true;
+            st->added++;
+        }
+    }
+    for (int i = 0; i < mod->ndirs; i++) {
+        Dir *md = mod->dirs[i], *bd = find_dir(base, md->name);
+        if (bd) {
+            over_dir(bd, md, m, st);
+        } else if (find_file(base, md->name)) {
+            st->kept += mark_mod(md, m);  // (the game has a file with that name)
+        } else {
+            md->parent = base;
+            st->added += mark_mod(md, m);
+            push_dir(base, md);
+            mod->dirs[i] = NULL;
+            new_dirs = true;
+        }
+    }
+    if (new_files) qsort(base->files, base->nfiles, sizeof *base->files, by_name_file);
+    if (new_dirs) qsort(base->dirs, base->ndirs, sizeof *base->dirs, by_name_dir);
+}
+
 bool romfs_layout(const char *dir, RomfsLayout *out, char *why, size_t why_size) {
+    return romfs_layout_mods(dir, NULL, 0, NULL, out, why, why_size);
+}
+
+bool romfs_layout_mods(const char *dir, const char *const *mods, int nmods, RomfsModStats *stats, RomfsLayout *out,
+                       char *why, size_t why_size) {
     #define FAIL(...) do { if (why) snprintf(why, why_size, __VA_ARGS__); goto fail; } while (0)
     bool ok = false;
     uint8_t *dtab = NULL, *ftab = NULL;
@@ -138,6 +219,16 @@ bool romfs_layout(const char *dir, RomfsLayout *out, char *why, size_t why_size)
     memset(out, 0, sizeof *out);
     Dir *root = scan(dir, "", NULL, 0);
     if (!root) FAIL("can't read %s", dir);
+    for (int m = 0; m < nmods; m++) {
+        RomfsModStats st = {0};
+        Dir *t = scan(mods[m], "", NULL, 0);
+        if (t) {
+            st.read = true;
+            over_dir(root, t, m, &st);
+            free_tree(t);
+        }
+        if (stats) stats[m] = st;
+    }
     // table order: root, then each directory's subdirectories as flatten() lists them; files likewise
     if (l.nd == l.cd) l.dirs = realloc(l.dirs, sizeof *l.dirs * (l.cd = 64));
     l.dirs[l.nd++] = root;
@@ -212,14 +303,74 @@ bool romfs_layout(const char *dir, RomfsLayout *out, char *why, size_t why_size)
     out->size = fmeta_off + fsize;
     out->files = malloc(sizeof *out->files * l.nf);
     out->nfiles = l.nf;
-    for (int i = 0; i < l.nf; i++)  // (in data order: sorted by start)
-        out->files[i] = (RomfsLayoutFile){ROMFS_DATA_START + l.files[i]->data_off, l.files[i]->size, strdup(l.files[i]->path)};
+    for (int i = 0; i < l.nf; i++) {  // (in data order: sorted by start)
+        const File *f = l.files[i];
+        out->files[i] = (RomfsLayoutFile){ROMFS_DATA_START + f->data_off, f->size, strdup(f->path), f->off, f->mod,
+                                          f->game_size};
+    }
     ok = true;
 fail:
     free(dtab), free(ftab), free(dbuckets), free(fbuckets), free(l.dirs), free(l.files);
     free_tree(root);
     return ok;
     #undef FAIL
+}
+
+static uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+static uint64_t get64(const uint8_t *p) { return get32(p) | (uint64_t)get32(p + 4) << 32; }
+
+const RomfsLayoutFile *romfs_layout_find(const RomfsLayout *l, const char *rel) {
+    if (!l->tables || !l->nfiles || !rel) return NULL;
+    uint64_t hv[10];
+    memcpy(hv, l->header, sizeof hv);
+    if (hv[1] < l->tables_off || hv[7] + hv[8] > l->tables_off + l->tables_size) return NULL;
+    const uint8_t *dh = l->tables + (hv[1] - l->tables_off), *dm = l->tables + (hv[3] - l->tables_off);
+    const uint8_t *fh = l->tables + (hv[5] - l->tables_off), *fm = l->tables + (hv[7] - l->tables_off);
+    uint32_t nbd = (uint32_t)(hv[2] / 4), nbf = (uint32_t)(hv[6] / 4), cur = 0;  // (0: the root's entry)
+    if (!nbd || !nbf) return NULL;
+    const char *p = rel;
+    for (;;) {
+        while (*p == '/') p++;
+        const char *slash = strchr(p, '/');
+        size_t n = slash ? (size_t)(slash - p) : strlen(p);
+        char name[768];
+        if (!n || n >= sizeof name) return NULL;
+        memcpy(name, p, n), name[n] = 0;
+        if (slash) {  // a folder: the dir table's chain for its hash
+            uint32_t b = get32(dh + 4 * (name_hash(cur, name) % nbd));
+            while (b != EMPTY && b + 0x18 <= hv[4]) {
+                const uint8_t *e = dm + b;
+                if (get32(e) == cur && get32(e + 20) == n && b + 0x18 + n <= hv[4] && !memcmp(e + 0x18, name, n)) break;
+                b = get32(e + 16);
+            }
+            if (b == EMPTY || b + 0x18 > hv[4]) return NULL;
+            cur = b, p = slash + 1;
+            continue;
+        }
+        uint32_t b = get32(fh + 4 * (name_hash(cur, name) % nbf));
+        while (b != EMPTY && b + 0x20 <= hv[8]) {
+            const uint8_t *e = fm + b;
+            if (get32(e) == cur && get32(e + 28) == n && b + 0x20 + n <= hv[8] && !memcmp(e + 0x20, name, n)) {
+                uint64_t start = ROMFS_DATA_START + get64(e + 8);
+                int lo = 0, hi = l->nfiles;  // (files sorted by start; an empty file shares its start with the next one)
+                while (lo < hi) {
+                    int mid = (lo + hi) / 2;
+                    if (l->files[mid].start < start) lo = mid + 1;
+                    else hi = mid;
+                }
+                for (int i = lo; i < l->nfiles && l->files[i].start == start; i++)
+                    if (l->files[i].entry == b) return &l->files[i];
+                return NULL;
+            }
+            b = get32(e + 24);
+        }
+        return NULL;
+    }
+}
+
+const char *romfs_layout_host(const RomfsLayout *l, const char *rel) {
+    const RomfsLayoutFile *f = romfs_layout_find(l, rel);
+    return f ? f->path : NULL;
 }
 
 void romfs_layout_free(RomfsLayout *l) {

@@ -11,13 +11,22 @@ Qué hay en esta carpeta
   extracted\       los archivos de tu copia del juego y el código del juego construido en tu PC (lasgame.dll)
   save\            tus partidas            larecomp.ini   tus ajustes          cache\   los shaders ya preparados
   builder\, gamelib-src\: con lo que el instalador construye el código del juego en tu PC, dentro de su propio
-                   proceso (el generador en un Python incluido, y clang y lld): no hace falta instalar nada más
+                   proceso (el generador en un Python incluido, y clang y lld): no hace falta instalar nada más.
+                   builder\prepare.exe es el instalador sin el programa dentro: vuelve a construir el código del
+                   juego en esta carpeta (RecompLauncher lo ejecuta con smrpg-recomp.exe --prepare)
+  mods\           los mods de los archivos del juego, si añades alguno (abajo)
   licenses\        las licencias de lo que acompaña al programa
 
 Actualizar
   Cierra el juego, ejecuta el instalador nuevo y elige esta misma carpeta como instalación y también como copia del
   juego (vale la que ya tiene: extracted\). Tus partidas y tus ajustes se quedan, y solo se vuelve a compilar lo que
   haya cambiado.
+
+Mods
+  Mods de los archivos del juego (RomFS), tal como vienen para emuladores: cada uno en su propia carpeta dentro de
+  mods\, con la carpeta romfs del mod dentro (mods\<mod>\romfs\... o mods\<mod>\0100BC0018138000\romfs\...). El juego
+  los lee al arrancar, sin copiar ni cambiar tu copia del juego; una carpeta cuyo nombre empieza por _ queda apagada, y
+  lasrecomp.log dice qué cambió cada uno.
 
 Desinstalar
   Copia antes save\ si quieres guardar tus partidas. Después borra esta carpeta y los accesos directos.

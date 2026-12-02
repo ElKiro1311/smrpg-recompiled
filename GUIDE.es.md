@@ -45,6 +45,14 @@ Para construir el instalador (desde MSYS2 UCRT64, después de `tools/setup_windo
   de la propia compilación) y descarga y comprueba los paquetes de MSYS2 del Python que va en el instalador (3.14, con
   Capstone, Unicorn y lz4: `tools/installer/python_packages.txt`).
 
+Lo que descarga RecompLauncher es, en cambio, un zip portátil (`SMRPG-Recomp-<versión>-Windows-x64.zip`):
+`recomplauncher.json` y el programa tal como lo deja el instalador, en `game\`, con `builder\prepare.exe` (el instalador
+sin el programa dentro). Su paso de preparación es el propio programa: `game\smrpg-recomp.exe --prepare --game=<tu copia
+extraída>` hace los pasos 1 y 3 en su propia carpeta, sin ventana, y escribe su avance en líneas
+`progress <0..1> <texto>` (sin `--game`, con la copia que ya está en `extracted\`; si esta versión ya lo construyó para
+el procesador de ese PC, solo lo dice). Abierto a mano, `builder\prepare.exe` muestra la ventana del instalador para esa
+carpeta.
+
 Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin ventana:
 `installer.exe --game J --dest D [--no-shortcuts] --auto --hidden` (código 0 = bien), `--copy-only`,
 `--screenshot ventana.bmp`; `SMRPG_INSTALLER_SHORTCUTS=<carpeta>` deja ahí los accesos directos.
@@ -112,6 +120,30 @@ no las compartas.
 También se pueden poner a mano: cualquier PNG en `textures/` cuyo nombre empiece por la huella de 16 cifras de su
 volcado, con las mismas proporciones y al menos el mismo tamaño. (Las carpetas `texturas/` y `texturas-volcadas/` de las
 versiones anteriores siguen valiendo.)
+
+## Mods
+
+Los mods que cambian los archivos del juego (su RomFS: modelos, texturas, textos, sonidos) funcionan como en los
+emuladores. Pon cada uno en su propia carpeta dentro de `mods\`, en la carpeta del juego, junto a `smrpg-recomp.exe` (si
+cambiaste la carpeta de datos en la pantalla de inicio, también vale su propia `mods\`):
+
+```
+mods\
+  Mi Mod\romfs\...                                        la carpeta romfs del mod
+  Otro Mod\0100BC0018138000\romfs\...                     como viene para emuladores: también vale
+  _Apagado\romfs\...                                      un nombre que empieza por _ : apagado
+```
+
+- El juego los lee al arrancar: un archivo del juego con la misma ruta se sustituye por el del mod, y uno que el juego no
+  tiene se añade. No se copia nada y tu copia del juego no se toca: borrar la carpeta del mod lo deshace.
+- Van por orden alfabético: si dos mods cambian el mismo archivo, se usa el del primero. `lasrecomp.log` dice qué hizo
+  cada uno (sus líneas `[mods]`).
+- La carpeta `romfs` del mod se busca hasta tres carpetas más abajo (`<mod>\romfs`, `<mod>\0100BC0018138000\romfs`,
+  `<mod>\atmosphere\contents\0100BC0018138000\romfs`); una carpeta con el ID de título de otro juego se salta.
+- Solo mods de los archivos del juego: los que parchean el programa del juego (`exefs`, trucos) no sirven para el código
+  recompilado. El port es la versión 1.0.0 del juego: un mod que necesite una actualización posterior puede no cuadrar.
+- Mods del juego: [GameBanana](https://gamebanana.com/games/18647). RecompLauncher todavía no instala este tipo de mods por
+  sí solo: ponlos a mano en `mods\`.
 
 ## Qué hay hecho
 
