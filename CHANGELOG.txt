@@ -34,6 +34,12 @@ installer's Python, all of it with source code
      a step (true, with Current null: Unity resumes it on the next frame), and the menus' press latch looks at every
      frame from the pacing (the command menus are called from a flow). Measured again: rounds of 6.00 s at 60 and at
      180, each turn on the same logic step of its round (+256 and +104), the battle in 1300 and 1323 steps.
+     And after a second test at 180 (the attacks still felt slow): inside each logic step the game's code now reads
+     1/60 s as Unity's frame time, the console's frame (tools/game_overrides.c time_icall). It read the drawn frame's
+     time, 5.6 ms at 180 FPS: BattleCharacterAnimator.update counts the blend between two motions down by deltaTime x 60
+     on each step, so every blend (into an attack, back to idle) took three times as long. Measured in the same battle
+     (LARECOMP_DT_SITES): steps with a blend under way, 13.5 % of the battle at 60, 28.5 % at 180 before, 12 % now; the
+     four reads inside a step, 16.667 ms at 180 as at 60.
   2. Video > "Battle FPS limit" (only with "Battles above 60 FPS" on): 120 (the default), 180 or 240, multiples of 60 so
      that every logic step lasts the same number of drawn frames, whatever the FPS limit is (larecomp.ini:
      battle_fps_limit). And the FPS limit has 90 and 150 again (30, 60, 90, 120, 150, 180, 240: 150 suits a 144 Hz

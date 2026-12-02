@@ -778,6 +778,12 @@ static void ip_apply(Cpu *c, uint64_t inst) {
     }
 }
 
+// (since 0.57.0's tests) While a paced step runs, the game's code reads 1/60 s as Unity's frame time: the logic steps
+// count it as the console's frame. BattleCharacterAnimator.update (main 0x7001e320b0) counts its motions' blend down
+// by deltaTime x 60 on each step (_blend_count, +0x50), and internal_set_animator_speed (main 0x7001e32420) compares
+// it with its threshold: at 180 FPS a step read 5.6 ms, a third of the console's frame, and every blend between
+// motions (into an attack, back to idle) took three times as long (LARECOMP_DT_SITES measured it: 5.578 ms in a step).
+int g_in_step;  // inside a paced update_common step (the frame time it reads: time_icall)
 void f_7001cd9250(Cpu *c) {
     uint64_t inst = 0, s = rt_battle_statics();
     if (s) inst = LD64(s + 0x10);
@@ -801,7 +807,9 @@ void f_7001cd9250(Cpu *c) {
             rt_battle_step_view(k, npad, &b_set, &p_set);
             ST64(npad + 8, b_set), ST64(npad + 0x28, p_set);
             rt_battle_step_note();
+            g_in_step = 1;
             c->x[0] = inst, c->x[30] = 0x7001cd92fcull, f_7001cd9360(c);
+            g_in_step = 0;
         }
         ST64(npad + 8, ob), ST64(npad + 0x28, op);
     }
@@ -1248,9 +1256,44 @@ void ov_battle_gate_done(Cpu *c, int site, int ran) {
 }
 
 // main 0x70017a4780 = UnityEngine.Time.get_deltaTime and main 0x70017a4800 = get_unscaledDeltaTime: as the game's (the
-// engine's function, found by name once and kept at 0x7003cb4140 / 0x7003cb4150), times g_frame_time_scale while a
-// gated menu update runs (only the game's code sees it: the engine reads its own value).
+// engine's function, found by name once and kept at 0x7003cb4140 / 0x7003cb4150); 1/60 s inside a paced battle step
+// (g_in_step), and times g_frame_time_scale while a gated menu update runs (only the game's code sees it: the engine
+// reads its own value).
 void f_70000c40f0(Cpu *c);  // (il2cpp: an internal call by name)
+// LARECOMP_DT_SITES=1 (tests): in a battle, who reads Unity's frame time (the call's return address), how often, inside
+// a paced logic step or not, and the average value; a line per site every 10 s.
+extern int g_in_step;
+static void dt_site_note(uint64_t site, int unscaled, float v) {
+    static int on = -1;
+    static struct { uint64_t site; int un, step; uint64_t n; double sum; } t[256];
+    static int nt;
+    static uint64_t t0;
+    if (on < 0) on = getenv("LARECOMP_DT_SITES") && atoi(getenv("LARECOMP_DT_SITES")) != 0;
+    if (!on) return;
+    uint64_t s = rt_battle_statics();
+    if (!s || !LD64(s + 0x10)) return;
+    int st = g_in_step, i;
+    for (i = 0; i < nt; i++)
+        if (t[i].site == site && t[i].un == unscaled && t[i].step == st) break;
+    if (i == nt && nt < 256) t[nt].site = site, t[nt].un = unscaled, t[nt].step = st, t[nt].n = 0, t[nt].sum = 0, nt++;
+    if (i < nt) t[i].n++, t[i].sum += v;
+    uint64_t now = plat_now_ns();
+    if (!t0) t0 = now;
+    if (now - t0 >= 10000000000ull) {
+        for (int j = 0; j < nt; j++)
+            fprintf(stderr, "[dtsite] %#llx %s %s: %llu calls in %.1f s, %.3f ms average\n",
+                    (unsigned long long)t[j].site, t[j].un ? "unscaled" : "deltaTime",
+                    t[j].step ? "in a step" : "per frame", (unsigned long long)t[j].n, (now - t0) / 1e9,
+                    t[j].n ? t[j].sum * 1000 / t[j].n : 0.0);
+        nt = 0, t0 = now;
+    }
+}
+// LARECOMP_STEP_DT=0 (tests): the steps read Unity's frame time as it is (as before), for comparison
+static int step_dt_on(void) {
+    static int on = -1;
+    if (on < 0) on = !getenv("LARECOMP_STEP_DT") || atoi(getenv("LARECOMP_STEP_DT")) != 0;
+    return on;
+}
 static void time_icall(Cpu *c, uint64_t cache, uint64_t name, uint64_t ra) {
     uint64_t fn = LD64(cache);
     if (!fn) {
@@ -1261,9 +1304,12 @@ static void time_icall(Cpu *c, uint64_t cache, uint64_t name, uint64_t ra) {
         ST64(cache, fn);
         c->x[30] = ret;
     }
+    uint64_t site = c->x[30];
     c->pc = fn;
     rt_dispatch(c);
-    if (g_frame_time_scale > 0) set_sreg(c, 0, sreg(c, 0) * g_frame_time_scale);
+    if (g_in_step && step_dt_on()) set_sreg(c, 0, 1.0f / 60.0f);  // (a paced logic step: the console's frame)
+    else if (g_frame_time_scale > 0) set_sreg(c, 0, sreg(c, 0) * g_frame_time_scale);
+    dt_site_note(site, cache == 0x7003cb4150ull, sreg(c, 0));
 }
 void f_70017a4780(Cpu *c) { time_icall(c, 0x7003cb4140ull, 0x700299104aull, 0x70017a47b0ull); }
 void f_70017a4800(Cpu *c) { time_icall(c, 0x7003cb4150ull, 0x70029fb8b5ull, 0x70017a4830ull); }
