@@ -11,7 +11,7 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
-0.57.0-beta (2026-12-01) - "Battles above 60 FPS" (experimental) with its own FPS limit; FPS limits of 90 and 150; the
+0.57.0-beta (2026-12-02) - "Battles above 60 FPS" (experimental) with its own FPS limit; FPS limits of 90 and 150; the
 installer's Python, all of it with source code
   1. A new setting, Video > "Battles above 60 FPS" (off by default: battles at 60, as in 0.56.2): battles at the FPS
      limit again, their logic at the console's 60 steps a second and what it moves drawn between steps (as 0.55.0
