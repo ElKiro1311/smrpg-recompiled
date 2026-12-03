@@ -1979,13 +1979,16 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
 #endif
     if (!g_open.load() && update_notice_wants_menu()) set_open(true);  // (SMRPG: a newer release, its notice)
     bool open = g_open.load();
-    bool inv = !open && inventory_overlay_wanted();
-    bool trk = !open && tracker_overlay_wanted();
-    bool trkd = !open && tracker_dungeon_wanted();
-    bool chaos = !open && chaos_overlay_wanted();
+    // (SMRPG: these layers are Link's Awakening's - its inventory, tracker, dungeon map, run timer, pickup cards - and
+    // asking whether they're wanted read its addresses every frame: not in SMRPG)
+    bool las = g_game_las;
+    bool inv = las && !open && inventory_overlay_wanted();
+    bool trk = las && !open && tracker_overlay_wanted();
+    bool trkd = las && !open && tracker_dungeon_wanted();
+    bool chaos = las && !open && chaos_overlay_wanted();
     bool kbd = g_kbd.load() == 1;
-    bool race = race_overlay_wanted();  // (run timer, race seed hash: race_overlay.mm)
-    bool flyin = pickup_flyin_wanted() && !open;  // (a silent pickup's card)
+    bool race = las && race_overlay_wanted();  // (run timer, race seed hash: race_overlay.mm)
+    bool flyin = las && pickup_flyin_wanted() && !open;  // (a silent pickup's card)
     if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin)) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         g_ov_same = 0;  // (shown again: built afresh first)

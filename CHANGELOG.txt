@@ -11,6 +11,30 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.59.2-beta (2026-12-03) - Link's Awakening's leftovers stop running in SMRPG
+  1. The runtime (LASRecomp, made for The Legend of Zelda: Link's Awakening) still ran Link's Awakening's features in
+     SMRPG: about twenty checks on the game thread every frame (warps, mini-bosses, the Hint Sheet, softlock rescues,
+     door jumps, pots, souls, the Triforce hunt, flags, enemy stairs, keysanity, silent pickups, chambers, digs,
+     shells, the run timer, companions: runtime/hle/input.c, warp.c), the pause-menu input of its companions and map
+     tracker, its overlays' "wanted?" checks in the menu layer (inventory, tracker, dungeon map, run timer, pickup
+     cards: runtime/ui/menu.mm), its blur removal (qol.c) and its widening's look at every draw (vulkan/exec.c). Nearly
+     all stopped at once (no randomizer seed, no hook of theirs in SMRPG's code), but two read Link's Awakening's
+     addresses every frame, where SMRPG keeps something else: the softlock rescue (the player status pointer) and the
+     companion card (a byte of LA's save). Unlike 0.59.0's pacer crash nothing used them as a pointer, so nothing broke;
+     none of it runs now (g_game_las, false in SMRPG), as the pacer's 30 fps hold doesn't since 0.59.0.
+     The rest was checked as well: the generator applies only SMRPG's patches and none of Link's Awakening's hooks
+     (tools/gen.py: SMRPG_PATCHES, HOOKS empty); the widening, the texture patches, the enemy colours, the randomizer,
+     the save editor, the start screen and its release check, and the shader list were already off in SMRPG or find
+     nothing of theirs in it.
+  2. The controller read asked the environment for a test switch (LARECOMP_WATCH_PAD) on every frame, and the renderer
+     for its debug switches on every compute dispatch that uses the guest-memory map, every clear and every frame with
+     frame generation (getenv scans the whole environment under a lock): each is read once now.
+  Measured on the intro (a new game: the opening, Mario's pad, the Bowser's Keep battle; 1440p, 60 fps), three runs of
+  each build, alternated: the render thread took 1.20 ms of CPU per frame in all three runs of this version, against
+  1.22-1.28 ms before (about 4% less); the game thread, the same (0.97-0.98 ms). Too little to notice in play: what
+  matters is that Link's Awakening's code no longer reads SMRPG's memory.
+  Updating doesn't build the game code again: only the program changes.
+
 0.59.1-beta (2026-12-03) - The update notice keeps the player's shortcuts as they are
   1. "Update now" started the installer with --auto alone, which makes the desktop and Start menu shortcuts again: a
      player who had removed them got them back with every update, and a portable copy got shortcuts it never had. It

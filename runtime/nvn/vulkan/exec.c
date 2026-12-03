@@ -30,6 +30,9 @@
 #include "vk_fg.h"
 #include "vk_fsr.h"
 #include "vk_sl.h"
+// getenv once per call site (as hle.h's ENV): getenv scans the environment under a lock, and some of these are
+// asked for every dispatch, clear or frame
+#define ENV_ONCE(name) ({ static const char *env_once_v; static int env_once_i; if (!env_once_i) { env_once_v = getenv(name); env_once_i = 1; } env_once_v; })
 
 static uint64_t stat_draws, stat_skipped, stat_passes, stat_dispatches, stat_wait_ns, stat_flushes, stat_feedback_copies;
 // (the guest heap for shaders in chunks: with the heap import below)
@@ -1616,7 +1619,7 @@ static bool fsr_camera_scan(uint32_t vmask, uint32_t fmask) {  // (the draw's co
                 (unsigned long long)by[0], (unsigned long long)by[1], (unsigned long long)by[2], (unsigned long long)by[3]);
     }
     static int told;
-    if (told++ < 4 || getenv("LARECOMP_FG_LOGCAM"))
+    if (told++ < 4 || ENV_ONCE("LARECOMP_FG_LOGCAM"))
         LOG("[fg] camera (%s c%d +%u, %s, %d candidates: %s): position %.2f %.2f %.2f, forward %.3f %.3f %.3f, up "
             "%.3f %.3f %.3f, vertical field of view %.1f degrees, planes %.3f .. %.1f\n",
             w[where[pick]].stage ? "fs" : "vs", w[where[pick]].slot + 3, w[where[pick]].off, col[pick] ? "by columns" : "by rows",
@@ -5200,9 +5203,10 @@ static void gfast_prepare(VkCommandBuffer cb) {
     if (!m) return;
     if (!++gfast_stamp) gfast_stamp = 1;
     gmap_tab[GMAP_MAX * 4 + 1] = gfast_stamp;
-    if (getenv("LARECOMP_LOG_GFAST")) {  // (debug) =<shader code address hex>: that shader's first tables
+    const char *log_gfast = ENV_ONCE("LARECOMP_LOG_GFAST");
+    if (log_gfast) {  // (debug) =<shader code address hex>: that shader's first tables
         static int nlog;
-        if (st.program->stages[5].code_addr == strtoull(getenv("LARECOMP_LOG_GFAST"), NULL, 16) && nlog++ < 40) {
+        if (st.program->stages[5].code_addr == strtoull(log_gfast, NULL, 16) && nlog++ < 40) {
             LOG("[gfast] cs %llx: %d ranges, %llu KB:", (unsigned long long)st.program->stages[5].code_addr, m, (unsigned long long)(off >> 10));
             for (int i = 0; i < m; i++) LOG(" %llx+%llx", (unsigned long long)(r[i].lo + HEAP_BASE), (unsigned long long)(r[i].hi - r[i].lo));
             LOG("\n");
@@ -6123,7 +6127,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
         if (skip == ~0ull) { const char *e = getenv("LARECOMP_SKIP_CS"); skip = e ? strtoull(e, NULL, 16) : 0; }
         if (skip && st.program->stages[5].code_addr == skip) { SKIP_CS(SK_DEBUG_SKIP); return; }
     }
-    if (cp->si->uses_gmem && getenv("LARECOMP_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
+    if (cp->si->uses_gmem && ENV_ONCE("LARECOMP_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
         static uint64_t seen_cs[16];
         static int seen_n[16];
         int k = 0;
@@ -6404,9 +6408,12 @@ static void draw_(CmdRec *r, bool indexed) {
         if (g_debug_frame && getenv("LARECOMP_LOG_FSHASH")) LOG("[fshash] fs=%llx hash %016llx\n", (unsigned long long)fs, (unsigned long long)last_hash);
         g_cur_fs_hash = last_hash;
         extern void widescreen_backdrop_seen(uint64_t hash);
-        if (last_hash) widescreen_backdrop_seen(last_hash);
         extern void widescreen_scene_ubo(const float *u, uint64_t size);  // (the camera's view-projection)
-        if (st.ubuf[0][5].addr) widescreen_scene_ubo((const float *)(uintptr_t)st.ubuf[0][5].addr, st.ubuf[0][5].size);
+        extern bool g_game_las;  // (SMRPG: false - Link's Awakening's widening, which looks at every draw for it)
+        if (g_game_las) {
+            if (last_hash) widescreen_backdrop_seen(last_hash);
+            if (st.ubuf[0][5].addr) widescreen_scene_ubo((const float *)(uintptr_t)st.ubuf[0][5].addr, st.ubuf[0][5].size);
+        }
     }
     if (g_debug_frame) debug_draw(pr, r, indexed);
     if (ct_on()) ct_draw(pr, "draw");
@@ -8330,7 +8337,7 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_CLEAR_COLOR: {
             snap_reason = "clear-color"; snapshots_invalidate(NULL);
             int index = (int)r->x[0];
-            if (getenv("LARECOMP_LOG_CLEARS") && index < st.rt.ncolor && st.rt.color[index])
+            if (ENV_ONCE("LARECOMP_LOG_CLEARS") && index < st.rt.ncolor && st.rt.color[index])
                 LOG("[cclear] frame %llu idx %d %ux%u f%#x mask %#x\n", (unsigned long long)renderer_present_count(), index,
                     st.rt.color[index]->width, st.rt.color[index]->height, st.rt.color[index]->format, (uint32_t)r->x[2]);
             if (ct_on() && index < st.rt.ncolor && st.rt.color[index])

@@ -729,13 +729,13 @@ static void actor_scan_tick(uint64_t frame) {
     LOG("[actorscan] f%llu %d objects with vtable main+%lx\n", (unsigned long long)frame, n, vt);
 }
 
-void give_item_tick(Cpu *c, uint64_t frame) {
-    actor_scan_tick(frame);
+// Link's Awakening's work once per frame (mini-bosses, escapes, the Hint Sheet, softlock rescues, door jumps, pots,
+// souls, the Triforce hunt, flags, enemies, keysanity, silent pickups): it reads LA's addresses
+static void la_ticks(Cpu *c, uint64_t frame) {
     { extern void miniboss_tick(Cpu *, uint64_t); miniboss_tick(c, frame); }
     { extern void escape_tick(Cpu *, uint64_t); escape_tick(c, frame); }
     { extern void hint_sheet_tick(Cpu *, uint64_t); hint_sheet_tick(c, frame); }  // (runtime/hle/hint_sheet.c)
     { extern void rescue_tick(uint64_t); rescue_tick(frame); }  // (softlock rescues: runtime/hle/rescue.c)
-    pane_scan_tick(frame);
     { extern void doorjump_tick(uint64_t frame); doorjump_tick(frame); }
     { extern void pot_regrow_tick(uint64_t frame); pot_regrow_tick(frame); }  // (after doorjump: Link found)
     { extern void souls_tick(uint64_t frame); souls_tick(frame); }  // (boss / mini-boss souls: runtime/hle/souls.c)
@@ -745,6 +745,12 @@ void give_item_tick(Cpu *c, uint64_t frame) {
     { extern void enemy_stairs_tick(void); enemy_stairs_tick(); }  // (after it: Armos stairs flags, enemy_random.c)
     { extern void rt_powder_flag_tick(void); rt_powder_flag_tick(); }  // (found powder: keysanity.c)
     { extern void silent_pickups_tick(uint64_t); silent_pickups_tick(frame); }  // (a silent Heart Container's refill)
+}
+
+void give_item_tick(Cpu *c, uint64_t frame) {
+    actor_scan_tick(frame);
+    if (g_game_las) la_ticks(c, frame);  // (SMRPG: Link's Awakening's, on its addresses: none of them)
+    pane_scan_tick(frame);
     ptrscan_tick(frame);
     memdump_tick(frame);
     find_move_tick(frame);

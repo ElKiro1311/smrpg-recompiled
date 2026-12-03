@@ -254,6 +254,8 @@ static void setting_at_tick(void) {
 // Game thread, once per frame (runtime/hle/input.c).
 void qol_tick(void) {
     setting_at_tick();
+    extern bool g_game_las;
+    if (!g_game_las) return;  // (SMRPG: the blur removal is Link's Awakening's tilt-shift)
     static int env = -1;  // LARECOMP_BLUR_REMOVAL=0/1: test override
     if (env < 0) { const char *e = getenv("LARECOMP_BLUR_REMOVAL"); env = e ? atoi(e) != 0 : 2; }
     int want = env == 2 ? g_settings.blur_removal : env;
