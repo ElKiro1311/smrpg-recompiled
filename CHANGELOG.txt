@@ -11,6 +11,16 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.59.1-beta (2026-12-03) - The update notice keeps the player's shortcuts as they are
+  1. "Update now" started the installer with --auto alone, which makes the desktop and Start menu shortcuts again: a
+     player who had removed them got them back with every update, and a portable copy got shortcuts it never had. It
+     passes --no-shortcuts now (runtime/ui/update_notice.mm): the update is in place, so the shortcuts the player has
+     still start the game. Tested with 0.59.0-beta's installer started as the notice starts it, with the game still
+     open in that folder: it waited ("Waiting for the game to close..."; nothing touched in 12 seconds), then updated
+     the folder in 15 seconds, the game code already built (exit code 0); with --no-shortcuts as well, "shortcuts:
+     desktop no, Start menu no".
+  Nothing else changes: updating from 0.59.0-beta takes seconds, and the Linux build is 0.59.0's with the new number.
+
 0.59.0-beta (2026-12-03) - A crash on PCs that can't keep 60 fps; sharp cutscenes; an update notice; Linux
   1. A PC that couldn't keep 60 fps crashed the game as soon as the frame pacer began to hold 30 (runtime/nvn/pace.c
      hold_30), on every system and on the title screen too: LASRecomp's pacer holds Link's Awakening's own 30 fps mode

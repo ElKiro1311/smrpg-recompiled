@@ -250,7 +250,9 @@ static void *download_thread(void *) {
     remove(exe.c_str());
     if (rename(part.c_str(), exe.c_str()) != 0) return fail(tr("The installer could not be saved.")), (void *)NULL;
     std::string here = program_dir();
-    std::string args = "--auto \"--dest=" + here + "\"" + (ui_spanish() ? " --lang es" : "");
+    // (--no-shortcuts: the update is in place, so the shortcuts the player has still start it; none are added back -
+    // ones the player removed, or a portable copy that never had any)
+    std::string args = "--auto --no-shortcuts \"--dest=" + here + "\"" + (ui_spanish() ? " --lang es" : "");
     if (here.empty() || !plat_launch_detached(exe.c_str(), args.c_str()))
         return fail(tr("The installer could not be started.")), (void *)NULL;
     fprintf(stderr, "[update] the installer of the update is running: the game closes\n");
