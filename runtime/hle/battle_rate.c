@@ -42,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../game_addresses.h"
 #include "../hle.h"
 #include "../platform.h"
 
@@ -103,7 +104,7 @@ static int battle60_on(void) {
 // class statics are at +0xb8, and _npadState is its static field +0x8 (buttons +8, preButtons +0x28)
 static uint64_t npad_state_addr(void) {
     if (npad_addr) return npad_addr;
-    uint64_t slot = LD64(0x7003a59000ull + 0x4e8);
+    uint64_t slot = LD64(smrpg_addr(0x7003a594e8ull));  // (0x7003a59000 + 0x4e8 in 1.0.0)
     uint64_t klass = slot ? LD64(slot) : 0;
     uint64_t statics = klass ? LD64(klass + 0xb8) : 0;
     npad_addr = statics ? statics + 0x8 : 0;

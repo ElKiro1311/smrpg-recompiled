@@ -315,6 +315,41 @@ LARECOMP_HANG_DUMP=20 LARECOMP_NO_AUDIO=1 LARECOMP_NO_MOVIE_AUDIO=1 LARECOMP_FOR
   what it is waiting for, its stack and the kernel trace (the last 2,048 mutex and condvar events).
 - Addresses 0x7000000000+ are `main`'s and 0x7005000000+ the `sdk`'s (up to version 15, 0x7004000000+).
 
+## Game versions (1.0.0 and 1.0.1)
+
+- Since 0.60.0-beta the port plays both: 1.0.0 (main build ID `e968832cade2ad7cbd85b6c6dfe1d9c1`) and 1.0.1
+  (`97f9664cfb2721546954cdeb3b303a4c`), listed in `runtime/game_addresses/versions.h`. Their `sdk` and `subsdk0` are the
+  same; 1.0.1's main has the same segments, with 0x960 bytes more code, 0x480 more read-only data and 0x98 more data
+  (154,127 functions against 154,120), and its RomFS has the same 1,934 files, 18 of them different (4,556 bytes more:
+  `romfs_files.h`, bit 0 for 1.0.0 and bit 1 for 1.0.1).
+- The port names 176 places in main by their 1.0.0 address (`tools/game_overrides.c`, the SMRPG part of
+  `tools/patches.py`, `runtime/hle/movie_fit.c` and `battle_rate.c`): 151 in code and 25 in data. 61 are elsewhere in
+  1.0.1 (code +0x940 or +0x960, three functions the compiler put 0x32c70 earlier; data +0x340, +0x1000 or +0x1003).
+  `runtime/game_addresses/smrpg_v1_0_1.h` has where each one is: `tools/smrpg_versions.py` makes it from both copies
+  (code through functions with the same code, data through the code that refers to it; strings must read the same) and
+  checks it against the names of the game's IL2CPP metadata (Il2CppDumper's `script.json` of both: 88 of the addresses
+  are methods or metadata variables, and all 88 have the same name in 1.0.1). `smrpg_versions.py --sources`, which
+  `make installer` runs, checks that the table has every address the sources name.
+- How each part follows the version: the three game code builders (Makefile, the installer's `builder.dll`,
+  `runtime/gamebuild.c`) compile `game_overrides.c` with its addresses moved (`game_addresses.write_overrides`, through
+  `gen.py --write-overrides`); `gen.py` moves the battle gates (`patches.smrpg_patches`), each one's instruction still
+  checked; the runtime asks `smrpg_addr()`, and `am`'s GetDisplayVersion answers the copy's version (the game does not
+  ask for it while starting). Link's Awakening's own tables for 1.0.1 (`patches_v1_0_1.h`,
+  `runtime_v1_0_1.h`) are copies of 1.0.0's: SMRPG runs none of them (`g_game_las`).
+- 1.0.0's generated code is byte for byte what 0.59.2-beta generated: `GAMELIB_SAME` (Makefile) and `SAME_GEN`
+  (`game_builder.cpp`) keep the earlier ids, so updating a 1.0.0 installation builds nothing again. Each system has its
+  own `GAMELIB_ID` (the compiler flags are in it), so `GAMELIB_SAME` has a pair per system: Windows
+  `69cfa69b6a55a9b9:6a7518295c844a25`, Linux x86_64 `5c7cb8136c4e3fba:dbd343898903f5dd` (the raw one:
+  `make --eval 'p: ; @echo $(GAMELIB_ID)' p` in the build container).
+- Switching an installation to the other version: seven files have the same path and size in both versions but other
+  contents (`exefs/main.npdm`, `data_tbl/monster.tbl`, `script/m01c1f1a.bin` and `m01out.bin`, `level0`,
+  `resources.assets`, `sharedassets0.assets`), so keeping what is already there by its size (a reinstall) would mix
+  them. The installer's `put_game` and the Linux setup's `put_copy` compare the build ID of `extracted/exefs/main` with
+  the copy's: another one, or none, and what `extracted` has of the game goes first (`exefs/main` the first, so that an
+  interrupted removal leaves no version behind; never through a link: if `extracted`, `exefs` or `romfs` is one, it
+  fails). The setup step's "Already built" (the installer's stamp in place, `prepare_posix`'s `gamelib_present`) also
+  needs the copy to be the installation's version.
+
 ## Analyzing the game's code
 
 - `nxnative/dm/tools/nso2elf.py` converts `exefs/main`, `exefs/sdk` and `exefs/subsdk0` to ELF for Ghidra (they are not

@@ -11,6 +11,45 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.60.0-beta (2026-12-03) - Version 1.0.1 of the game works too
+  1. The port plays version 1.0.1 of the game as well as 1.0.0: the installer, the Linux setup (--prepare) and
+     RecompLauncher take a copy of either, check it against that version's own files and build its game code from it.
+     1.0.1's sdk is 1.0.0's; its main program has a little more code (154,127 functions against 154,120), so much of
+     what follows it is somewhere else, and 18 of its 1,934 RomFS files are different.
+  2. The port names 176 places in the game's main program by their 1.0.0 address (its replacements of the game's
+     functions in tools/game_overrides.c, the battle gates in tools/patches.py, the movie fit and the battle pacing in
+     runtime/hle/); 61 of them are elsewhere in 1.0.1. runtime/game_addresses/smrpg_v1_0_1.h says where each one is,
+     made by tools/smrpg_versions.py from both copies of the game (code through functions whose code is the same, data
+     through the code that refers to it) and checked against the names in the game's IL2CPP metadata: the 88 addresses
+     that are methods or metadata variables have the same names in 1.0.1. The three game code builders (the Makefile,
+     the installer's builder and the Linux setup's) move them for a 1.0.1 copy; each battle gate still checks the
+     instruction it replaces. `make installer` checks that the table has every address the sources name
+     (smrpg_versions.py --sources).
+  3. RecompLauncher: the copy is checked by the game's title ID (check.ids), as the launcher's build ID check takes a
+     single version; the setup checks the version.
+  4. Updating a 1.0.0 installation doesn't build its game code again, on Windows or on Linux: 1.0.0's generated code is
+     byte for byte what 0.59.2-beta generated (the 870 + 183 files compared), so the update keeps the earlier one
+     (GAMELIB_SAME in the Makefile, with each system's id).
+  5. Switching an installation to the other version (a 1.0.1 copy installed over a 1.0.0 installation, or back): the
+     installer, the Linux setup and RecompLauncher's setup step remove the installation's copy of the other version
+     before putting the new one in place. Seven files have the same path and size in both versions but other contents
+     (exefs/main.npdm, data_tbl/monster.tbl, two scripts, level0, resources.assets and sharedassets0.assets), so keeping
+     what is already there by its size, as a reinstall of the same version does, would have mixed the two. The removal
+     never goes through a link: if extracted (or its exefs or romfs) is a link to another folder, it stops without
+     touching anything. The setup step's "Already built" also compares the copy's version with the installation's.
+  6. The system's answer when the game asks for its display version (am GetDisplayVersion) is the copy's version: it
+     was always 1.0.0. The game doesn't ask for it while starting; the log says so if it ever does.
+  7. Tested on Windows: a new installation from a 1.0.1 copy (its game code built in 16 min 19 s on 4 threads); the
+     title, the opening movie and the Mushroom Way battle at 60 FPS and at 180 FPS with "Battles above 60 FPS" (the
+     same 12 turns as on 1.0.0, every gate running, AMD FSR 4.1.2 on); the title screen the same picture on both
+     versions; the installer's copy switched 1.0.0 -> 1.0.1 -> 1.0.1 -> 1.0.0 (each time byte for byte the copy, the
+     player's own copies untouched) and refused through a link; RecompLauncher's update of a 0.58.0 installation with
+     1.0.0 in 4 s (1,057 of 1,057 compiled files reused) and then its switch to 1.0.1 (225 files reused); the installer
+     updating a 0.58.0 installation with 1.0.0, and the new 1.0.1 one, in seconds. On Linux (Ubuntu 22.04 in a
+     container, a CPU Vulkan driver): a 1.0.0 setup made by an earlier version says "Already built" after the update
+     and plays; the same setup switched to 1.0.1 (its 1.0.0 files removed, 1,939 linked, the game code built in 24 min
+     24 s on 24 cores with 225 files reused), then "Already built" again, and 1.0.1 plays the same title and movies.
+
 0.59.2-beta (2026-12-03) - Link's Awakening's leftovers stop running in SMRPG
   1. The runtime (LASRecomp, made for The Legend of Zelda: Link's Awakening) still ran Link's Awakening's features in
      SMRPG: about twenty checks on the game thread every frame (warps, mini-bosses, the Hint Sheet, softlock rescues,

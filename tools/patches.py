@@ -1000,8 +1000,8 @@ SMRPG_GATE_FLOWS = {
 }
 
 
-def _gate_call(gen, a):
-    word, target, site = SMRPG_GATE_CALLS[a]
+def _gate_call(gen, a, entry=None):
+    word, target, site = entry or SMRPG_GATE_CALLS[a]
     w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
     assert w == word, hex(w)
     return ('{ void f_%x(Cpu *); extern int ov_battle_gate(Cpu *, int, uint64_t); '
@@ -1021,9 +1021,9 @@ def _gate_entry(gen, a):
             '  /* %#x: str d10, [sp, #-0x50]! (BattleMotion.late_update: a battle gate) */' % (a, ins.code, a))
 
 
-def _gate_flow(gen, a):
+def _gate_flow(gen, a, word=None):
     w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
-    assert w == SMRPG_GATE_FLOWS[a], hex(w)
+    assert w == (SMRPG_GATE_FLOWS[a] if word is None else word), hex(w)
     ins = gen.lift(a)
     assert ins.kind == 'op', ins.kind
     return ('{ extern int ov_battle_gate(Cpu *, int, uint64_t); if (!ov_battle_gate(c, 30, %#xull)) '
@@ -1035,3 +1035,28 @@ def _gate_flow(gen, a):
 SMRPG_PATCHES = {a: _gate_call for a in SMRPG_GATE_CALLS}
 SMRPG_PATCHES[SMRPG_GATE_ENTRY] = _gate_entry
 SMRPG_PATCHES.update({a: _gate_flow for a in SMRPG_GATE_FLOWS})
+
+
+def smrpg_patches(version):
+    """SMRPG_PATCHES for that game version (gen.py): 1.0.0's as they are; for another one, each site and target where
+    runtime/game_addresses/smrpg_<version>.h puts it (tools/smrpg_versions.py), a call's word the bl from the one to
+    the other, and a function's first word the same (only functions whose code is the same are mapped)."""
+    import functools
+    import game_addresses
+    table = game_addresses.smrpg_map(version)
+    if table is None:
+        return SMRPG_PATCHES
+
+    def at(a):
+        if a not in table:
+            raise SystemExit(f'patches.py: {a:#x} is not in smrpg_{version}.h (run tools/smrpg_versions.py)')
+        return table[a]
+
+    out = {}
+    for a, (_word, target, site) in SMRPG_GATE_CALLS.items():
+        na, nt = at(a), at(target)
+        out[na] = functools.partial(_gate_call, entry=(0x94000000 | (((nt - na) >> 2) & 0x3FFFFFF), nt, site))
+    out[at(SMRPG_GATE_ENTRY)] = _gate_entry
+    for a, word in SMRPG_GATE_FLOWS.items():
+        out[at(a)] = functools.partial(_gate_flow, word=word)
+    return out

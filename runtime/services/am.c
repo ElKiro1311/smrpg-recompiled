@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../game_addresses.h"
 #include "../hle.h"
 #include "../ipc.h"
 #include "../settings.h"
@@ -193,7 +194,15 @@ static void application_functions(Service *s, IpcReq *req, IpcResp *resp) {
         LOG("[am] SetTerminateResult %04u-%04u (0x%x)\n", 2000 + (r & 0x1FF), (r >> 9) & 0x1FFF, r);
         break;
     }
-    case 23: memcpy(resp->data, "1.0.0", 6); resp_size(resp, 0x10); break;
+    case 23: {  // GetDisplayVersion: the copy's version, as its NACP has it (SMRPG: game_addresses/versions.h)
+        static bool logged;
+        const GameVersion *v = game_version();
+        memset(resp->data, 0, 0x10);
+        snprintf((char *)resp->data, 0x10, "%s", v ? v->label : "1.0.0");
+        if (!logged) logged = true, LOG("[am] GetDisplayVersion: %s\n", (char *)resp->data);
+        resp_size(resp, 0x10);
+        break;
+    }
     case 40: OUT(uint8_t, 0) = 0; resp_size(resp, 1); break;  // NotifyRunning
     case 130: case 140: resp->copy_handles[resp->ncopy++] = new_event(); break;
     default: UNHANDLED("IApplicationFunctions");

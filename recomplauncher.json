@@ -6,10 +6,10 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your extracted copy of Super Mario RPG (Nintendo Switch, version 1.0.0 only): the folder with exefs and romfs.",
+      "label": "Your extracted copy of Super Mario RPG (Nintendo Switch, version 1.0.0 or 1.0.1): the folder with exefs and romfs.",
       "role": "game",
       "formats": [{ "type": "folder" }],
-      "check": { "nup_build_id": "e968832cade2ad7cbd85b6c6dfe1d9c1", "ids": ["0100BC0018138000"] },
+      "check": { "ids": ["0100BC0018138000"] },
       "optional": false
     }
   ],

@@ -2,7 +2,7 @@
 
 [English](README.md) · **Español**
 
-Port no oficial de **Super Mario RPG** (Nintendo Switch, 2023, versión 1.0.0) a **Windows** y **Linux** (beta) por recompilación
+Port no oficial de **Super Mario RPG** (Nintendo Switch, 2023, versiones 1.0.0 y 1.0.1) a **Windows** y **Linux** (beta) por recompilación
 estática: el programa del juego se traduce a C, se compila para el procesador de tu PC y corre sobre el runtime de
 [LASRecomp](https://github.com/peiikai/LASRecomp) (servicios del sistema, kernel y NVN → Vulkan).
 
@@ -12,7 +12,7 @@ El port de **Android** tiene su propio repositorio y sus releases:
 > **Aviso legal.** Proyecto de aficionados, sin ánimo de lucro, **sin relación con Nintendo ni con Square Enix** y sin
 > su respaldo. *Super Mario RPG* y *Mario* son marcas de Nintendo; el juego es © Nintendo / SQUARE ENIX. Ni este
 > repositorio ni sus releases contienen archivos, código, gráficos, música o textos del juego. Para jugar hacen falta
-> los archivos de **tu propia copia** del juego, ya extraídos (las carpetas `exefs` y `romfs` de la versión 1.0.0); no
+> los archivos de **tu propia copia** del juego, ya extraídos (las carpetas `exefs` y `romfs` de la versión 1.0.0 o 1.0.1); no
 > se dan instrucciones para obtenerlos. No compartas tu instalación ni las texturas que vuelque el juego: son del juego.
 
 ## Estado
@@ -27,8 +27,8 @@ La versión actual es una beta. Lo que cambia en cada una: [`CHANGELOG.txt`](CHA
 
 Descarga `SMRPG-Recomp-Installer-<versión>.exe` de la
 [última release](https://github.com/ElKiro1311/smrpg-recompiled/releases/latest). En su ventana eliges la carpeta de tu
-copia del juego ya extraída (la que trae `exefs` y `romfs`) y dónde instalar. El instalador comprueba que es la versión
-1.0.0 completa, la pone en la instalación (con enlaces duros si está en la misma unidad, sin ocupar el doble) y
+copia del juego ya extraída (la que trae `exefs` y `romfs`) y dónde instalar. El instalador comprueba que es una copia
+completa de la versión 1.0.0 o 1.0.1, la pone en la instalación (con enlaces duros si está en la misma unidad, sin ocupar el doble) y
 construye allí el código del juego: de 10 a 20 minutos. Pide Windows 10 u 11 de 64 bits y una tarjeta gráfica con
 Vulkan 1.3. Con Windows en español, el instalador sale en español.
 

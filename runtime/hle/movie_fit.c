@@ -40,21 +40,24 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../game_addresses.h"
 #include "../hle.h"
 #include "../settings.h"
 
-#define MP_UPDATE 0x7001c14dc0ull               // MoviePlayer.Update
-#define GRAPHIC_RECT_TRANSFORM 0x7001c459f0ull  // Graphic.get_rectTransform
-#define RT_GET_RECT 0x70017a5670ull             // RectTransform.get_rect -> (x, y, width, height) in s0-s3
-#define RT_SET_SIZE 0x70017a6f20ull             // RectTransform.SetSizeWithCurrentAnchors(Axis axis, float size)
-#define CANVAS_PIXEL_RECT 0x70022fafd0ull       // Canvas.get_pixelRect -> (x, y, width, height) in pixels, in s0-s3
-#define CANVAS_SCALE 0x70022fb080ull             // Canvas.get_scaleFactor -> s0
-#define FADE_UPDATE 0x7001959d70ull             // GS.Fade.Update
-#define GRAPHIC_CANVAS 0x7001c451f0ull          // Graphic.get_canvas
-#define DCI_UPDATE 0x7001d92100ull              // DrawCaptureImage.Update (its own quad in other scenes)
-#define FWE_UPDATE 0x7001d935a0ull              // FadeWithEffect.Update (the title -> movie fade to white)
-#define ENC_UPDATE 0x7001d93270ull              // EncountEffect.Update (the transition from the field into battle)
-#define GO_TRANSFORM 0x700179b4c0ull            // GameObject.get_transform
+// the game's functions, by their address in main 1.0.0 (smrpg_addr: the same one in the version being played)
+#define MP_UPDATE smrpg_addr(0x7001c14dc0ull)               // MoviePlayer.Update
+#define GRAPHIC_RECT_TRANSFORM smrpg_addr(0x7001c459f0ull)  // Graphic.get_rectTransform
+#define RT_GET_RECT smrpg_addr(0x70017a5670ull)             // RectTransform.get_rect -> (x, y, width, height) in s0-s3
+#define RT_SET_SIZE smrpg_addr(0x70017a6f20ull)             // RectTransform.SetSizeWithCurrentAnchors(Axis axis, float size)
+#define CANVAS_PIXEL_RECT smrpg_addr(0x70022fafd0ull)       // Canvas.get_pixelRect -> (x, y, width, height) in pixels, in s0-s3
+#define CANVAS_SCALE smrpg_addr(0x70022fb080ull)             // Canvas.get_scaleFactor -> s0
+#define FADE_UPDATE smrpg_addr(0x7001959d70ull)             // GS.Fade.Update
+#define GRAPHIC_CANVAS smrpg_addr(0x7001c451f0ull)          // Graphic.get_canvas
+#define DCI_UPDATE smrpg_addr(0x7001d92100ull)              // DrawCaptureImage.Update (its own quad in other scenes)
+#define FWE_UPDATE smrpg_addr(0x7001d935a0ull)              // FadeWithEffect.Update (the title -> movie fade to white)
+#define ENC_UPDATE smrpg_addr(0x7001d93270ull)              // EncountEffect.Update (the transition from the field into battle)
+#define GO_TRANSFORM smrpg_addr(0x700179b4c0ull)            // GameObject.get_transform
+static uint64_t mp_update_at;  // (MP_UPDATE, looked up once)
 
 static GuestFn mp_update, f_rect_transform, f_get_rect, f_set_size, f_pixel_rect, f_scale, fade_update_orig, f_canvas;
 static GuestFn dci_update_orig, enc_update_orig, fwe_update_orig, f_go_transform;
@@ -71,7 +74,7 @@ static void set_sreg(Cpu *c, int n, float f) {
     c->v[n] = b;
 }
 static void gcall(Cpu *c, GuestFn f) {
-    c->x[30] = MP_UPDATE;  // (a game address as the return address, for traces)
+    c->x[30] = mp_update_at;  // (a game address as the return address, for traces)
     f(c);
 }
 static bool alive(uint64_t o) { return o && LD64(o + 0x10); }  // (a UnityEngine.Object with its native object: m_CachedPtr)
@@ -275,7 +278,8 @@ static void fwe_update(Cpu *c) {
 // (main.c, after dispatch_init: before the game runs)
 void smrpg_movie_fit_init(void) {
     dbg = getenv("LARECOMP_LOG_MOVIE_FIT") ? 40 : 0;
-    mp_update = dispatch_lookup(MP_UPDATE);
+    mp_update_at = MP_UPDATE;
+    mp_update = dispatch_lookup(mp_update_at);
     f_rect_transform = dispatch_lookup(GRAPHIC_RECT_TRANSFORM);
     f_get_rect = dispatch_lookup(RT_GET_RECT);
     f_set_size = dispatch_lookup(RT_SET_SIZE);
@@ -294,7 +298,7 @@ void smrpg_movie_fit_init(void) {
     static bool registered;  // (boot() runs again on an in-process restart; hle_override only adds)
     if (!registered) {
         registered = true;
-        hle_override(MP_UPDATE, movie_update, "MoviePlayer.Update");
+        hle_override(mp_update_at, movie_update, "MoviePlayer.Update");
         if (fade_update_orig && f_canvas) hle_override(FADE_UPDATE, fade_update, "GS.Fade.Update");
         else LOG("[fade] game functions missing: the transitions' fade stays in its 16:9\n");
         if (dci_update_orig && f_go_transform) hle_override(DCI_UPDATE, dci_update, "DrawCaptureImage.Update");

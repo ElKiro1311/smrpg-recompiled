@@ -1,14 +1,16 @@
 // (SMRPG) RecompLauncher's setup step on Linux (and macOS): "smrpg-recomp --prepare [--game=<the player's copy>]"
 // (recomplauncher.json's prepare; on Windows plat_prepare hands it to the installer). It does what the installer does
 // there, without a window:
-//   1. checks the player's copy in full before writing anything: exefs/main is version 1.0.0, exefs/main.npdm is Super
-//      Mario RPG's, exefs/sdk is there, and every RomFS file of 1.0.0 is there with its size;
+//   1. checks the player's copy in full before writing anything: exefs/main is version 1.0.0 or 1.0.1, exefs/main.npdm
+//      is Super Mario RPG's, exefs/sdk is there, and every RomFS file of that version is there with its size;
 //   2. puts its files into the data folder's extracted/ (hard links where the file system allows them, copies
-//      otherwise; a file already there with its size stays; files that aren't the game's are left out);
+//      otherwise; a file already there with its size stays if that copy is of the same version, a copy of the other
+//      version replaces it: put_copy; files that aren't the game's are left out);
 //   3. builds the game code for this PC there (gamebuild_run: the generator and the zig compiler that ship with it).
 // The data folder is RECOMPLAUNCHER_DATA under the launcher (runtime/paths.c), where the game reads it from too.
 // Output, for the launcher's setup screen: "progress <0..1> <text>" lines, and when it fails the reason last, in words
-// a player can act on, and exit code 1. "progress 1 Already built" when this version's game code is already there.
+// a player can act on, and exit code 1. "progress 1 Already built" when this version's game code is already there,
+// built from a copy of the same version as --game's.
 // Without --game it builds from the copy an earlier setup left in extracted/ (recomplauncher.json's keeps_copy).
 // The launcher's Cancel ends this process and what it started: the files put in place so far stay, and the next run
 // goes on from there (the game code is only taken as built once gamebuild_run has written all of it).
@@ -33,9 +35,8 @@
 #include "gamelib.h"
 #include "paths.h"
 
-#define GAME_TID 0x0100BC0018138000ull                         // Super Mario RPG
-static const char GAME_BUILD_ID[] = "e968832cade2ad7cbd85b6c6dfe1d9c1";  // its exefs/main in 1.0.0
-#define DEST "extracted"                                     // in the data folder (the working directory)
+#define GAME_TID 0x0100BC0018138000ull  // Super Mario RPG (its versions: runtime/game_addresses/versions.h)
+#define DEST "extracted"                // in the data folder (the working directory)
 
 // ------------------------------------------------------------------ output
 static double now_s(void) {
@@ -145,7 +146,7 @@ static bool copy_root(const char *picked, char *out, size_t n) {
     return (size_t)snprintf(out, n, "%s", full) < n;
 }
 
-// exefs/main (its build ID: 1.0.0), exefs/main.npdm (Super Mario RPG's title) and exefs/sdk
+// exefs/main (its build ID: a version of versions.h), exefs/main.npdm (Super Mario RPG's title) and exefs/sdk
 static bool check_exefs(const char *root, char *why, size_t n) {
     char p[PATH_MAX + 32];
     uint8_t nso[0x60];
@@ -158,10 +159,11 @@ static bool check_exefs(const char *root, char *why, size_t n) {
     if (memcmp(nso, "NSO0", 4)) return snprintf(why, n, "The game's program (exefs/main) does not have the expected format."), false;
     char id[33];
     for (int i = 0; i < 16; i++) snprintf(id + 2 * i, 3, "%02x", nso[0x40 + i]);
-    fprintf(stderr, "[prepare] exefs/main: build ID %s\n", id);
-    if (strcmp(id, GAME_BUILD_ID)) {
-        snprintf(why, n, "Your copy is another version of the game (build %.16s): " APP_NAME " only works with 1.0.0 "
-                 "(build %.16s), the base game without updates.", id, GAME_BUILD_ID);
+    const GameVersion *v = game_version_by_build_id(nso + 0x40);
+    fprintf(stderr, "[prepare] exefs/main: build ID %s (%s)\n", id, v ? v->label : "unknown version");
+    if (!v) {
+        snprintf(why, n, "Your copy is another version of the game (build %.16s): " APP_NAME " works with versions "
+                 "1.0.0 and 1.0.1 of the game.", id);
         return false;
     }
     uint8_t meta[0x80], aci[0x18];
@@ -192,7 +194,7 @@ typedef struct {
     bool error;
 } Walk;
 
-// The RomFS files (rel: under romfs/, '/' separators) that are 1.0.0's; the others are left out
+// The RomFS files (rel: under romfs/, '/' separators) that are the copy's version's; the others are left out
 static void walk_romfs(Walk *w, const char *rel, int depth) {
     if (depth > 32 || w->error) return;
     char dir[PATH_MAX + 32];
@@ -219,8 +221,8 @@ static void walk_romfs(Walk *w, const char *rel, int depth) {
                 snprintf(g, sizeof g, "romfs/%s", r);
                 if (!glist_add(w->files, g, (uint64_t)st.st_size)) w->error = true;
             } else if (!game_romfs_exefs_copy(w->root, r, (uint64_t)st.st_size) && ++w->other <= 10) {
-                fprintf(stderr, "[prepare] RomFS: %s (%llu bytes) is not a file of 1.0.0: not used\n", r,
-                        (unsigned long long)st.st_size);
+                fprintf(stderr, "[prepare] RomFS: %s (%llu bytes) is not a file of %s: not used\n", r,
+                        (unsigned long long)st.st_size, game_version()->label);
             }
         }
     }
@@ -265,7 +267,8 @@ static bool check_copy(const char *root, GList *files, char *why, size_t n) {
             files->n - before, w.other, files->bytes / 1e9);
     if (missing > 0) {
         snprintf(why, n, "The RomFS of your copy lacks %d of the game's files (or they have another size): it is "
-                 "incomplete or it is not version 1.0.0. Put the whole of it in place again.", missing);
+                 "incomplete or it is not version %s, like its exefs. Put the whole of it in place again.", missing,
+                 game_version()->label);
         return false;
     }
     return true;
@@ -304,13 +307,79 @@ static bool copy_file(const char *src, const char *dst, CopyProg *c) {
     return ok;
 }
 
-// Step 2: the checked copy -> extracted/ (whatever is already there with its size stays: an earlier setup)
+// The build ID of <root>/exefs/main (the 0x20 bytes at 0x40 of its header), or false if there is none
+static bool main_id(const char *root, uint8_t id[0x20]) {
+    char p[PATH_MAX + 32];
+    uint8_t nso[0x60];
+    snprintf(p, sizeof p, "%s/exefs/main", root);
+    if (!read_at(p, 0, nso, sizeof nso) || memcmp(nso, "NSO0", 4)) return false;
+    memcpy(id, nso + 0x40, 0x20);
+    return true;
+}
+
+// Removes path and what is under it, never through a link (a link is removed, not what it points to); counts the files
+// in *k
+static bool remove_tree(const char *path, int *k) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return errno == ENOENT;
+    if (!S_ISDIR(st.st_mode)) {
+        if (unlink(path) != 0) return false;
+        (*k)++;
+        return true;
+    }
+    DIR *d = opendir(path);
+    if (!d) return false;
+    bool ok = true;
+    struct dirent *e;
+    char p[PATH_MAX];
+    while (ok && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        ok = snprintf(p, sizeof p, "%s/%s", path, e->d_name) < (int)sizeof p && remove_tree(p, k);
+    }
+    closedir(d);
+    return ok && rmdir(path) == 0;
+}
+
+// (SMRPG) Removes the game's files from extracted/ (its exefs/ and romfs/: nothing else there), exefs/main the first;
+// never through a link: if extracted/ or one of those two is a link, it fails without touching anything
+static bool clear_copy(const char *had, char *why, size_t n) {
+    static const char *const sub[] = {DEST, DEST "/exefs", DEST "/romfs"};
+    char where[PATH_MAX];
+    if (!getcwd(where, sizeof where)) snprintf(where, sizeof where, ".");
+    struct stat st;
+    for (int i = 0; i < 3; i++)
+        if (lstat(sub[i], &st) == 0 && S_ISLNK(st.st_mode))
+            return snprintf(why, n, "%s/%s is a link to another folder: nothing is removed through it. Remove that link "
+                            "(" APP_NAME " keeps its own copy of the game there) and set it up again.", where, sub[i]),
+                   false;
+    int k = 0;
+    if (unlink(DEST "/exefs/main") == 0) k++;  // (first: an interrupted removal leaves no version behind)
+    else if (errno != ENOENT)
+        return snprintf(why, n, "%s/" DEST "/exefs/main could not be removed (%s).", where, strerror(errno)), false;
+    for (int i = 1; i < 3; i++)
+        if (!remove_tree(sub[i], &k))
+            return snprintf(why, n, "%s/%s could not be removed (%s).", where, sub[i], strerror(errno)), false;
+    if (k) fprintf(stderr, "[prepare] the copy in " DEST " was %s: its %d files removed\n", had, k);
+    return true;
+}
+
+// Step 2: the checked copy -> extracted/ (whatever is already there with its size stays: an earlier setup of the same
+// version)
 static bool put_copy(const char *root, const GList *files, double f0, double f1, char *why, size_t n) {
     if (!mkdirs(DEST)) return snprintf(why, n, "The folder %s could not be created (%s).", DEST, strerror(errno)), false;
     char a[PATH_MAX], b[PATH_MAX];
     if (realpath(root, a) && realpath(DEST, b) && !strcmp(a, b)) {
         progress(true, f1, "Your copy of the game is in place");  // (no --game: the copy kept by an earlier setup)
         return true;
+    }
+    // (SMRPG) another version of the game there (1.0.0 and 1.0.1 have files with the same path and size but other
+    // contents: main.npdm, monster.tbl, resources.assets...), or none: what extracted/ has of the game goes first
+    uint8_t want[0x20], had[0x20];
+    if (!main_id(root, want)) return snprintf(why, n, "%s/exefs/main could not be read.", root), false;
+    bool known = main_id(DEST, had);
+    if (!known || memcmp(had, want, sizeof want)) {
+        const GameVersion *v = known ? game_version_by_build_id(had) : NULL;
+        if (!clear_copy(v ? v->label : known ? "another version" : "incomplete", why, n)) return false;
     }
     progress(true, f0, "Putting your copy of the game in place...");
     CopyProg c = {0, files->bytes, f0, f1};
@@ -418,10 +487,14 @@ int prepare_posix(int argc, char **argv) {
                           "(the folder with exefs and romfs).");
         snprintf(root, sizeof root, DEST);
     }
-    // built already by this version for this PC (the same game code: a reinstall, a run with nothing new)
+    // built already by this version for this PC (the same game code: a reinstall, a run with nothing new), from a copy
+    // of the same version (one of the other version is put in place again, and its game code built)
     char m[PATH_MAX + 32];
     snprintf(m, sizeof m, DEST "/exefs/main");
-    if (access(m, R_OK) == 0 && is_dir(DEST "/romfs") && gamelib_present(DEST)) {
+    uint8_t ia[0x20], ib[0x20];
+    bool same = !game || !main_id(root, ia) || (main_id(DEST, ib) && !memcmp(ia, ib, sizeof ia));
+    if (!same) fprintf(stderr, "[prepare] the copy is another version than the one in " DEST ": it is put in place again\n");
+    if (same && access(m, R_OK) == 0 && is_dir(DEST "/romfs") && gamelib_present(DEST)) {
         progress(true, 1, "Already built");
         return 0;
     }

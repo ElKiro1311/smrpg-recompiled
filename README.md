@@ -2,7 +2,7 @@
 
 **English** · [Español](README.es.md)
 
-An unofficial port of **Super Mario RPG** (Nintendo Switch, 2023, version 1.0.0) to **Windows** and **Linux** (beta)
+An unofficial port of **Super Mario RPG** (Nintendo Switch, 2023, versions 1.0.0 and 1.0.1) to **Windows** and **Linux** (beta)
 through static recompilation: the game's program is translated to C, compiled for your PC's processor and runs on top of the
 [LASRecomp](https://github.com/peiikai/LASRecomp) runtime (system services, kernel and NVN → Vulkan).
 
@@ -12,7 +12,7 @@ The **Android** port has its own repository and releases:
 > **Legal notice.** This is a non-profit fan project, **not affiliated with or endorsed by Nintendo or Square Enix**.
 > *Super Mario RPG* and *Mario* are trademarks of Nintendo; the game is © Nintendo / SQUARE ENIX. Neither this
 > repository nor its releases contain any of the game's files, code, graphics, music or text. To play you need the files
-> of **your own copy** of the game, already extracted (the `exefs` and `romfs` folders of version 1.0.0); there are no
+> of **your own copy** of the game, already extracted (the `exefs` and `romfs` folders of version 1.0.0 or 1.0.1); there are no
 > instructions here on how to obtain them. Don't share your installation or any textures the game dumps: they belong to
 > the game.
 
@@ -29,7 +29,7 @@ The current version is a beta. What changed in each one: [`CHANGELOG.txt`](CHANG
 Download `SMRPG-Recomp-Installer-<version>.exe` from the
 [latest release](https://github.com/ElKiro1311/smrpg-recompiled/releases/latest). In its window you choose the folder
 with your extracted copy of the game (the one with `exefs` and `romfs`) and where to install. The installer checks that
-it is the complete 1.0.0 version, puts it into the installation (with hard links if it is on the same drive, so it takes
+it is a complete copy of version 1.0.0 or 1.0.1, puts it into the installation (with hard links if it is on the same drive, so it takes
 no extra space) and builds the game's code there: 10 to 20 minutes. It needs 64-bit Windows 10 or 11 and a graphics card
 with Vulkan 1.3.
 

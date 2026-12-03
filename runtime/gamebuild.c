@@ -432,6 +432,43 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     LOG("[gamebuild] generator %s%s%s, compiler %s%s, %d jobs\n", t.gen, t.gen_script[0] ? " " : "", t.gen_script,
         t.cc, t.zig ? " cc" : "", o->jobs);
 
+    // 0. (SMRPG) game_overrides.c with this copy's addresses (gen.py --write-overrides: the same text for 1.0.0), compiled
+    // in its place. Every time, also when the generated code is reused: it changes without the generator
+    char overrides[1200];
+    snprintf(overrides, sizeof overrides, "%s" SEP "game_overrides.c", work);
+    {
+        char olog[1200];
+        snprintf(olog, sizeof olog, "%s" SEP "overrides.log", work);
+        Args a = {0};
+        add(&a, t.gen);
+        if (t.gen_script[0]) add(&a, t.gen_script);
+        add(&a, "--write-overrides");
+        add(&a, t.overrides);
+        add(&a, input_paths[0]);
+        add(&a, overrides);
+        PlatProc p = spawn_proc(a.v, olog, true);
+        args_free(&a);
+        int r = -1;
+        bool cancelled = false;
+        while (p && (r = finished(p)) < 0) {
+            if (o->cancelled && o->cancelled()) { stop(p); cancelled = true; break; }
+            sleep_ms(20);
+        }
+        if (cancelled || r != 0) {
+            if (cancelled) {
+                snprintf(why, why_size, "Compilation cancelled. Completed files are kept for Resume.");
+            } else {
+                snprintf(why, why_size, "the game code couldn't be prepared");
+                if (p) helper_failed("game_overrides", r, olog, why, why_size);
+                else LOG("[gamebuild] game_overrides failed: the generator didn't start\n");
+                build_cache_failed(cache);
+            }
+            build_cache_close(cache);
+            LOG("[gamebuild] %s in %.0fs\n", cancelled ? "cancelled" : "failed", (double)(plat_now_ns() - t0) / 1e9);
+            return false;
+        }
+    }
+
     // 1. the generator, both modules at once; their finished files are compiled while it goes on
     Gen gens[2] = {{.name = "main"}, {.name = "sdk"}};
     static const char *const base[2] = {"0x7000000000", "0x7005000000"};  // (SMRPG: rt.h SDK_BASE)
@@ -474,7 +511,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         add_unit(&units, t.entry, work, "gamelib_entry");
         // (SMRPG) the overrides, ahead of all the generated code in the link: with multiple definitions of a function,
         // the linker keeps the first one (like the Makefile: game_overrides.o first)
-        add_unit(&units, t.overrides, work, "game_overrides");
+        add_unit(&units, overrides, work, "game_overrides");
     }
     while (ok) {
         if (o->cancelled && o->cancelled()) {

@@ -24,6 +24,9 @@ Actualizar
   cierra el juego, ejecuta el instalador nuevo y elige esta misma carpeta como instalación y también como copia del
   juego (vale la que ya tiene: extracted\). Tus partidas y tus ajustes se quedan, y solo se vuelve a compilar lo que
   haya cambiado. (Si lo instaló RecompLauncher, es RecompLauncher quien lo actualiza: el juego no lo comprueba.)
+  Para jugar a la otra versión del juego (la 1.0.1 donde tienes la 1.0.0, o al revés): ejecuta el instalador y elige
+  esta carpeta como instalación y tu copia de esa versión como copia del juego. La copia de extracted\ se sustituye y
+  el código del juego se vuelve a compilar para ella; tus partidas y tus ajustes se quedan.
 
 Mods
   Mods de los archivos del juego (RomFS), tal como vienen para emuladores: cada uno en su propia carpeta dentro de

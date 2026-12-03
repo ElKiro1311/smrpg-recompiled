@@ -512,6 +512,11 @@ def write_if_changed(path, text):
 
 
 def main():
+    if sys.argv[1:2] == ['--write-overrides']:  # (SMRPG: game_addresses.write_overrides)
+        if len(sys.argv) != 5:
+            sys.exit('Usage: gen.py --write-overrides <tools/game_overrides.c> <exefs/main> <output .c>')
+        import game_addresses
+        return game_addresses.write_overrides(*sys.argv[2:])
     ap = argparse.ArgumentParser()
     ap.add_argument('name')
     ap.add_argument('nso')
@@ -541,7 +546,7 @@ def main():
         import patches
         HOOKS, PATCHES = patches.HOOKS, patches.PATCHES
         if getattr(game_addresses, 'GAME', 'las') != 'las':  # NOTE(SMRPG): the LAS hand-written
-            PATCHES, HOOKS = patches.SMRPG_PATCHES, {}  # instruction patches/hooks are game-specific: SMRPG's own
+            PATCHES, HOOKS = patches.smrpg_patches(version), {}  # instruction patches/hooks are game-specific: SMRPG's own
         label, build_id = game_addresses.VERSIONS[version]
         print(f'{args.name}: game version {label} (build {build_id[:16]}), address table {version}', file=sys.stderr)
     starts = m.boundaries()

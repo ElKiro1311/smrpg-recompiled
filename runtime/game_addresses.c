@@ -79,7 +79,7 @@ bool game_version_select(const char *game_dir, char *why, size_t why_size) {
     const GameVersion *v = game_version_by_build_id(id);
     if (!v) {
         snprintf(why, why_size, "these game files are an unsupported version of the game (main build ID "
-                 "%02X%02X%02X%02X%02X%02X%02X%02X): " APP_NAME " needs version 1.0.0 of the game, without updates",
+                 "%02X%02X%02X%02X%02X%02X%02X%02X): " APP_NAME " needs version 1.0.0 or 1.0.1 of the game",
                  id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7]);
         return false;
     }
@@ -93,9 +93,26 @@ bool game_version_select(const char *game_dir, char *why, size_t why_size) {
 
 const GameVersion *game_version(void) { return g_version; }
 
+static const struct { uint64_t v100, v; } smrpg_v1_0_1[] = {
+#define SMRPG_ADDR(a, b) {UINT64_C(a), UINT64_C(b)},
+#include "game_addresses/smrpg_v1_0_1.h"
+#undef SMRPG_ADDR
+};
+
+uint64_t smrpg_addr(uint64_t a) {
+    if (!g_version || !strcmp(g_version->key, "v1_0_0")) return a;
+    if (!strcmp(g_version->key, "v1_0_1"))
+        for (size_t i = 0; i < sizeof smrpg_v1_0_1 / sizeof *smrpg_v1_0_1; i++)
+            if (smrpg_v1_0_1[i].v100 == a) return smrpg_v1_0_1[i].v;
+    LOG("[game] main 1.0.0's %#llx has no place in version %s (game_addresses/smrpg_%s.h)\n", (unsigned long long)a,
+        g_version->label, g_version->key);
+    return 0;
+}
+
 uint64_t game_romfs_bytes(const GameVersion *v) {
     if (!v) return 0;
     if (!strcmp(v->key, "v1_0_0")) return 6820987323ull;  // (SMRPG 1.0.0: the sum of the version's 1934 files, without the extractor's _filelist.json: as the audit adds them)
+    if (!strcmp(v->key, "v1_0_1")) return 6820991879ull;  // (SMRPG 1.0.1: ditto, 1934 files)
     return 0;
 }
 

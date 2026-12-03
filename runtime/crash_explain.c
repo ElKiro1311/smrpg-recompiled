@@ -18,7 +18,7 @@ int rt_romfs_files = -1;   // the game's own RomFS files (runtime/services/fs.c;
 uint64_t rt_romfs_bytes;   // their sizes summed (issue #391: one damaged file, every file there)
 int rt_romfs_missing;      // the game's files not found by name and size (#391: a renamed file keeps count and bytes)
 int rt_mods_on;            // (SMRPG) mods laid over the game's files (services/fs.c; their files aren't counted above)
-enum { ROMFS_FILES = 1934 };  // (SMRPG 1.0.0, without the extractor's _filelist.json; launcher.mm counts the same)
+enum { ROMFS_FILES = 1934 };  // (SMRPG 1.0.0 and 1.0.1 alike, without the extractor's _filelist.json; launcher.mm counts the same)
 
 void rt_fatal_msg(const char *fmt, ...) {
     char b[512];
@@ -98,8 +98,8 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
                  "files by itself.");
     } else if (has("unsupported version of the game")) {
         snprintf(head, sizeof head, "Wrong version of the game");
-        snprintf(what, sizeof what, "" APP_NAME " needs version 1.0.0 of the game, without updates. Run the setup "
-                 "again with those game files.");
+        snprintf(what, sizeof what, "" APP_NAME " needs version 1.0.0 or 1.0.1 of the game. Run the setup again with "
+                 "one of those.");
     } else if (has("no font for the game's text")) {
         snprintf(head, sizeof head, "No font for the game's text");
         snprintf(what, sizeof what, "Import the Switch fonts in Settings (Game font), or reinstall " APP_NAME " - it "

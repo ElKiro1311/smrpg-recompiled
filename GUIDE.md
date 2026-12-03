@@ -2,18 +2,18 @@
 
 **English** · [Español](GUIDE.es.md)
 
-An unofficial static recompilation of Super Mario RPG (Switch, 1.0.0) for PC with Vulkan. It needs the files of your own
+An unofficial static recompilation of Super Mario RPG (Switch, 1.0.0 and 1.0.1) for PC with Vulkan. It needs the files of your own
 copy of the game, already extracted (the `exefs` and `romfs` folders), which are not in this repository. A fan project,
 not affiliated with Nintendo or Square Enix; Super Mario RPG is a trademark of Nintendo.
 
 ## Installing (to play without the development environment)
 
 `SMRPG-Recomp-Installer-<version>.exe` (from the GitHub release, or `make installer` → `build/dist/`): a window where you
-choose **the folder of your extracted copy of the game** (the one with `exefs` and `romfs`, version 1.0.0; an earlier
-installation works too) and the **installation folder**. When you press Install:
+choose **the folder of your extracted copy of the game** (the one with `exefs` and `romfs`, version 1.0.0 or 1.0.1; an
+earlier installation works too) and the **installation folder**. When you press Install:
 
-1. it checks your copy before touching anything (Super Mario RPG 1.0.0: the build ID of `exefs/main`, the title and the
-   1,934 RomFS files by path and size) and puts it in the installation's `extracted/`: with hard links if it is on the
+1. it checks your copy before touching anything (Super Mario RPG 1.0.0 or 1.0.1: the build ID of `exefs/main`, the title
+   and the 1,934 RomFS files of that version by path and size) and puts it in the installation's `extracted/`: with hard links if it is on the
    same drive (no extra time or space) and, if not, copied;
 2. it copies the program (the executable, its DLLs and `builder\`: **nothing from the game**);
 3. it builds the game code **on your PC and inside the installer itself**, without opening other processes:
@@ -26,7 +26,10 @@ installation works too) and the **installation folder**. When you press Install:
 It asks for about 11 GB free (4 if the copy is on the same drive) and a path of at most 110 characters (the game does
 not use long Windows paths). If it is interrupted, it resumes; installing over an earlier installation (with the game
 closed; the installation itself works as the copy of the game) updates it without touching the saves (`save/`) or the
-settings (`larecomp.ini`). Logs: `install.log` and `build.log` in the folder.
+settings (`larecomp.ini`). To switch an installation to the other version of the game (1.0.1 where you had 1.0.0, or
+back), install over it choosing your copy of that version: the installation's copy is replaced (the two versions are
+never mixed) and the game code is built again for it; your saves stay (a 1.0.0 save loads in 1.0.1). Logs:
+`install.log` and `build.log` in the folder.
 
 The installer is in Spanish when Windows is, and in English otherwise (`--lang en|es` forces one).
 
@@ -142,7 +145,7 @@ mods\
 - The mod's `romfs` folder is looked for up to three folders down (`<mod>\romfs`, `<mod>\0100BC0018138000\romfs`,
   `<mod>\atmosphere\contents\0100BC0018138000\romfs`); a folder named for another game's title ID is skipped.
 - Only mods of the game's files: mods that patch the game's program (`exefs`, cheats) don't apply to the recompiled
-  code. The port plays version 1.0.0 of the game: a mod that needs a later update of it may not match.
+  code. The port plays versions 1.0.0 and 1.0.1 of the game: a mod made for a later update may not match.
 - Mods for the game: [GameBanana](https://gamebanana.com/games/18647). RecompLauncher can't install this kind of mod by
   itself yet: put them in `mods\` by hand.
 

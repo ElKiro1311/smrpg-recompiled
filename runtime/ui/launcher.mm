@@ -175,7 +175,7 @@ static bool file_exists(const std::string &p) {
 // With check (base: where the path inside romfs starts), the files that aren't the game's are named in the log, the
 // first ROMFS_ODD_LOGGED of them (check->odd counts them all), and copies of the game code at the romfs root
 // (game_romfs_exefs_copy, game: the game folder) are left out of the count and the bytes (check->copies).
-enum { ROMFS_FILES = 1934, ROMFS_ODD_LOGGED = 20 };  // (SMRPG 1.0.0, without the extractor's _filelist.json)
+enum { ROMFS_FILES = 1934, ROMFS_ODD_LOGGED = 20 };  // (SMRPG 1.0.0 and 1.0.1 alike, without the extractor's _filelist.json)
 struct RomfsCheckWalk { GameRomfsCheck *check; size_t base; int odd; const char *game; int copies; };
 static int count_files(const std::string &dir, int depth = 0, uint64_t *bytes = NULL, RomfsCheckWalk *check = NULL) {
     DIR *d = depth < 12 ? opendir(dir.c_str()) : NULL;
@@ -278,7 +278,7 @@ static const char *status_hint(const std::string &why) {
     if (why.rfind("Game files incomplete", 0) == 0)
         return "Some of the game's files are missing, usually from a copy or unzip that stopped partway. Copy your game "
                "files again, then choose that folder and set them up again.";
-    if (why == "Wrong version of the game") return "" APP_NAME " needs version 1.0.0, 1.0.1 or 1.1.0 of the game.";
+    if (why == "Wrong version of the game") return "" APP_NAME " needs version 1.0.0 or 1.0.1 of the game.";
     if (why == "Game code not built yet") return "Set up the game files to build it (a few minutes, only once).";
     return "Set up the game files to play.";
 }
@@ -315,7 +315,7 @@ static void set_failure(int k, int have = -1, const char *reason = NULL) {
         PICK_FOLDER_HINT,
         "" APP_NAME " needs the game's own files (the exefs and romfs folders), not .xci / .nsp / .nca files.",
         "Make sure there's about 12 GB free and try again.",
-        "" APP_NAME " needs version 1.0.0, 1.0.1 or 1.1.0 of the game.",
+        "" APP_NAME " needs version 1.0.0 or 1.0.1 of the game.",
         "Some of the game's files are missing - usually a copy or unzip that stopped partway. Copy the game files "
         "again so none are missing, then choose the folder again.",
         "Make sure there's about 2 GB free and try again. If it keeps happening, report it on GitHub."};

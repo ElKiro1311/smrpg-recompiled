@@ -24,6 +24,9 @@ Updating
   new installer and choose this same folder both as the installation and as the copy of the game (the one it already
   has, extracted\, works). Your saves and settings stay, and only what changed is compiled again. (Installed by
   RecompLauncher, it is RecompLauncher that updates it: the game doesn't check.)
+  To play the other version of the game (1.0.1 where you have 1.0.0, or back): run the installer and choose this
+  folder as the installation and your copy of that version as the copy of the game. The copy in extracted\ is
+  replaced and the game code is built again for it; your saves and settings stay.
 
 Mods
   Mods of the game's files (RomFS), as they come for emulators: each in a folder of its own inside mods\, with the

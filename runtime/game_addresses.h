@@ -47,6 +47,10 @@ const char *game_release_label(const char *exefs_dir, char *buf, size_t size);
 bool game_version_select(const char *game_dir, char *why, size_t why_size);
 // The selected version (NULL before game_version_select).
 const GameVersion *game_version(void);
+// (SMRPG) The address that a of main 1.0.0 (a function, a place in one, a variable) has in the selected version
+// (game_addresses/smrpg_<key>.h, from tools/smrpg_versions.py); a itself for 1.0.0 or before a version is selected. 0
+// (and a line in the log) for an address the table does not have: the code that asks treats it as not found.
+uint64_t smrpg_addr(uint64_t a);
 // The bytes of all the game's RomFS files in version v, summed (0: unknown). A copy with every file there but another
 // total has a damaged or changed file (issue #391). Only the totals ship.
 uint64_t game_romfs_bytes(const GameVersion *v);

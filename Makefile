@@ -121,13 +121,15 @@ endif
 
 # GAMELIB_ID: what the game code library is built from (the generator, the headers it is compiled against, the
 # flags). A library with another id is rebuilt by the start screen, never loaded.
-GAMELIB_SRCS := tools/game_addresses.py runtime/game_addresses/versions.h $(wildcard runtime/game_addresses/patches_v*.h) tools/gen.py tools/lifter.py tools/analyze.py tools/nso.py tools/passes.py tools/patches.py \
+GAMELIB_SRCS := tools/game_addresses.py runtime/game_addresses/versions.h $(wildcard runtime/game_addresses/patches_v*.h) \
+                $(wildcard runtime/game_addresses/smrpg_v*.h) tools/gen.py tools/lifter.py tools/analyze.py tools/nso.py tools/passes.py tools/patches.py \
                 tools/simd_c.py tools/rando/patch_variants.json tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
                 runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h
 GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 # GAMELIB_SAME: <this id>:<an earlier id>, the same code (only comments changed in between): the library keeps the earlier
-# id, so that one built then is not built again
-GAMELIB_SAME := 191078633b3e4932:0d95d0ee15bac0df
+# id, so that one built then is not built again. (0.60: 1.0.1 added; 1.0.0's generated code is byte for byte 0.59's.
+# Each system has its own id, the flags are in it: Windows first, then Linux x86_64.)
+GAMELIB_SAME := 69cfa69b6a55a9b9:6a7518295c844a25 5c7cb8136c4e3fba:dbd343898903f5dd
 GAMELIB_ID := $(or $(patsubst $(GAMELIB_ID):%,%,$(filter $(GAMELIB_ID):%,$(GAMELIB_SAME))),$(GAMELIB_ID))
 # The library's own id adds the game's main build ID (what `make gen` generated from: $(GEN)/main/main_build_id.txt),
 # so game code for another game version is never loaded (runtime/gamelib.h gamelib_full_id)
@@ -155,7 +157,13 @@ $(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h runtime/simd.h runtime/simd_fp.h
 	@mkdir -p $(dir $@)
 	@$(CC) $(GENFLAGS) -c $< -o $@
 
-$(B)/obj/tools/game_overrides.o: tools/game_overrides.c runtime/cpu.h
+# (SMRPG) tools/game_overrides.c with its addresses moved to the game version $(GEN) was generated from (gen.py
+# --write-overrides, runtime/game_addresses/smrpg_<version>.h: the same text for 1.0.0). Not in $(GEN)/main: that is
+# the generated code's (GEN_SRC)
+$(GEN)/game_overrides.c: tools/game_overrides.c $(GEN)/main/main_build_id.txt tools/gen.py tools/game_addresses.py \
+                         runtime/game_addresses/versions.h $(wildcard runtime/game_addresses/smrpg_v*.h)
+	$(PY) tools/gen.py --write-overrides $< $(GEN)/main/main_build_id.txt $@
+$(B)/obj/tools/game_overrides.o: $(GEN)/game_overrides.c runtime/cpu.h
 	@mkdir -p $(dir $@)
 	$(CC) $(GENFLAGS) -c $< -o $@
 
@@ -363,6 +371,7 @@ installer: build/gen-venv/.ok $(BUILDER)/builder.dll
 	@for d in loader upscaler framegeneration; do [ -f build/amd_fidelityfx_$${d}_vk.dll ] || \
 	    { echo "the AMD FSR DLLs are missing in build/ (third_party/amd-fsr/README.txt)"; exit 1; }; done
 	@[ -f build/lsfg/windows/lsfg.dll ] || { echo "lsfg.dll is missing (sh tools/lsfg/build.sh windows)"; exit 1; }
+	$(GEN_VPY) tools/smrpg_versions.py --sources  # (every game version's table has the addresses the port names)
 	@[ "$(WITH_STREAMLINE)" != 1 ] || for d in $(SL_DLLS); do [ -f "$(STREAMLINE)/bin/x64/$$d" ] || \
 	    { echo "NVIDIA Streamline's $$d is missing in $(STREAMLINE)/bin/x64 (third_party/nvidia-streamline/README.txt)"; exit 1; }; done
 	$(MAKE) B=$(WIN_B) DEPS=$(CURDIR)/build/deps-win RELEASE=1 $(WIN_B)/smrpg-recomp.exe

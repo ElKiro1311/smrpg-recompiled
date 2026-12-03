@@ -1,6 +1,6 @@
 # Notes for agents
 
-- **What this is.** SMRPG Recomp: an unofficial port of *Super Mario RPG* (Switch, 2023, v1.0.0 only) to Windows, built
+- **What this is.** SMRPG Recomp: an unofficial port of *Super Mario RPG* (Switch, 2023, v1.0.0 and v1.0.1) to Windows, built
   on the LAS Recomp runtime, which statically recompiles the Switch release of *Link's Awakening*. The Android port is in
   [smrpg-recompiled-android](https://github.com/ElKiro1311/smrpg-recompiled-android). Read [STATUS.md](STATUS.md) and
   [CHANGELOG.txt](CHANGELOG.txt) before changing anything; the rest of this file is LAS Recomp's and still applies where
@@ -54,7 +54,12 @@
 
 - **Addresses and patches.**
   - Every game address goes through the version tables and `GA(NAME)`. The game ships as v1.0.0, v1.0.1 and
-    v1.1.0, and unknown build IDs are refused (SMRPG Recomp: only v1.0.0).
+    v1.1.0, and unknown build IDs are refused (SMRPG Recomp: v1.0.0 and v1.0.1).
+  - (SMRPG Recomp) Its own addresses are written as main 1.0.0's, in `tools/game_overrides.c`, the SMRPG part of
+    `tools/patches.py` and `smrpg_addr()` in `runtime/hle/`. `runtime/game_addresses/smrpg_v1_0_1.h` moves each one to
+    1.0.1 (made and checked by `tools/smrpg_versions.py`, which needs both copies of the game); the builders compile
+    `game_overrides.c` through `gen.py --write-overrides`. A new 1.0.0 address in those files means running
+    `tools/smrpg_versions.py <1.0.0 copy> <1.0.1 copy>` again; the generator refuses one the table lacks.
   - Every patch in `tools/patches.py` asserts the original instruction word, so a wrong address fails loudly.
     Keep it that way.
   - Run `python tools/test_game_addresses.py` after touching addresses.

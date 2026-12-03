@@ -2,18 +2,18 @@
 
 [English](GUIDE.md) · **Español**
 
-Port no oficial, por recompilación estática, de Super Mario RPG (Switch, 1.0.0) a PC con Vulkan. Necesita los archivos
+Port no oficial, por recompilación estática, de Super Mario RPG (Switch, 1.0.0 y 1.0.1) a PC con Vulkan. Necesita los archivos
 de tu propia copia del juego, ya extraídos (las carpetas `exefs` y `romfs`), que no van en este repositorio. Proyecto
 de aficionados, sin relación con Nintendo ni con Square Enix; Super Mario RPG es marca de Nintendo.
 
 ## Instalar (para jugar sin el entorno de desarrollo)
 
 `SMRPG-Recomp-Installer-<versión>.exe` (de la release de GitHub, o `make installer` → `build/dist/`): una ventana donde
-se elige **la carpeta de tu copia del juego, ya extraída** (la que trae `exefs` y `romfs`, versión 1.0.0; también vale
-una instalación anterior) y la **carpeta de instalación**. Al pulsar Instalar:
+se elige **la carpeta de tu copia del juego, ya extraída** (la que trae `exefs` y `romfs`, versión 1.0.0 o 1.0.1; también
+vale una instalación anterior) y la **carpeta de instalación**. Al pulsar Instalar:
 
-1. comprueba tu copia antes de tocar nada (Super Mario RPG 1.0.0: el build ID de `exefs/main`, el título y los 1.934
-   archivos de la RomFS por su ruta y su tamaño) y la pone en `extracted/` de la instalación: con enlaces duros si está
+1. comprueba tu copia antes de tocar nada (Super Mario RPG 1.0.0 o 1.0.1: el build ID de `exefs/main`, el título y los
+   1.934 archivos de la RomFS de esa versión por su ruta y su tamaño) y la pone en `extracted/` de la instalación: con enlaces duros si está
    en la misma unidad (ni tiempo ni sitio de más) y, si no, copiada;
 2. copia el programa (el ejecutable, sus DLL y `builder\`: **nada del juego**);
 3. construye el código del juego **en tu PC y dentro del propio instalador**, sin abrir otros procesos:
@@ -25,7 +25,10 @@ una instalación anterior) y la **carpeta de instalación**. Al pulsar Instalar:
 Pide unos 11 GB libres (4 si la copia está en la misma unidad) y una ruta de como mucho 110 caracteres (el juego no
 usa rutas largas de Windows). Si se corta, se reanuda; instalar encima de una instalación anterior (con el juego cerrado;
 como copia del juego vale la propia instalación) la actualiza sin tocar las partidas (`save/`) ni los ajustes
-(`larecomp.ini`). Registros: `install.log` y `build.log` en la carpeta.
+(`larecomp.ini`). Para pasar una instalación a la otra versión del juego (la 1.0.1 donde tenías la 1.0.0, o al revés),
+instala encima eligiendo tu copia de esa versión: la copia de la instalación se sustituye (las dos versiones nunca se
+mezclan) y el código del juego se vuelve a compilar para ella; tus partidas se quedan (una partida de la 1.0.0 se carga
+en la 1.0.1). Registros: `install.log` y `build.log` en la carpeta.
 
 El instalador sale en español con Windows en español, y en inglés si no (`--lang en|es` fuerza uno).
 
@@ -141,7 +144,8 @@ mods\
 - La carpeta `romfs` del mod se busca hasta tres carpetas más abajo (`<mod>\romfs`, `<mod>\0100BC0018138000\romfs`,
   `<mod>\atmosphere\contents\0100BC0018138000\romfs`); una carpeta con el ID de título de otro juego se salta.
 - Solo mods de los archivos del juego: los que parchean el programa del juego (`exefs`, trucos) no sirven para el código
-  recompilado. El port es la versión 1.0.0 del juego: un mod que necesite una actualización posterior puede no cuadrar.
+  recompilado. El port juega las versiones 1.0.0 y 1.0.1 del juego: un mod hecho para una actualización posterior puede
+  no cuadrar.
 - Mods del juego: [GameBanana](https://gamebanana.com/games/18647). RecompLauncher todavía no instala este tipo de mods por
   sí solo: ponlos a mano en `mods\`.
 

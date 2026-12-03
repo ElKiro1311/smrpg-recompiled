@@ -2,9 +2,10 @@
 //
 // The window asks for your extracted copy of the game (the folder with exefs\ and romfs\) and the installation folder.
 // On installing:
-//   1. it checks the copy before writing anything (Super Mario RPG, its title ID, in version 1.0.0: the build ID of
-//      exefs\main, the only one the port knows; and the RomFS files, by their paths and sizes) and puts it in
-//      <folder>\extracted: with hard links if it is on the same drive, or copied;
+//   1. it checks the copy before writing anything (Super Mario RPG, its title ID, in version 1.0.0 or 1.0.1: the build
+//      ID of exefs\main; and the RomFS files of that version, by their paths and sizes) and puts it in
+//      <folder>\extracted: with hard links if it is on the same drive, or copied (a copy of the other version
+//      replaces the one there: put_game);
 //   2. it copies the program it carries inside (smrpg-recomp.exe, its DLLs, gamelib-src and builder\: nothing of the
 //      game) to the folder; from a 0.47 it removes what is no longer used (lasgen\ and zig\);
 //   3. it builds the game code on this PC, INSIDE this process, with no child processes: it loads
@@ -60,8 +61,13 @@
 #define APP_NAME L"SMRPG Recomp"
 #define OLD_APP_NAME L"Super Mario RPG Recomp"  // (the name up to 0.50: the one on its shortcuts)
 #define GAME_TID 0x0100BC0018138000ull
-// 1.0.0's exefs/main: the only version the port knows (runtime/game_addresses/versions.h)
-static const char GAME_BUILD_ID[] = "e968832cade2ad7cbd85b6c6dfe1d9c1";
+// The versions the port knows (runtime/game_addresses/versions.h): the build ID of each one's exefs/main, and its bit in
+// runtime/game_addresses/romfs_files.h
+static const struct { const char *build_id, *label; uint8_t romfs_bit; } GAME_VERSIONS[] = {
+    {"e968832cade2ad7cbd85b6c6dfe1d9c1", "1.0.0", 1},
+    {"97f9664cfb2721546954cdeb3b303a4c", "1.0.1", 2},
+};
+static int g_version;  // the one of the copy that check_exefs passed last (its index in GAME_VERSIONS)
 #define NEED_BYTES (10ull << 30)  // free space required: the game 6.4 GB + the program 0.45 + what is compiled ~1.4
 #define MAX_DEST_CHARS 110        // the longest RomFS path is 137 characters and the program does not use long paths
 #define PACK_MAGIC "SMRPGPK1"
@@ -323,7 +329,7 @@ static bool game_running_wait(const wchar_t *dest, bool wait) {
 // ======================================================================== the copy of the game (already extracted)
 // Whoever installs picks the folder of their extracted copy of the game: the one with exefs\ and romfs\ (if they pick
 // one of the two, the one above it counts; if they pick an earlier installation, its extracted\). Before writing
-// anything it is checked to be Super Mario RPG 1.0.0: the build ID of exefs\main (the only version the port knows), the
+// anything it is checked to be Super Mario RPG 1.0.0 or 1.0.1: the build ID of exefs\main (GAME_VERSIONS), the
 // title in exefs\main.npdm and every RomFS file by its path and size, with the hashes in
 // runtime/game_addresses/romfs_files.h (the same ones the program checks its copy with: only hashes, no names or data
 // of the game). Then it goes to <dest>\extracted: with hard links if the copy is on the same drive (no extra time or
@@ -346,7 +352,7 @@ static uint64_t romfs_hash(const char *rel, uint64_t size) {
     return h;
 }
 
-// The table entry with that hash in 1.0.0 (bit 0), or -1
+// The table entry with that hash in the copy's version (g_version's bit), or -1
 static int romfs_entry(uint64_t h) {
     size_t lo = 0, hi = ROMFS_ENTRIES;
     while (lo < hi) {
@@ -354,7 +360,8 @@ static int romfs_entry(uint64_t h) {
         if (ROMFS_TABLE[mid].hash < h) lo = mid + 1;
         else hi = mid;
     }
-    return lo < ROMFS_ENTRIES && ROMFS_TABLE[lo].hash == h && (ROMFS_TABLE[lo].versions & 1) ? (int)lo : -1;
+    return lo < ROMFS_ENTRIES && ROMFS_TABLE[lo].hash == h &&
+           (ROMFS_TABLE[lo].versions & GAME_VERSIONS[g_version].romfs_bit) ? (int)lo : -1;
 }
 
 static void join_utf8(wchar_t *out, size_t cap, const wchar_t *base, const char *rel) {
@@ -446,7 +453,18 @@ static bool game_root(const wchar_t *picked, wchar_t *out, size_t cap) {
     return true;
 }
 
-// exefs\main (its build ID: 1.0.0) and exefs\main.npdm (Super Mario RPG's title); also when picking the folder
+// The build ID of <root>\exefs\main (32 hex digits), or false if there is none
+static bool main_build_id(const wchar_t *root, char id[33]) {
+    wchar_t p[1300];
+    uint8_t nso[0x60];
+    swprintf(p, 1300, L"%ls\\exefs\\main", root);
+    if (!read_head(p, 0, nso, sizeof nso) || memcmp(nso, "NSO0", 4)) return false;
+    for (int i = 0; i < 16; i++) snprintf(id + 2 * i, 3, "%02x", nso[0x40 + i]);
+    return true;
+}
+
+// exefs\main (its build ID: a version of GAME_VERSIONS, then g_version) and exefs\main.npdm (Super Mario RPG's
+// title); also when picking the folder
 static bool check_exefs(const wchar_t *root) {
     wchar_t p[1300];
     uint8_t nso[0x60];
@@ -457,10 +475,14 @@ static bool check_exefs(const wchar_t *root) {
     if (memcmp(nso, "NSO0", 4)) return fail(L"The game's program (exefs\\main) does not have the expected format.");
     char id[33];
     for (int i = 0; i < 16; i++) snprintf(id + 2 * i, 3, "%02x", nso[0x40 + i]);
-    logf_("exefs\\main: build ID %s", id);
-    if (strcmp(id, GAME_BUILD_ID))
-        return fail(L"Your copy is another version of the game (build %.16hs): the port only works with 1.0.0 (build "
-                    L"%.16hs), the base game without updates.", id, GAME_BUILD_ID);
+    int v = -1;
+    for (int i = 0; i < (int)(sizeof GAME_VERSIONS / sizeof *GAME_VERSIONS); i++)
+        if (!strcmp(id, GAME_VERSIONS[i].build_id)) v = i;
+    logf_("exefs\\main: build ID %s (%s)", id, v < 0 ? "unknown version" : GAME_VERSIONS[v].label);
+    if (v < 0)
+        return fail(L"Your copy is another version of the game (build %.16hs): the port works with versions 1.0.0 and "
+                    L"1.0.1 of the game.", id);
+    g_version = v;
     uint8_t meta[0x80], aci[0x18];
     swprintf(p, 1300, L"%ls\\exefs\\main.npdm", root);
     uint32_t aci_off = 0;
@@ -499,7 +521,8 @@ static bool check_game(const wchar_t *picked, Game *g) {
     uint8_t *seen = (uint8_t *)calloc(ROMFS_ENTRIES, 1);
     bool ok = seen && list_dir(g->root, L"exefs", false, &ex, 0) && list_dir(g->root, L"romfs", true, &rf, 0);
     int want = 0, have = 0, other = 0;
-    for (size_t i = 0; i < ROMFS_ENTRIES; i++) want += ROMFS_TABLE[i].versions & 1;
+    const char *label = GAME_VERSIONS[g_version].label;
+    for (size_t i = 0; i < ROMFS_ENTRIES; i++) want += (ROMFS_TABLE[i].versions & GAME_VERSIONS[g_version].romfs_bit) != 0;
     for (int i = 0; ok && i < ex.n; i++) ok = glist_add(&g->files, ex.f[i].rel, ex.f[i].size), g->bytes += ex.f[i].size;
     for (int i = 0; ok && i < rf.n; i++) {  // (each file of the table, once: a folder does not have two alike)
         char u[1200];
@@ -510,7 +533,7 @@ static bool check_game(const wchar_t *picked, Game *g) {
             seen[e] = 1, have++;
             ok = glist_add(&g->files, rf.f[i].rel, rf.f[i].size), g->bytes += rf.f[i].size;
         } else if (++other <= 10) {
-            logf_("RomFS: %s (%llu bytes) is not a file of 1.0.0: not used", u, (unsigned long long)rf.f[i].size);
+            logf_("RomFS: %s (%llu bytes) is not a file of %s: not used", u, (unsigned long long)rf.f[i].size, label);
         }
     }
     free(seen), glist_free(&ex), glist_free(&rf);
@@ -522,7 +545,8 @@ static bool check_game(const wchar_t *picked, Game *g) {
           g->bytes / 1e9);
     if (have < want)
         return fail(L"The RomFS of your copy lacks %d of its %d files (or they have another size): it is incomplete "
-                    L"or it is not version 1.0.0. Put the whole of it in place again.", want - have, want);
+                    L"or it is not version %hs, like its exefs. Put the whole of it in place again.", want - have, want,
+                    label);
     return true;
 }
 
@@ -560,12 +584,65 @@ static bool link_unsupported(DWORD e) {
     return e == ERROR_NOT_SAME_DEVICE || e == ERROR_NOT_SUPPORTED || e == ERROR_INVALID_FUNCTION || e == ERROR_TOO_MANY_LINKS;
 }
 
+static void remove_tree(const wchar_t *dir, int *n);
+
+// (SMRPG) Removes the game's files from the installation's extracted\ (its exefs\ and romfs\: nothing else there),
+// exefs\main the first; never through a link: if extracted\ or one of those two is a link to another folder, it fails
+// without touching anything. True when none of it is left.
+static bool clear_copy(const wchar_t *ext, const char *had) {
+    static const wchar_t *const sub[] = {L"exefs", L"romfs"};
+    wchar_t p[1300], lp[2100];
+    DWORD a = GetFileAttributesW(ext);
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT))
+        return fail(L"%ls is a link to another folder: the installer does not remove anything through it. Remove that "
+                    L"link (the installation keeps its own copy of the game there) and install again.", ext);
+    for (int i = 0; i < 2; i++) {
+        swprintf(p, 1300, L"%ls\\%ls", ext, sub[i]);
+        a = GetFileAttributesW(p);
+        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT))
+            return fail(L"%ls is a link to another folder: the installer does not remove anything through it. Remove "
+                        L"that link (the installation keeps its own copy of the game there) and install again.", p);
+    }
+    int n = 0;
+    swprintf(p, 1300, L"%ls\\exefs\\main", ext);  // (first: an interrupted removal leaves no version behind)
+    long_path(lp, 2100, p);
+    if (GetFileAttributesW(lp) != INVALID_FILE_ATTRIBUTES) {
+        SetFileAttributesW(lp, FILE_ATTRIBUTE_NORMAL);
+        if (!DeleteFileW(lp))
+            return fail(L"%ls could not be removed (error %lu): is the game open? Close it and install again.", p,
+                        GetLastError());
+        n++;
+    }
+    for (int i = 0; i < 2; i++) {
+        swprintf(p, 1300, L"%ls\\%ls", ext, sub[i]);
+        long_path(lp, 2100, p);
+        a = GetFileAttributesW(lp);
+        if (a == INVALID_FILE_ATTRIBUTES) continue;
+        if (a & FILE_ATTRIBUTE_DIRECTORY) remove_tree(lp, &n);
+        if (GetFileAttributesW(lp) != INVALID_FILE_ATTRIBUTES)
+            return fail(L"%ls could not be removed (error %lu): is the game open? Close it and install again.", p,
+                        GetLastError());
+    }
+    if (n) logf_("the installation's copy of the game was %s: its %d files removed", had, n);
+    return true;
+}
+
 // Step 1b: the checked copy -> <dest>\extracted (whatever is already there with its size stays: an earlier
-// installation, or the copy itself if that one was picked)
+// installation of the same version, or the copy itself if that one was picked)
 static bool put_game(const Game *g, const wchar_t *dest, double f0, double f1) {
     wchar_t ext[1300];
     swprintf(ext, 1300, L"%ls\\extracted", dest);
     if (!mkdirs(ext)) return fail(L"%ls could not be created (error %lu).", ext, GetLastError());
+    // (SMRPG) another version of the game there (1.0.0 and 1.0.1 have files with the same path and size but other
+    // contents: main.npdm, monster.tbl, resources.assets...), or none: what extracted\ has of the game goes first
+    char had[33] = "";
+    bool known = main_build_id(ext, had);
+    if (!known || strcmp(had, GAME_VERSIONS[g_version].build_id)) {
+        const char *label = known ? "another version" : "incomplete";
+        for (int i = 0; known && i < (int)(sizeof GAME_VERSIONS / sizeof *GAME_VERSIONS); i++)
+            if (!strcmp(had, GAME_VERSIONS[i].build_id)) label = GAME_VERSIONS[i].label;
+        if (!clear_copy(ext, label)) return false;
+    }
     bool link = true, space_checked = false;  // (links while they work: not on another drive or on FAT32 / exFAT)
     int linked = 0, copied = 0, kept = 0, link_fails = 0;
     CopyProg c = {0, g->bytes, f0, f1, GetTickCount(), L""};
@@ -1276,6 +1353,18 @@ static bool stamp_current(const wchar_t *dest) {  // (and the copy and the game 
     return ok;
 }
 
+// (SMRPG) The copy --game names is the version already in the installation (or it cannot be read: the stamp decides
+// alone). Another version is put in place again, and its game code built.
+static bool copy_same_version(const wchar_t *picked, const wchar_t *dest) {
+    wchar_t root[1200], ext[1300];
+    char a[33], b[33];
+    if (!picked[0] || !game_root(picked, root, 1200) || !main_build_id(root, a)) return true;
+    swprintf(ext, 1300, L"%ls\\extracted", dest);
+    if (main_build_id(ext, b) && !strcmp(a, b)) return true;
+    logf_("the copy is build %.16s, the installation's another one: it is put in place again", a);
+    return false;
+}
+
 static DWORD WINAPI install_thread(void *arg) {
     (void)arg;
     g_error[0] = 0;
@@ -1292,7 +1381,7 @@ static DWORD WINAPI install_thread(void *arg) {
             g_ok = check_game(g_game, &game) && put_game(&game, g_dest, 0, 1);
         } else if (!g_in_place && game_running_wait(g_dest, g_auto)) {  // (in place: --prepare itself runs this)
             fail(L"The game in that folder is open: close it and press Install again.");
-        } else if (g_in_place && g_auto && stamp_current(g_dest)) {
+        } else if (g_in_place && g_auto && stamp_current(g_dest) && copy_same_version(g_game, g_dest)) {
             g_ok = already = true;  // (the launcher's setup step again for the same version: a reinstall, Easy Setup)
             logf_("built already by this version (%s, for %s)", INSTALLER_VERSION, cpu_level_now());
             set_status(1, L"Already built");
@@ -1409,8 +1498,8 @@ static void show_free_space(HWND w) {
     SetDlgItemTextW(w, ID_I2, t);
 }
 
-// Below the copy's field: whether it is Super Mario RPG 1.0.0 (the quick part, exefs; the RomFS is checked when
-// installing)
+// Below the copy's field: whether it is Super Mario RPG 1.0.0 or 1.0.1 (the quick part, exefs; the RomFS is checked
+// when installing)
 static bool g_game_bad;
 static void describe_game(HWND w) {
     wchar_t typed[1200], picked[1200], root[1200], t[2100], romfs[1300], saved[2048];
@@ -1425,8 +1514,9 @@ static void describe_game(HWND w) {
     } else if (game_root(picked, root, 1200) && check_exefs(root)) {
         swprintf(romfs, 1300, L"%ls\\romfs", root);
         g_game_bad = !is_dir(romfs);
-        wcscpy(t, g_game_bad ? tr(L"The romfs folder is missing next to exefs.")
-                             : tr(L"Super Mario RPG 1.0.0. The RomFS files are checked when installing."));
+        if (g_game_bad) wcscpy(t, tr(L"The romfs folder is missing next to exefs."));
+        else swprintf(t, 2100, tr(L"Super Mario RPG %hs. The RomFS files are checked when installing."),
+                      GAME_VERSIONS[g_version].label);
     } else {
         g_game_bad = true;
         swprintf(t, 2100, L"%ls", g_error[0] ? g_error : tr(L"That folder cannot be read."));
@@ -1578,7 +1668,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         CTRL(L"STATIC", APP_NAME, 0, ID_T0);
         CTRL(L"STATIC", tr(L"The PC port, from your extracted copy of the game: the installer has nothing of the game in "
                         L"it."), 0, ID_T1);
-        CTRL(L"STATIC", tr(L"1. Your extracted copy of the game (version 1.0.0)"), 0, ID_L1);
+        CTRL(L"STATIC", tr(L"1. Your extracted copy of the game (version 1.0.0 or 1.0.1)"), 0, ID_L1);
         EDIT(ID_GAME);
         CTRL(L"BUTTON", tr(L"Browse…"), WS_TABSTOP, ID_GAME_B);
         CTRL(L"STATIC", L"", 0, ID_I1);
