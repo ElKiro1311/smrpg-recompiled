@@ -18,9 +18,12 @@ Qué hay en esta carpeta
   licenses\        las licencias de lo que acompaña al programa
 
 Actualizar
-  Cierra el juego, ejecuta el instalador nuevo y elige esta misma carpeta como instalación y también como copia del
+  Cuando sale una versión nueva, el juego te avisa al abrirse (en el menú: «Actualizar ahora» o «Más tarde», y «No
+  volver a mostrarlo hasta la próxima actualización»). «Actualizar ahora» descarga el instalador nuevo (comprobado con
+  el SHA-256 de la versión), cierra el juego y actualiza esta carpeta con la copia del juego que ya tiene. A mano:
+  cierra el juego, ejecuta el instalador nuevo y elige esta misma carpeta como instalación y también como copia del
   juego (vale la que ya tiene: extracted\). Tus partidas y tus ajustes se quedan, y solo se vuelve a compilar lo que
-  haya cambiado.
+  haya cambiado. (Si lo instaló RecompLauncher, es RecompLauncher quien lo actualiza: el juego no lo comprueba.)
 
 Mods
   Mods de los archivos del juego (RomFS), tal como vienen para emuladores: cada uno en su propia carpeta dentro de

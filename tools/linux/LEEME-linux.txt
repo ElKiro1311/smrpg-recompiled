@@ -1,0 +1,29 @@
+SMRPG Recomp @VERSION@ para Linux
+=================================
+
+Super Mario RPG (Switch, 2023) recompilado para PC a partir de tu propia copia del juego.
+
+Preparar (una vez por versión)
+  ./AppRun --prepare --game=/ruta/a/tu/copia/extraída
+  (o SMRPG-Recomp-@VERSION@-Linux-x64.AppImage --prepare --game=...). La copia es la carpeta con exefs y romfs de
+  Super Mario RPG 1.0.0. Se copia a la carpeta de datos (con enlaces duros si está en el mismo disco) y allí se compila
+  el código del juego para el procesador de este PC: de unos 10 minutos a una hora, según el procesador. RecompLauncher
+  lo hace por ti.
+
+Jugar
+  ./AppRun --play (o el AppImage). El menú del port: Esc o F1 (vídeo, sonido, controles). Con mando: - y + a la vez.
+
+Dónde están tus archivos
+  Todo lo que escribe el juego va a $RECOMPLAUNCHER_DATA cuando lo abre RecompLauncher y, si no, a
+  $XDG_DATA_HOME/smrpg-recomp (~/.local/share/smrpg-recomp): extracted/ (tu copia y el código del juego compilado a
+  partir de ella), save/ (tus partidas), larecomp.ini (tu configuración), cache/ (sombreadores ya preparados),
+  lasrecomp.log y build.log. No se escribe nada junto al programa, así que una actualización puede reemplazar esta
+  carpeta.
+
+Actualizar
+  RecompLauncher lo actualiza. Si no, el juego te avisa cuando sale una versión nueva (solo fuera de RecompLauncher):
+  descarga el AppImage o el tarball nuevo y ejecuta --prepare otra vez; tus partidas y tu configuración se quedan.
+
+Necesita glibc 2.35 o posterior (Ubuntu 22.04, Fedora 36, Debian 12 y siguientes), un controlador Vulkan 1.3 y un
+procesador x86-64. AMD FSR, la generación de fotogramas de AMD y NVIDIA DLSS son solo para Windows.
+Licencias: licenses/.

@@ -596,19 +596,37 @@ static void write_tex_result(Ctx *c, int slot, const char *call, uint32_t mask, 
 }
 
 // Integer texel coordinates in guest units -> the (possibly larger) allocation of texture slot `slot`.
-static const char *RSC2(Ctx *c, int slot, const char *fmt, ...) {
+// (SMRPG) level0: a load from level 0 - in a fragment shader (GLSL) at the fragment's own guest texel it reads the
+// fragment's own texel of the allocation (prelude rscf)
+static const char *rsc_coord(Ctx *c, int slot, bool level0, const char *inner) {
     static char bufs[4][1024];
     static int bi;
     char *o = bufs[bi++ & 3];
+    if (c->stage == STAGE_VERTEX) { snprintf(o, 1024, "%s", inner); return o; }
+    c->uses_rscale = true;
+    if (level0 && c->glsl && c->stage == STAGE_FRAGMENT)
+        snprintf(o, 1024, "rscf(%s, rscale[%d], rscale[0], gl_FragCoord.xy)", inner, slot + 1);
+    else
+        snprintf(o, 1024, "rsc(%s, rscale[%d])", inner, slot + 1);
+    return o;
+}
+
+static const char *RSC2(Ctx *c, int slot, const char *fmt, ...) {
     char inner[700];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(inner, sizeof inner, fmt, ap);
     va_end(ap);
-    if (c->stage == STAGE_VERTEX) { snprintf(o, 1024, "%s", inner); return o; }
-    c->uses_rscale = true;
-    snprintf(o, 1024, "rsc(%s, rscale[%d])", inner, slot + 1);
-    return o;
+    return rsc_coord(c, slot, false, inner);
+}
+
+static const char *RSC2F(Ctx *c, int slot, const char *fmt, ...) {  // (level 0)
+    char inner[700];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(inner, sizeof inner, fmt, ap);
+    va_end(ap);
+    return rsc_coord(c, slot, true, inner);
 }
 
 // TEXS / TLDS: texture_info selects target and coordinate layout
@@ -736,15 +754,15 @@ static bool glsl_texs(Ctx *c, uint64_t w, bool fetch, int *slot_out, char *call,
         case 1: slot = tex_slot(c, index, TEXTYPE_1D, false, false);
             sprintf(call, "texelFetch(t%d, int(%s), int(%s))", slot, A, Bv); break;
         case 2: slot = tex_slot(c, index, TEXTYPE_2D, false, false);
-            sprintf(call, "texelFetch(t%d, ivec2(%s), 0)", slot, RSC2(c, slot, "uint2(%s, %s)", A, Bv)); break;
+            sprintf(call, "texelFetch(t%d, ivec2(%s), 0)", slot, RSC2F(c, slot, "uint2(%s, %s)", A, Bv)); break;
         case 4: slot = tex_slot(c, index, TEXTYPE_2D, false, false);
-            sprintf(call, "texelFetch(t%d, ivec2(%s), 0)", slot, RSC2(c, slot, "uint2(int2(%s, %s) + int2(int(%s << 28) >> 28, int(%s << 24) >> 28))", A, A1, Bv, Bv)); break;
+            sprintf(call, "texelFetch(t%d, ivec2(%s), 0)", slot, RSC2F(c, slot, "uint2(int2(%s, %s) + int2(int(%s << 28) >> 28, int(%s << 24) >> 28))", A, A1, Bv, Bv)); break;
         case 5: slot = tex_slot(c, index, TEXTYPE_2D, false, false);
             sprintf(call, "texelFetch(t%d, ivec2(%s), int(%s))", slot, RSC2(c, slot, "uint2(%s, %s)", A, A1), Bv); break;
         case 7: slot = tex_slot(c, index, TEXTYPE_3D, false, false);
             sprintf(call, "texelFetch(t%d, ivec3(%s, %s, %s), 0)", slot, A, A1, Bv); break;
         case 8: slot = tex_slot(c, index, TEXTYPE_2D_ARRAY, false, true);
-            sprintf(call, "texelFetch(t%d, ivec3(ivec2(%s), int(%s)), 0)", slot, RSC2(c, slot, "uint2(%s, %s)", A1, Bv), A); break;
+            sprintf(call, "texelFetch(t%d, ivec3(ivec2(%s), int(%s)), 0)", slot, RSC2F(c, slot, "uint2(%s, %s)", A1, Bv), A); break;
         case 12: slot = tex_slot(c, index, TEXTYPE_2D, false, false);
             sprintf(call, "texelFetch(t%d, ivec2(%s), int(%s))", slot, RSC2(c, slot, "uint2(int2(%s, %s) + int2(int(%s << 28) >> 28, int(%s << 24) >> 28))", A, A1, B1, B1), Bv); break;
         default: fail(c, "tlds info %d", info); return false;
@@ -1383,8 +1401,8 @@ static void emit_tld(Ctx *c, uint64_t w, bool bindless) {
     }
     if (target == 0 && !array) sprintf(call, "texelFetch(t%d, int(%s), %s)", slot, co[0], lodv);
     else if (target == 0) sprintf(call, "texelFetch(t%d, ivec2(int(%s), %s), %s)", slot, co[0], layer, lodv);
-    else if (target == 1 && !array) sprintf(call, "texelFetch(t%d, ivec2(%s), %s)", slot, RSC2(c, slot, "uint2(%s, %s)", co[0], co[1]), lodv);
-    else if (target == 1) sprintf(call, "texelFetch(t%d, ivec3(ivec2(%s), %s), %s)", slot, RSC2(c, slot, "uint2(%s, %s)", co[0], co[1]), layer, lodv);
+    else if (target == 1 && !array) sprintf(call, "texelFetch(t%d, ivec2(%s), %s)", slot, (strcmp(lodv, "0") ? RSC2 : RSC2F)(c, slot, "uint2(%s, %s)", co[0], co[1]), lodv);
+    else if (target == 1) sprintf(call, "texelFetch(t%d, ivec3(ivec2(%s), %s), %s)", slot, (strcmp(lodv, "0") ? RSC2 : RSC2F)(c, slot, "uint2(%s, %s)", co[0], co[1]), layer, lodv);
     else sprintf(call, "texelFetch(t%d, ivec3(int(%s), int(%s), int(%s)), %s)", slot, co[0], co[1], co[2], lodv);
     write_tex_result(c, slot, call, mask, d, RZ, false, false);
 }
@@ -2496,6 +2514,13 @@ static const char glsl_prelude[] =
     "uint bfi(uint ins, uint ctl, uint base) { uint pos = ctl & 0xFFu, len = (ctl >> 8) & 0xFFu; if (len == 0u || pos >= 32u) return base; return bitfieldInsert(base, ins, int(pos), int(min(len, 32u - pos))); }\n"
     "float fswzadd(float a, float b, uint swz, uint lane) { uint m = (swz >> ((lane & 3u) * 2u)) & 3u; float ma = m == 1u ? -1.0f : (m == 3u ? 0.0f : 1.0f); float mb = m == 2u ? -1.0f : 1.0f; return a * ma + b * mb; }\n"
     "uvec2 rsc(uvec2 c, vec4 s) { return (s.x == 1.0f && s.y == 1.0f) ? c : uvec2(floor((vec2(c) + 0.5f) * s.xy)); }\n"
+    // (SMRPG) a level-0 load at the fragment's own guest texel (t: rscale[0], the target's scale and offset; f: the
+    // fragment's position), from a texture scaled as its target: the fragment's own texel of the larger allocation. A
+    // pass that reads its source 1:1 (LOAD(_SourceSize * uv): URP's depth of field composite, in every cutscene) read one
+    // texel per guest pixel, nearest-neighbour - pixelated at any scale but 1. Any other load: rsc.
+    "uvec2 rscf(uvec2 c, vec4 s, vec4 t, vec2 f) { if (s.x == 1.0f && s.y == 1.0f) return c; vec2 p = f - t.zw; "
+    "if (s.xy == t.xy && p.x >= 0.0f && p.y >= 0.0f && uvec2(floor(p / t.xy)) == c) return uvec2(floor(p)); "
+    "return uvec2(floor((vec2(c) + 0.5f) * s.xy)); }\n"
     // a scaled texture whose contents occupy its top-left part (Dynamic resolution): sample that part
     "vec2 uvs(vec2 uv, vec4 s) { return (s.z == 1.0f && s.w == 1.0f) ? uv : min(uv, 1.0f) * s.zw; }\n";
 // The half <-> float helpers (glsl_finish: glsl_h2f_exact or glsl_h2f_native, then glsl_prelude_half).

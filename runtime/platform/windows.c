@@ -1041,6 +1041,30 @@ bool plat_onedrive_synced(const char *dir) {
 // End the process at once, skipping DLL teardown (from an atexit handler, after flushing). Exit status 0.
 void plat_terminate(void) { publish_log(); TerminateProcess(GetCurrentProcess(), 0); }
 
+// (SMRPG) the update's installer (runtime/ui/update_notice.mm): its own window, outside any job of this process's (a
+// launcher that started the game in one with "kill on close" would end it with the game: breakaway when allowed)
+bool plat_launch_detached(const char *exe, const char *args) {
+    static wchar_t wexe[1100], wcmd[4096];
+    if (MultiByteToWideChar(CP_UTF8, 0, exe, -1, wexe, 1100) <= 1) return false;
+    wchar_t wargs[3000];
+    if (MultiByteToWideChar(CP_UTF8, 0, args ? args : "", -1, wargs, 3000) <= 0) return false;
+    swprintf(wcmd, 4096, L"\"%ls\" %ls", wexe, wargs);
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    BOOL ok = CreateProcessW(wexe, wcmd, NULL, NULL, FALSE, CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP, NULL,
+                             NULL, &si, &pi);
+    if (!ok) ok = CreateProcessW(wexe, wcmd, NULL, NULL, FALSE, CREATE_NEW_PROCESS_GROUP, NULL, NULL, &si, &pi);
+    if (!ok) {
+        fprintf(stderr, "[plat] %s could not be started (error %lu)\n", exe, GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
 // ------------------------------------------------------------------ RecompLauncher's setup step (SMRPG)
 // "smrpg-recomp.exe --prepare [--game=<the player's copy>]" (recomplauncher.json's prepare). The work - checking the
 // copy, putting it in extracted\ and building the game code on this PC - is the installer's, which comes without its

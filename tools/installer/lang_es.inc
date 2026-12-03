@@ -156,6 +156,8 @@
  L"No se puede escribir en %ls: elige una carpeta tuya (no Archivos de programa)."},
 {L"That drive has %.1f GB free and about %.0f GB are needed: choose another folder or make room.",
  L"En esa unidad quedan %.1f GB libres y hacen falta unos %.0f GB: elige otra carpeta o haz sitio."},
+{L"Waiting for the game to close…",
+ L"Esperando a que se cierre el juego…"},
 {L"The game in that folder is open: close it and press Install again.",
  L"El juego de esa carpeta está abierto: ciérralo y vuelve a pulsar Instalar."},
 {L" The shortcut is on your desktop.",

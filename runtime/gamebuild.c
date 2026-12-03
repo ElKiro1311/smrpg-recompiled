@@ -614,9 +614,29 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         } else
 #endif
         {
-            compiler(&a, &t);
-            add_split(&a, GAMELIB_SHARED);
-            add(&a, "-Wl,--allow-multiple-definition");  // (SMRPG: game_overrides, the first definition)
+#ifdef __linux__
+            if (t.zig) {
+                // (SMRPG) zig cc's own option parser refuses --allow-multiple-definition (as -Wl; -z muldefs is dropped
+                // with a warning): zig's LLD itself, as zig cc runs it for a -shared link (ZIG_VERBOSE_LINK=1), without
+                // the C library - the game code's calls into it and into the runtime resolve against the program's
+                // own when it loads the library (the program is linked with -rdynamic) - and that option, as the
+                // Android port does
+                add(&a, t.cc);
+                add(&a, "ld.lld");
+                add_split(&a, "--error-limit=0 --build-id=none --eh-frame-hdr -z now -z relro -shared");
+#ifdef __aarch64__
+                add_split(&a, "-m aarch64linux");
+#else
+                add_split(&a, "-m elf_x86_64");
+#endif
+                add(&a, "--allow-multiple-definition");  // (SMRPG: game_overrides, the first definition)
+            } else
+#endif
+            {
+                compiler(&a, &t);
+                add_split(&a, GAMELIB_SHARED);
+                add(&a, "-Wl,--allow-multiple-definition");  // (SMRPG: game_overrides, the first definition)
+            }
             add(&a, "-o");
             add(&a, tmp);
             add(&a, at);

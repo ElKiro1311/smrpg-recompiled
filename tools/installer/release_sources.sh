@@ -18,8 +18,10 @@ while read -r file sha url what; do
         mv "$S/$file.part" "$S/$file"
     fi
     echo "$sha  $S/$file" | sha256sum -c --quiet || { echo "release-sources: $file is not the one in the list"; exit 1; }
-    rm -f "$OUT/$file"
-    ln "$S/$file" "$OUT/$file" 2>/dev/null || cp "$S/$file" "$OUT/$file"
+    # (attached as source-<file>: RecompLauncher never takes a file with "source" in its name for the game - a .tar.zst
+    # without it could pass for a Linux build)
+    rm -f "$OUT/source-$file"
+    ln "$S/$file" "$OUT/source-$file" 2>/dev/null || cp "$S/$file" "$OUT/source-$file"
     n=$((n + 1))
 done < tools/installer/third_party_sources.txt
 echo "release-sources: $n files, $(du -ch "$OUT"/* | tail -1 | cut -f1), in $OUT"

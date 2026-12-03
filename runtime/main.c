@@ -268,8 +268,8 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
             return plat_prepare();
 #else
-            fputs("error: --prepare is only part of the Windows build\n", stderr);
-            return 1;
+            extern int prepare_posix(int argc, char **argv);  // (runtime/prepare_posix.c: Linux, macOS)
+            return prepare_posix(argc, argv);
 #endif
         }
     plat_init();
@@ -337,6 +337,10 @@ int main(int argc, char **argv) {
                                          NULL);
             return 3;
         }
+    }
+    {  // (SMRPG) a newer release on GitHub, in the background: the menu's notice (runtime/ui/update_notice.mm)
+        extern void update_check_start(void);
+        update_check_start();
     }
     for (bool title = !skip_launcher;;) {
         if (title && no_launcher) {

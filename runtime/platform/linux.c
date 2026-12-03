@@ -553,6 +553,7 @@ bool plat_onedrive_synced(const char *dir) { (void)dir; return false; }
 // End the process at once, skipping the library teardown: as on Windows, the GPU driver's threads crashed in exit()
 // while the game's threads still submitted work.
 void plat_terminate(void) { _exit(0); }
+bool plat_launch_detached(const char *exe, const char *args) { (void)exe, (void)args; return false; }  // (SMRPG: Windows only)
 
 // (SMRPG: Windows only) runtime/platform.h
 bool plat_spawn_self(void) { return false; }

@@ -97,6 +97,9 @@ bool plat_proc_stats(PlatProcStats *s);
 bool plat_gpu_usage(double *pct);
 #if defined(_WIN32) || defined(__linux__)
 void plat_terminate(void);  // end the process now, skipping DLL teardown (exit status 0)
+// (SMRPG) Windows: starts a program with its own window that goes on after the game closes (the update's installer,
+// runtime/ui/update_notice.mm); args: its command line after the program. false: it did not start. Elsewhere: false.
+bool plat_launch_detached(const char *exe, const char *args);
 #endif
 
 // Child processes (seed generator, game-file extraction). stdout + stderr go to log_path (NULL = /dev/null).

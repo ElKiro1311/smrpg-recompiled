@@ -69,7 +69,8 @@ GAMELIB  := $(B)/lasgame.dylib
 GAMELIB_LDFLAGS := -dynamiclib -undefined dynamic_lookup  # (the runtime functions it calls: the app's own)
 GAMELIB_SHARED := -shared -Wl,-undefined,dynamic_lookup  # (the same, for the start screen's build: zig cc)
 else ifeq ($(PLATFORM),linux)
-EXE      := $(B)/lasrecomp
+# (SMRPG) the application's executable (SMRPG Recomp)
+EXE      := $(B)/smrpg-recomp
 DEPINC   := $(if $(DEPS),-I$(DEPS)/include)
 ifeq ($(ARCH),x86_64)
 GENARCH  ?= -march=x86-64-v3  # as on Windows: AVX2 + FMA for the lifted FP/SIMD code (checked at startup)
@@ -82,12 +83,17 @@ SHADERC  ?= $(shell pkg-config --libs shaderc 2>/dev/null || echo -lshaderc)
 # -rdynamic: crash backtraces name host functions (runtime/platform/linux.c)
 LDFLAGS  := -fuse-ld=lld -rdynamic $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale -lopus \
             -lvulkan $(SHADERC) -lpthread -ldl -lm
-BACKEND_SRC := $(wildcard runtime/nvn/vulkan/*.c) $(wildcard runtime/nvn/vulkan/*.cpp)
+# (SMRPG) AMD FSR 3/4 with its frame generation and NVIDIA Streamline are Windows DLLs: on Linux, the same "not
+# available" as Windows without them (runtime/nvn/vulkan/nosdk/vk_vendor_none.c)
+BACKEND_SRC := $(filter-out %/vk_fsr.cpp %/vk_fg.cpp %/vk_sl.cpp,$(wildcard runtime/nvn/vulkan/*.c) \
+               $(wildcard runtime/nvn/vulkan/*.cpp)) runtime/nvn/vulkan/nosdk/vk_vendor_none.c
 BACKEND_OBJ := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/rt/%.o,$(BACKEND_SRC)))
 IMGUI_OBJ += $(B)/imgui/imgui_impl_vulkan.o
 UIFLAGS  := -x c++  # the .mm UI sources are plain C++ apart from __APPLE__ blocks
 GAMELIB  := $(B)/lasgame.so
-GAMELIB_LDFLAGS := -shared -fuse-ld=lld  # (the runtime functions it calls: the app's own, -rdynamic)
+# (the runtime functions it calls: the app's own, -rdynamic. SMRPG: game_overrides.o goes first, and with multiple
+# definitions of a function the linker keeps the first one, as on Windows)
+GAMELIB_LDFLAGS := -shared -fuse-ld=lld -Wl,--allow-multiple-definition
 GAMELIB_SHARED := -shared
 else
 # (SMRPG) the application's executable (SMRPG Recomp)

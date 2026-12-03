@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SMRPG Recomp
+Comment=Super Mario RPG (Nintendo Switch) recompiled for PC (bring your own copy of the game)
+Exec=smrpg-recomp
+Icon=smrpg-recomp
+Categories=Game;
+Terminal=false

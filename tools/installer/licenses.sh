@@ -166,7 +166,7 @@ REL=https://github.com/ElKiro1311/smrpg-recompiled/releases/tag/${APP_VER:?APP_V
     echo "  $REL"
     while read -r file sha url what; do
         case "$file" in ''|'#'*) continue ;; esac
-        echo "  $file"
+        echo "  source-$file"
         echo "    $what"
         echo "    sha256 $sha"
         echo "    from $url"

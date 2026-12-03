@@ -113,6 +113,8 @@ static void push(const QEvent &e) {
 }
 
 bool menu_is_open(void) { return g_open.load(); }
+extern "C" bool update_notice_wants_menu(void);  // (SMRPG: runtime/ui/update_notice.mm)
+extern "C" bool update_notice_draw(float scale);
 static void set_open(bool open);
 extern "C" void menu_test_open(void) {
     set_open(true);
@@ -958,7 +960,11 @@ static void buttons_footer(void *) {
         settings_save();
         time_t t = time(NULL);
         struct tm lt;
+#ifdef _WIN32
         localtime_s(&lt, &t);
+#else
+        localtime_r(&t, &lt);
+#endif
         snprintf(saved, sizeof saved, tr("Saved at %02d:%02d:%02d"), lt.tm_hour, lt.tm_min, lt.tm_sec);
         ask_reset = ask_restart = 0;
     }
@@ -1971,6 +1977,7 @@ void menu_render(id<MTLDevice> dev, id<MTLCommandBuffer> cb, id<MTLTexture> targ
 void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     const double tw = target_w, th = target_h;
 #endif
+    if (!g_open.load() && update_notice_wants_menu()) set_open(true);  // (SMRPG: a newer release, its notice)
     bool open = g_open.load();
     bool inv = !open && inventory_overlay_wanted();
     bool trk = !open && tracker_overlay_wanted();
@@ -2122,6 +2129,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
             (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
             set_open(false);
+        if (update_notice_draw(scale)) set_open(false);  // (SMRPG) the notice opened the menu and is done with it
         ImGui::PopFont();
         g_font_big = keep_big;
         ImGui::End();

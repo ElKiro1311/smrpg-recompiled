@@ -310,6 +310,16 @@ static bool game_running(const wchar_t *dest) {
     return in_use_error(GetLastError());
 }
 
+// (--auto: the update the game's own notice started, runtime/ui/update_notice.mm, while the game is still closing) up to
+// a minute for it to close
+static bool game_running_wait(const wchar_t *dest, bool wait) {
+    for (int i = 0; wait && i < 120 && game_running(dest); i++) {
+        if (i == 0) set_status(-1, L"Waiting for the game to close…");
+        Sleep(500);
+    }
+    return game_running(dest);
+}
+
 // ======================================================================== the copy of the game (already extracted)
 // Whoever installs picks the folder of their extracted copy of the game: the one with exefs\ and romfs\ (if they pick
 // one of the two, the one above it counts; if they pick an earlier installation, its extracted\). Before writing
@@ -1280,7 +1290,7 @@ static DWORD WINAPI install_thread(void *arg) {
         memset(&game, 0, sizeof game);
         if (g_only_copy) {
             g_ok = check_game(g_game, &game) && put_game(&game, g_dest, 0, 1);
-        } else if (!g_in_place && game_running(g_dest)) {  // (in place smrpg-recomp.exe --prepare itself runs this)
+        } else if (!g_in_place && game_running_wait(g_dest, g_auto)) {  // (in place: --prepare itself runs this)
             fail(L"The game in that folder is open: close it and press Install again.");
         } else if (g_in_place && g_auto && stamp_current(g_dest)) {
             g_ok = already = true;  // (the launcher's setup step again for the same version: a reinstall, Easy Setup)

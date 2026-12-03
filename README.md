@@ -2,8 +2,8 @@
 
 **English** · [Español](README.es.md)
 
-An unofficial port of **Super Mario RPG** (Nintendo Switch, 2023, version 1.0.0) to **Windows** through static
-recompilation: the game's program is translated to C, compiled for your PC's processor and runs on top of the
+An unofficial port of **Super Mario RPG** (Nintendo Switch, 2023, version 1.0.0) to **Windows** and **Linux** (beta)
+through static recompilation: the game's program is translated to C, compiled for your PC's processor and runs on top of the
 [LASRecomp](https://github.com/peiikai/LASRecomp) runtime (system services, kernel and NVN → Vulkan).
 
 The **Android** port has its own repository and releases:
@@ -39,6 +39,12 @@ Or install it with [RecompLauncher](https://recomplauncher.com): it downloads th
 itself, no installer), asks for the same extracted folder, runs the same setup without a window
 (`smrpg-recomp.exe --prepare`) and keeps your saves backed up. It never asks for keys or packaged copies (`.xci`/`.nsp`).
 
+On **Linux** (beta; glibc 2.35 or newer, Vulkan 1.3, x86-64): `SMRPG-Recomp-<version>-Linux-x64.AppImage` or the
+`.tar.xz` of the same folder. Run it once with `--prepare --game=/path/to/your/extracted/copy` (it checks the copy
+and builds the game's code on your PC), then start it; RecompLauncher does this for you. Your files go to
+`~/.local/share/smrpg-recomp` (`$RECOMPLAUNCHER_DATA` under RecompLauncher). AMD FSR, AMD frame generation and
+NVIDIA DLSS are Windows-only.
+
 Mods of the game's files (RomFS) work as they come for emulators: each in a folder of its own inside `mods\`, next to
 `smrpg-recomp.exe`. See [Mods](GUIDE.md#mods) in the guide.
 
@@ -55,7 +61,8 @@ game goes in `extracted/` (or a link to that folder); `make gen` translates its 
 which git ignores: see [`local.env.example`](local.env.example). Technical status and how it is tested:
 [`STATUS.md`](STATUS.md).
 
-Only Windows is supported here. The macOS and Linux parts, `make dist`/`app`/`dmg`/`appimage`, the Link's Awakening
+On Linux: `tools/linux/appimage.sh x86_64` builds the AppImage and the tarball in Ubuntu 22.04 containers (Docker or
+Podman; `tools/linux/`). The macOS parts, `make app`/`dmg`, LASRecomp's own `docs/linux.md`, the Link's Awakening
 randomizer (`tools/rando`, `third_party/LAS-Randomizer`) and `tools/shot.sh`, `frames.sh` and `run.sh` come from LASRecomp
 and are not used. The port starts from LASRecomp 579fdad: compare with that commit to see what it adds.
 

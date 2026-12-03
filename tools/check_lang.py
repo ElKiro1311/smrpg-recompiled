@@ -71,7 +71,8 @@ def check(table, files, latin1, calls):
 
 def main():
     bad = check('runtime/ui/lang_es.inc',
-                [f for p in ('runtime/*.c', 'runtime/ui/*.mm', 'runtime/nvn/vulkan/*.c', 'runtime/nvn/vulkan/*.cpp') for f in glob.glob(p)],
+                [f for p in ('runtime/*.c', 'runtime/ui/*.mm', 'runtime/nvn/vulkan/*.c', 'runtime/nvn/vulkan/*.cpp',
+                                                 'runtime/nvn/vulkan/nosdk/*.c') for f in glob.glob(p)],
                 True, r'\btr')
     if os.path.exists('tools/installer/lang_es.inc'):
         bad += check('tools/installer/lang_es.inc', ['tools/installer/installer.c', 'tools/installer/game_builder.cpp'], False,

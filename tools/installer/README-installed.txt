@@ -18,9 +18,12 @@ What is in this folder
   licenses\        the licenses of everything that comes with the program
 
 Updating
-  Close the game, run the new installer and choose this same folder both as the installation and as the copy of the
-  game (the one it already has, extracted\, works). Your saves and settings stay, and only what changed is compiled
-  again.
+  When a new version is out, the game tells you as it starts (in the menu: "Update now" or "Later", and "Don't show
+  this again until the next update"). Update now downloads the new installer (checked against the release's SHA-256),
+  closes the game and updates this folder with the copy of the game it already has. By hand: close the game, run the
+  new installer and choose this same folder both as the installation and as the copy of the game (the one it already
+  has, extracted\, works). Your saves and settings stay, and only what changed is compiled again. (Installed by
+  RecompLauncher, it is RecompLauncher that updates it: the game doesn't check.)
 
 Mods
   Mods of the game's files (RomFS), as they come for emulators: each in a folder of its own inside mods\, with the

@@ -130,10 +130,15 @@ static void default_home(char *root, size_t n) {
 #ifdef _WIN32
     exe_dir(root, n);
 #elif defined(__linux__)
-    // (the AppImage is read-only): $XDG_DATA_HOME/lasrecomp, ~/.local/share/lasrecomp by default
+    // (SMRPG) under RecompLauncher, its data folder for the game ({data}: RECOMPLAUNCHER_DATA), which it moves, backs
+    // up and keeps through updates; the unpacked AppImage's own folder is replaced on every update. Otherwise (the
+    // AppImage is read-only) $XDG_DATA_HOME/smrpg-recomp, ~/.local/share/smrpg-recomp by default: its own name, so it
+    // never mixes with LAS Recomp's ~/.local/share/lasrecomp
+    const char *rl = getenv("RECOMPLAUNCHER_DATA");
+    if (rl && *rl == '/') { snprintf(root, n, "%s", rl); return; }
     const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-    if (xdg && *xdg == '/') snprintf(root, n, "%s/lasrecomp", xdg);
-    else snprintf(root, n, "%s/.local/share/lasrecomp", home && *home ? home : "/tmp");
+    if (xdg && *xdg == '/') snprintf(root, n, "%s/smrpg-recomp", xdg);
+    else snprintf(root, n, "%s/.local/share/smrpg-recomp", home && *home ? home : "/tmp");
 #else
     const char *home = getenv("HOME");
     snprintf(root, n, "%s/Library/Application Support/" RT_BUNDLE_ID, home && *home ? home : "/tmp");

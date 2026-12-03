@@ -11,6 +11,65 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.59.0-beta (2026-12-03) - A crash on PCs that can't keep 60 fps; sharp cutscenes; an update notice; Linux
+  1. A PC that couldn't keep 60 fps crashed the game as soon as the frame pacer began to hold 30 (runtime/nvn/pace.c
+     hold_30), on every system and on the title screen too: LASRecomp's pacer holds Link's Awakening's own 30 fps mode
+     through that game's manager object, at an address (game_addresses.h GAME_MGR) where SMRPG keeps something else,
+     which it read as a pointer. Off in SMRPG now, as the runtime's other Link's Awakening functions are (g_game_las):
+     frames are paced as before, without the hold. Found running the Linux build on a CPU Vulkan driver (15-22 fps:
+     the hold began on the title screen and the game crashed at frame 213) and reproduced on Windows with the pacer's
+     own test of a slow PC (LARECOMP_SPIKE_MS=25 LARECOMP_SPIKE_EVERY=1 LARECOMP_SPIKE_FROM=200: "exception c0000005"
+     right after "holding the game's 30 fps mode", 9 seconds in).
+     With the fix the same test played on for 2 minutes, into the new game's opening (frame 4,428, 35-39 fps),
+     and the Linux build on the CPU driver for 7 minutes (frame 8,707).
+  2. The cutscenes were pixelated at any internal resolution but the Switch's 1080p (a player's report with an RTX
+     3080: the scene at the beginning, when Mario enters the castle, very pixelated, while the game afterwards looks
+     sharp). Their depth of field - URP's, which only the cutscene cameras turn on - composites with texel loads at the
+     Switch's coordinates, LOAD(_SourceSize * uv), and the translator took each one to the middle of that texel's block
+     in the larger allocation (prelude rsc): the whole picture came out nearest-neighbour, at 1440p one column and one
+     row in every four repeated, at 4K every texel a 2x2 block. Now a level-0 load in a fragment shader at the
+     fragment's own guest texel, from a texture scaled as its target, reads the fragment's own texel of the allocation
+     (prelude rscf, runtime/nvn/maxwell/translate.c); any other load as before. Found by dumping a cutscene frame's
+     passes (the depth of field composite was the first with the pattern) and measured on the castle-entry cutscene at
+     1440p, frames 4290-5730 after a new game: in columns and rows 4k+1, 96-99 % of the pixels equal to the next one
+     before, the same share as in the others now (20-42 %, as in the game afterwards, which is unchanged). Vulkan
+     (Windows, Linux, Android).
+  3. An update notice outside RecompLauncher (which installs every release itself, and asks that a game's own updater
+     be off under it: RECOMPLAUNCHER set). As the game starts, curl (Windows 10's own) asks GitHub for the latest
+     release in the background; offline, or with anything unexpected, nothing is shown. A newer one opens the menu
+     with a window: "Update now" or "Later", and "Don't show this again until the next update" (that release's tag, in
+     the data folder's update_skip.txt). Update now, on Windows: the release's installer is downloaded, checked against
+     the SHA-256 GitHub keeps for it and started on the program's folder with --auto (it waits up to a minute for the
+     game to close, then puts the new program in place and builds the game code with the copy already there), and the
+     game closes; on Linux, or with the data folder moved away from the program, it opens the release's page. In
+     English and Spanish (runtime/ui/update_notice.mm; LARECOMP_NO_UPDATE_CHECK=1 turns it off, and test runs make no
+     check). Tested with a made-up answer from GitHub (LARECOMP_UPDATE_JSON): the window in both languages.
+  4. Linux (x86-64, beta): SMRPG-Recomp-0.59.0-beta-Linux-x64.AppImage and a .tar.xz of the same folder, built in an
+     Ubuntu 22.04 container so they run on glibc 2.35 and later (tools/linux/appimage.sh, package.sh). As on Windows,
+     no game code comes with it: the setup step, "AppRun --prepare --game=<the extracted copy>" (runtime/
+     prepare_posix.c), checks the copy (its build ID and the RomFS), puts it in the data folder (hard links on the same
+     drive) and builds the game code there for the PC's processor (lasgame.so) with the generator and the zig that come
+     with it, printing RecompLauncher's "progress" lines; run again, the same version already built says "progress 1
+     Already built". Everything is written to $RECOMPLAUNCHER_DATA under RecompLauncher, otherwise to
+     $XDG_DATA_HOME/smrpg-recomp (~/.local/share/smrpg-recomp), never next to the program. recomplauncher.json is
+     inside (the AppImage's root, the tarball's top): the same game input and settings as on Windows, without HDR and
+     AMD FSR, which are Windows-only like AMD frame generation and NVIDIA DLSS (the menu says so). Next to the
+     program: SDL3, FFmpeg (LGPL, without GPL parts), Opus and shaderc; licenses/ has their texts and the source code
+     that must go with them (the generator is GPL 2 through Unicorn). Outside RecompLauncher, the update notice opens
+     the release's page.
+     Tested as RecompLauncher runs it, in a new Ubuntu 22.04 container with Mesa's CPU Vulkan driver (lavapipe) and a
+     virtual X server: the tarball in a new install folder with APPDIR, RECOMPLAUNCHER, RECOMPLAUNCHER_DATA and TMPDIR
+     set as the launcher sets them; the setup step on an extracted 1.0.0 copy (checked, 1,939 files linked and none
+     copied, the game code built with 32 compilers in 41 minutes on the test server, 390 progress lines, exit 0); a
+     newer build of the program over that folder and the step again, with and without --game (keeps_copy): "progress
+     1 Already built" at once; the game for 7 minutes (title screen, opening movie and a new game's first menu, 20-22
+     fps at 1280x720 on the CPU driver); nothing written outside recompdata/. The AppImage unpacked has the same files
+     as the tarball and the same recomplauncher.json. Not tried yet on a real graphics card or a Steam Deck.
+  5. The source archives attached to each release are named source-<file> (tools/installer/release_sources.sh, and
+     licenses\SOURCES.txt says so): RecompLauncher never takes a file with "source" in its name for the game, and a
+     .tar.zst without it could pass for a Linux build.
+  Updating doesn't build the game code again on Windows: the generator and the generated code are 0.58.0's.
+
 0.58.0-beta (2026-12-02) - Mods of the game's files (RomFS); RecompLauncher installs the program from a portable zip
   1. Mods: each folder in mods\ (next to smrpg-recomp.exe; also in the data folder, when it was moved on the start
      screen) with a mod's romfs folder in it is laid over the game's files when the game opens its data

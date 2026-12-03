@@ -1,4 +1,6 @@
 #!/bin/sh
-# AppImage entry: the game, with its shipped files next to it (runtime/paths.c rt_resource)
+# AppImage (and tarball) entry: the program, with its shipped files next to it (runtime/paths.c rt_resource). What it
+# writes goes to RECOMPLAUNCHER_DATA (RecompLauncher's {data}), else $XDG_DATA_HOME/smrpg-recomp or
+# ~/.local/share/smrpg-recomp: never into this folder, which an update replaces (runtime/paths.c default_home)
 HERE=$(dirname "$(readlink -f "$0")")
-exec "$HERE/usr/bin/lasrecomp" "$@"
+exec "$HERE/usr/bin/smrpg-recomp" "$@"

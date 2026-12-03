@@ -29,6 +29,9 @@ fetch https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sd
       6d1bb65e49520344cc0a48af3dc02e993781efff14c7ebdcb8ae9fa23ddf7e83 Vulkan-Headers-1.4.350.1.tar.gz
 fetch https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v3.3.0.tar.gz \
       c4f6bbe6b5a45c2eb610ca9d231158e313086d5b1a40c9922cb42b597419b14e VulkanMemoryAllocator-3.3.0.tar.gz
+# (SMRPG) the game's Opus audio (nn::codec), as libopus-0.dll on Windows (sha256: xiph.org's SHA256SUMS.txt)
+fetch https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz \
+      6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1 opus-1.6.1.tar.gz
 
 # cross build: clang targets aarch64 against the sysroot (the arm64 image's -dev packages)
 CMAKE_CROSS=()
@@ -89,6 +92,14 @@ if [ ! -f "$P/lib/libavcodec.so" ]; then
         && make -j"$JOBS" && make install)
 fi
 grep -q 'GPL version 3\|--enable-gpl' "$P/lib/pkgconfig/libavcodec.pc" && { echo "deps: FFmpeg is not LGPL"; exit 1; }
+
+if [ ! -f "$P/lib/libopus.so" ]; then
+    unpack opus-1.6.1.tar.gz opus
+    cmake -S "$W/opus" -B "$W/opus/build" -G Ninja "${CMAKE_CROSS[@]}" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$P" -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=ON -DOPUS_BUILD_PROGRAMS=OFF \
+        -DOPUS_BUILD_TESTING=OFF
+    cmake --build "$W/opus/build" -j"$JOBS" && cmake --install "$W/opus/build"
+fi
 
 # shaderc as one shared library (glslang, SPIRV-Tools inside), the libshaderc_shared the Windows build links too;
 # its DEPS file pins the glslang / SPIRV-Tools / SPIRV-Headers commits (utils/git-sync-deps clones them)
