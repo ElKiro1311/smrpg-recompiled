@@ -229,6 +229,10 @@ test it and what is known about the game.
   its data (runtime/romfs_build.c romfs_layout_mods, services/fs.c; movies too, hle/movie.c). RecompLauncher's download
   is a portable zip of the program; its setup step is `smrpg-recomp.exe --prepare` (platform/windows.c plat_prepare),
   which runs `builder\prepare.exe`, the installer without its payload, in place (`--in-place`).
+- **0.60.1-beta:** recomplauncher.json names both systems' programs (`game/smrpg-recomp.exe`,
+  `SMRPG-Recomp-Linux-x64.AppImage`, `AppRun`) and what each needs (`system`) in the zip and in the AppImage:
+  RecompLauncher uses a release's file only when it starts every system the game's page offers (Linux too since its
+  AppImage was added there).
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:
