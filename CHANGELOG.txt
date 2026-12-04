@@ -11,6 +11,27 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.60.2-beta (2026-12-04) - The game goes on after the mine cart ride
+  1. Issue #11: at the end of the mine cart ride in Moleville's mine, the game closed (code 3). The scene outside the
+     mine starts a script, DukatiMountainOutLightController, that sets the brightness of a light the scene never
+     assigned: a C# NullReferenceException. On the Switch, IL2CPP catches it where Unity called the script (its
+     Runtime::Invoke), Unity logs it and the game goes on. Here every C++ throw ended the game, because recompiled code
+     can't unwind to a catch.
+  2. A C# exception thrown out of a script method that Unity called (Start, Update, a coroutine's next step...) now
+     goes back to that catch (runtime/hle/il2cpp_catch.c). The runtime keeps a catch point (setjmp) at IL2CPP's invoker
+     call under Runtime::Invoke, and the throw returns to it (longjmp) only when the console would run nothing on the
+     way: in the game's own C++ unwind tables (each function's FDE and LSDA), no frame between the throw and that call
+     has a cleanup or a catch for it, each of those functions keeps a frame record, and the frame chain reaches the
+     call. Runtime::Invoke then returns with the exception, as on the console. The log has a line for each one caught:
+     "[throw] C# exception ... caught where the game catches it on the Switch". Any other throw ends the game as before,
+     and its log line now names the exception's class and message and why it couldn't be caught.
+     LARECOMP_IL2CPP_CATCH=0 turns the catch off. Version 1.0.1 has those places of the game at the same addresses
+     (runtime/game_addresses/smrpg_v1_0_1.h).
+  3. Tested with the save from the issue, at 60 and at 120 FPS: the ride ends, the scene outside the mine throws six of
+     these exceptions (the light's Start and Update, twice each, and twice a step of the cart's last jump,
+     DukatiMountainPlayerController.LastJumpTilt), and the game goes on to the Moles' house.
+  4. The game code is the same, so updating doesn't build it again.
+
 0.60.1-beta (2026-12-04) - RecompLauncher can use the release's file again
   1. recomplauncher.json names the program of every system the release has, in the Windows zip and in the Linux
      AppImage and tarball: game/smrpg-recomp.exe and SMRPG-Recomp-Linux-x64.AppImage (and AppRun, the tarball's).

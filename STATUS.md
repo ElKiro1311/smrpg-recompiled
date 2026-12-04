@@ -233,6 +233,11 @@ test it and what is known about the game.
   `SMRPG-Recomp-Linux-x64.AppImage`, `AppRun`) and what each needs (`system`) in the zip and in the AppImage:
   RecompLauncher uses a release's file only when it starts every system the game's page offers (Linux too since its
   AppImage was added there).
+- **0.60.2-beta:** a C# exception out of a script method that Unity called goes back to IL2CPP's catch in
+  Runtime::Invoke, as on the Switch, when the game's unwind tables show that nothing would run on the way
+  (runtime/hle/il2cpp_catch.c; issue #11: the light DukatiMountainOutLightController never got, at the end of the mine
+  cart ride, closed the game). Any other throw still ends it, with the exception's class and message and the reason in
+  the log.
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

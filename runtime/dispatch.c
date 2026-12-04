@@ -112,11 +112,14 @@ void *hle_alloc(uint64_t size) {
     return (void *)a;
 }
 
+void rt_il2cpp_catch_init(void);  // runtime/hle/il2cpp_catch.c
+
 void dispatch_init(void) {  // (after gamelib_load)
     const GameLibTables *g = gamelib_tables();
     uint64_t nm = *g->main_count, ns = *g->sdk_count;
     tables[0] = (FnTable){g->main_addrs, g->main_fns, nm, g->main_addrs[0], g->main_addrs[nm - 1]};
     tables[1] = (FnTable){g->sdk_addrs, g->sdk_fns, ns, g->sdk_addrs[0], g->sdk_addrs[ns - 1]};
+    rt_il2cpp_catch_init();
 }
 
 GuestFn dispatch_lookup(uint64_t addr) {
@@ -176,8 +179,21 @@ __attribute__((noinline)) static void dispatch_miss(Cpu *c) {
     __attribute__((musttail)) return f(c);
 }
 
+// (SMRPG, runtime/hle/il2cpp_catch.c) the indirect calls whose return address is in [g_invoke_site_lo, + span] (IL2CPP's
+// invoker calls, and no others) go through rt_il2cpp_invoke: its catch points. None until it knows the game's version.
+uint64_t g_invoke_site_lo = UINT64_MAX, g_invoke_site_span;
+void rt_il2cpp_invoke(Cpu *c);
+
+// (runtime/hle/il2cpp_catch.c) the function at c->pc, the one rt_dispatch would call
+GuestFn rt_dispatch_fn(Cpu *c) {
+    unsigned h = (unsigned)(c->pc >> 2) & (DCACHE - 1);
+    return dcache[h].addr == c->pc ? dcache[h].fn : dispatch_slow(c);
+}
+
 // Always tail-calls, so chains of indirect jumps don't grow the host stack.
 void rt_dispatch(Cpu *c) {
+    if (__builtin_expect(c->x[30] - g_invoke_site_lo <= g_invoke_site_span, 0))
+        __attribute__((musttail)) return rt_il2cpp_invoke(c);
     unsigned h = (unsigned)(c->pc >> 2) & (DCACHE - 1);
     if (__builtin_expect(dcache[h].addr == c->pc, 1)) {
         GuestFn f = dcache[h].fn;
