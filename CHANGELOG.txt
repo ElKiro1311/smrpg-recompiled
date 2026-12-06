@@ -11,6 +11,25 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.62.0-beta (2026-12-06) - Sound at its full level on stereo, and an Audio output option
+  1. The game's sound played about 10.6 dB (three times) quieter than on the console or an emulator on stereo speakers
+     and headphones (issue #16). The game sends its sound as 5.1 (six channels) to audout, and SDL3 turned it into
+     stereo with its own conversion, which scales every output so that its inputs add up to one: the front channels,
+     where the game puts almost everything, went out at 0.29. Now the port mixes the sound itself (runtime/services/
+     audio.c audout_convert): to stereo as the console and the reference emulators do, the front channels at full
+     level, centre and rear at 0.707, LFE at 0.251 (Ryujinx's coefficients, MIT, as the audio renderer already used).
+     The game's own mix peaks at about -14 dBFS, so nothing clips.
+  2. New in the menu (F1 > Audio): Audio output - Automatic, Mono, Stereo, 5.1 or 7.1 (larecomp.ini audio_output =
+     auto / mono / stereo / 5.1 / 7.1). Automatic, the default: 5.1 to a device with six channels or more, the stereo
+     mix to any other (the device is opened in its own format, so this is the speakers' channel count on every
+     system); on Windows it also follows the default device when that changes while the game plays. The others always
+     send that many channels, mixed by the port: mono is the average of the stereo mix; 7.1 puts the 5.1 surrounds on
+     both the back and the side pairs at 0.707 each. To a device with another number of channels SDL then converts
+     them, and more channels than the speakers have plays quieter, as the menu's help says. It applies at once, from the next sound buffer on. "Reset audio" puts it
+     back to Automatic too. Test switches: LARECOMP_AUDIO_STEREO=1 (stereo in Automatic) and
+     LARECOMP_AUDIO_SDL_DOWNMIX=1 (the game's channels as they are, SDL converting, as before; docs/debug-hooks.md).
+  3. The game code is the same: updating takes seconds.
+
 0.61.0-beta (2026-12-06) - Linux: the game sets itself up with a double click
   1. On Linux the game no longer needs a terminal to be set up. A double click on the AppImage (or on the tarball's
      AppRun) with nothing set up yet opens a setup window (runtime/ui/setup_linux.mm, from runtime/main.c; not for a

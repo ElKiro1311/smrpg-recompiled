@@ -248,6 +248,10 @@ test it and what is known about the game.
   inside $APPDIR (the AppImage), whatever folder called extracted it starts in. --prepare prints as before, in English
   (setup_tr); tests: LARECOMP_SETUP_PICK, LARECOMP_SETUP_SHOT, LARECOMP_SETUP_MENU (tested by driving the window with
   xdotool on Xvfb, with lavapipe, in an Ubuntu 22.04 container).
+- **0.62.0-beta:** the game's audout sound (5.1) is mixed by the port to what the stream takes (audio.c audout_want /
+  audout_convert): the menu's Audio output (mono, stereo, 5.1, 7.1), or in Automatic 5.1 to a device with six channels
+  or more and stereo to any other (front at 1.0, Ryujinx's coefficients); SDL3's own conversion normalises its rows
+  and played the front channels at 0.29 (-10.6 dB, issue #16).
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

@@ -560,8 +560,8 @@
  "cual, solo más luminoso."},
 {"The game's volume. 100% is its own; above that, louder.",
  "El volumen del juego. 100 % es el suyo; por encima, más alto."},
-{"Puts the volume back to its default (100%).",
- "Pone el volumen como viene (100 %)."},
+{"Puts the volume and the audio output back to their defaults (100%, Automatic).",
+ "Devuelve el volumen y la salida de audio a sus valores por defecto (100 %, Automática)."},
 {"Closes " APP_NAME ". Anything not saved is lost (the game autosaves when you change areas).",
  "Cierra " APP_NAME ". Lo que no se haya guardado se pierde (el juego se autoguarda al cambiar de zona)."},
 {"Version",
@@ -1156,3 +1156,18 @@
  "folder, start it from there and try again.",
  "El acceso directo del menú no puede abrir el juego desde una carpeta con un signo de porcentaje en su nombre: mueve "
  "el juego a otra carpeta, ábrelo desde allí y vuelve a intentarlo."},
+{"Audio output",
+ "Salida de audio"},
+{"How the sound goes to your speakers or headphones. The game's sound is 5.1. Automatic: 5.1 to "
+ "5.1 or 7.1 speakers, stereo to everything else. Mono, Stereo, 5.1 and 7.1: always that, mixed "
+ "by the port; choose the one your speakers or headphones are set to in Windows or your desktop's "
+ "sound settings (a choice with more channels than they have plays quieter). Applies at once.",
+ "Cómo llega el sonido a tus altavoces o auriculares. El sonido del juego es 5.1. Automática: 5.1 "
+ "a altavoces 5.1 o 7.1 y estéreo a todo lo demás. Mono, Estéreo, 5.1 y 7.1: siempre eso, mezclado "
+ "por el port; elige el que tengan tus altavoces o auriculares en la configuración de sonido de "
+ "Windows o de tu escritorio (uno con más canales de los que tienen suena más bajo). Se aplica al "
+ "momento."},
+{"Mono",
+ "Mono"},
+{"Stereo",
+ "Estéreo"},

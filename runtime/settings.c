@@ -17,6 +17,8 @@ static const char *settings_file(void) {
     return e && *e ? e : "larecomp.ini";
 }
 
+const char *const g_audio_outs[N_AUDIO_OUTS] = {"Automatic", "Mono", "Stereo", "5.1", "7.1"};
+static const char *const k_audio_out_keys[N_AUDIO_OUTS] = {"auto", "mono", "stereo", "5.1", "7.1"};  // (larecomp.ini; else auto)
 const char *const g_enemy_colour_modes[N_ENEMY_COLOUR_MODES] = {"Off", "Random per seed", "Random every load"};
 static const char *const k_enemy_colour_keys[N_ENEMY_COLOUR_MODES] = {"off", "seed", "load"};  // (larecomp.ini)
 const char *const g_screen_filters[N_SCREEN_FILTERS] = {"Off", "Game Boy", "Game Boy Color", "Grayscale"};
@@ -212,6 +214,7 @@ void settings_reset_video(void) {
 void settings_reset_audio(void) {
     const Settings *d = &g_settings_defaults;
     g_settings.volume = d->volume, g_settings.reverb = d->reverb, g_settings.movie_audio = d->movie_audio;
+    g_settings.audio_out = d->audio_out;
 }
 
 static void settings_load_file(void) {
@@ -247,6 +250,10 @@ static void settings_load_file(void) {
         }
         else if (!strcmp(key, "volume")) g_settings.volume = (float)atof(val);
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
+        else if (!strcmp(key, "audio_output")) {
+            g_settings.audio_out = AUDIO_OUT_AUTO;
+            for (int i = 0; i < N_AUDIO_OUTS; i++) if (!strcmp(val, k_audio_out_keys[i])) g_settings.audio_out = i;
+        }
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
         else if (!strcmp(key, "battles_above_60")) g_settings.battles_above_60 = atoi(val) != 0;
@@ -392,6 +399,7 @@ void settings_save(void) {
     else fprintf(f, "out_res = auto\n");
     fprintf(f, "volume = %.2f\n", g_settings.volume);
     fprintf(f, "reverb = %d\n", g_settings.reverb);
+    fprintf(f, "audio_output = %s\n", k_audio_out_keys[g_settings.audio_out >= 0 && g_settings.audio_out < N_AUDIO_OUTS ? g_settings.audio_out : 0]);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
     fprintf(f, "battles_above_60 = %d\n", g_settings.battles_above_60);

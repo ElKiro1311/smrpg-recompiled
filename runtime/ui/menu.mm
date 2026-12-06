@@ -1565,9 +1565,15 @@ static void tab_audio(void) {
         if (opt_slider("Volume", &pct, 0, 200, 5, 100, "%g%%",
                        "The game's volume. 100% is its own; above that, louder."))
             g_settings.volume = pct / 100.0f;
+        opt_choice("Audio output", &g_settings.audio_out, g_audio_outs, N_AUDIO_OUTS, AUDIO_OUT_AUTO,
+                   "How the sound goes to your speakers or headphones. The game's sound is 5.1. Automatic: 5.1 to "
+                   "5.1 or 7.1 speakers, stereo to everything else. Mono, Stereo, 5.1 and 7.1: always that, mixed "
+                   "by the port; choose the one your speakers or headphones are set to in Windows or your desktop's "
+                   "sound settings (a choice with more channels than they have plays quieter). Applies at once.");
         opt_section("Settings");
-        if (g_settings.volume == g_settings_defaults.volume) opt_disable_next();
-        if (opt_action("Reset audio", "", "Puts the volume back to its default (100%)."))
+        if (g_settings.volume == g_settings_defaults.volume && g_settings.audio_out == g_settings_defaults.audio_out)
+            opt_disable_next();
+        if (opt_action("Reset audio", "", "Puts the volume and the audio output back to their defaults (100%, Automatic)."))
             settings_reset_audio();
         opt_end();
         return;

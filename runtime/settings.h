@@ -41,6 +41,9 @@ enum { LANG_AUTO = 0, N_LANGUAGES = 12 };
 extern const char *const g_language_codes[N_LANGUAGES];  // what the game is told: "ja", "en-US", "es", ...
 extern const char *const g_language_names[N_LANGUAGES];  // for the menu ("Auto", "Japanese", ..., "Spanish")
 
+enum { AUDIO_OUT_AUTO, AUDIO_OUT_MONO, AUDIO_OUT_STEREO, AUDIO_OUT_51, AUDIO_OUT_71, N_AUDIO_OUTS };
+extern const char *const g_audio_outs[N_AUDIO_OUTS];  // their names in the menu
+
 typedef struct {
     int aspect;          // ASPECT_*: unlocked = fill the window (wider/taller views), original = 16:9 with bars
     bool fullscreen;     // (the same as window_mode != WIN_WINDOW; saved for compatibility)
@@ -79,6 +82,7 @@ typedef struct {
     int lsfg_flow;       // (SMRPG) its "flow scale", in %: 25 .. 100
     bool lsfg_perf;      // (SMRPG) its performance mode (LSFG 3.1 "performance")
     float volume;        // master volume, 1 = 100%
+    int audio_out;       // the audio output (services/audio.c audout_want): AUDIO_OUT_* - automatic, mono, stereo, 5.1, 7.1
     bool reverb;         // room reverb effect
     bool movie_audio;
     bool show_fps;

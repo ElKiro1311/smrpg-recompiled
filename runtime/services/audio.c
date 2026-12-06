@@ -1029,6 +1029,10 @@ SERVICE("audren:u", audren_u) {
 // ------------------------------------------------------------------ audout (buffers released in real time)
 typedef struct AudioOut {
     uint32_t rate, channels, state;
+    SDL_AudioDeviceID dev;  // the output, opened in its own format (so its channels are the speakers', not our request)
+    uint32_t out_ch;  // channels of the SDL stream (audout_want); where it isn't channels, the port mixes (audout_convert)
+    int16_t *mix;     // (the mixed buffer)
+    size_t mix_cap;
     uint64_t tags[64], sizes[64], datas[64];
     SDL_AudioStream *stream;
     FILE *wav;
@@ -1061,7 +1065,9 @@ static void audout_free(AudioOut *a) {
     a->quit = true;
     pthread_join(a->thread, NULL);
     if (a->stream) SDL_DestroyAudioStream(a->stream);
+    if (a->dev) SDL_CloseAudioDevice(a->dev);
     if (a->wav) fclose(a->wav);
+    free(a->mix);
     free(a);
 }
 
@@ -1099,18 +1105,73 @@ RT_ON_RESET(audio_reset) {
     LOG("[audio] reboot: %d outputs closed\n", n);
 }
 
+// The game's audio (mono, stereo or 5.1: FL FR FC LFE BL BR) to the channels the output takes, mixed by the port.
+// To stereo as the console and the reference emulators do: the front channels at full level, centre and rear at
+// -3 dB, LFE at 0.251 (Ryujinx's coefficients, MIT: third_party/ryujinx; render_frame's too). SDL3's own
+// 5.1 -> stereo conversion scales every row to sum to 1, the front channels to 0.2945 (-10.6 dB), and the game puts
+// nearly everything in front: SMRPG sounded about three times quieter than on an emulator (issue #16). Mono: the
+// average of that stereo mix. 7.1 (SDL's order: FL FR FC LFE BL BR SL SR): the 5.1 surrounds to both the back and the
+// side pairs at -3 dB each (the same power).
+static const int16_t *audout_convert(AudioOut *a, const int16_t *in, uint32_t cin, uint32_t cout, uint64_t frames) {
+    if (a->mix_cap < frames * cout) {
+        free(a->mix);
+        a->mix_cap = frames * cout;
+        a->mix = malloc(a->mix_cap * sizeof *a->mix);
+    }
+    int16_t *o = a->mix;
+    for (uint64_t i = 0; i < frames; i++, o += cout) {
+        float c[6] = {0};
+        const int16_t *x = in + i * cin;
+        if (cin == 6) for (int k = 0; k < 6; k++) c[k] = x[k];
+        else if (cin == 2) c[0] = x[0], c[1] = x[1];
+        else c[0] = c[1] = x[0];
+        float v[8];
+        if (cout == 6) for (int k = 0; k < 6; k++) v[k] = c[k];
+        else if (cout == 8) {
+            for (int k = 0; k < 4; k++) v[k] = c[k];
+            v[4] = v[6] = 0.707f * c[4], v[5] = v[7] = 0.707f * c[5];
+        } else {
+            float mid = 0.707f * c[2] + 0.251f * c[3];
+            v[0] = c[0] + mid + 0.707f * c[4], v[1] = c[1] + mid + 0.707f * c[5];
+            if (cout == 1) v[0] = 0.5f * (v[0] + v[1]);
+        }
+        for (uint32_t k = 0; k < cout; k++) o[k] = (int16_t)clampf(v[k], -32768.f, 32767.f);
+    }
+    return a->mix;
+}
+
+// The channels the stream takes from us. The menu's Audio output (settings.h audio_out): mono, stereo, 5.1 or 7.1
+// whatever the device is (to a device with another number of channels SDL3 then converts, with its normalised
+// matrices: more channels than the speakers have plays quieter - the menu's help says so); Automatic: 5.1 to a device
+// with six channels or more, else the port's stereo mix, and mono or stereo as the game sends it. The device is opened
+// in its own format (audout_u), so its channel count is the speakers'. When the default device changes while the game
+// plays, SDL moves the stream there: on Windows (WASAPI) the new device keeps its own format and Automatic follows it;
+// other backends open the new device with the stream's channel count, so Automatic keeps the old choice until the
+// game's next audio output (a movie, the next start). LARECOMP_AUDIO_STEREO=1: stereo in Automatic;
+// LARECOMP_AUDIO_SDL_DOWNMIX=1: what the game sends, SDL converting, as before 0.62.0. "0" or empty: off.
+static int env_on(const char *n) { const char *v = getenv(n); return v && *v && strcmp(v, "0"); }
+static uint32_t audout_want(const AudioOut *a, int dev_ch) {
+    static const uint8_t chans[] = {0, 1, 2, 6, 8};
+    static int sdl = -1, stereo = -1;
+    if (sdl < 0) sdl = env_on("LARECOMP_AUDIO_SDL_DOWNMIX"), stereo = env_on("LARECOMP_AUDIO_STEREO");
+    if (sdl) return a->channels;
+    int m = g_settings.audio_out;
+    if (m >= 1 && m <= 4) return chans[m];
+    if (a->channels != 6) return a->channels;
+    return stereo || dev_ch < 6 ? 2 : 6;
+}
+
 // Buffers are copied into an SDL stream and released once the stream has drained below its target, so the
 // stream plays the role of the hardware queue. Without a device, buffers are released in real time.
 static void *audout_thread(void *arg) {
     AudioOut *a = arg;
     uint32_t ch = a->channels ? a->channels : 2;
-    int target = 0;
+    int target = 0, dev_frames = 0;
     if (a->stream) {
         SDL_AudioSpec dev;
-        int dev_frames = 0;
         if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(a->stream), &dev, &dev_frames) || dev_frames <= 0)
             dev_frames = 1024;
-        target = 2 * dev_frames * 2 * (int)ch;  // bytes of s16 at the source rate (close enough at 48 kHz)
+        target = 2 * dev_frames * 2 * (int)a->out_ch;  // bytes of s16 at the source rate (close enough at 48 kHz)
     }
     while (!a->quit) {
         pthread_mutex_lock(&a->lock);
@@ -1120,8 +1181,22 @@ static void *audout_thread(void *arg) {
         if (!size) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); continue; }
         uint64_t frames = size / (2 * ch);
         if (a->stream) {
+            // the menu's Audio output, or the device (a 5.1 one <-> a stereo one while playing), changed: the stream
+            // takes the new layout from this buffer on (what it already holds plays as it was)
+            SDL_AudioSpec dst;
+            int dev_ch = SDL_GetAudioStreamFormat(a->stream, NULL, &dst) ? dst.channels : 0;
+            uint32_t want = audout_want(a, dev_ch);
+            SDL_AudioSpec src = {SDL_AUDIO_S16, (int)want, (int)a->rate};
+            if (want != a->out_ch && SDL_SetAudioStreamFormat(a->stream, &src, NULL)) {
+                LOG("[audout] now %u channels out (the game's %u, the device's %d)\n", want, ch, dev_ch);
+                a->out_ch = want;
+                target = 2 * dev_frames * 2 * (int)want;
+            }
             apply_gain(a->stream);
-            if (data) SDL_PutAudioStreamData(a->stream, (const void *)(uintptr_t)data, (int)size);
+            if (data && a->out_ch != ch)  // (mixed here: audout_convert)
+                SDL_PutAudioStreamData(a->stream, audout_convert(a, (const int16_t *)(uintptr_t)data, ch, a->out_ch, frames),
+                                       (int)(frames * 2 * a->out_ch));
+            else if (data) SDL_PutAudioStreamData(a->stream, (const void *)(uintptr_t)data, (int)size);
             while (SDL_GetAudioStreamQueued(a->stream) > target && !a->quit) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
         } else {
             uint64_t ns = frames * 1000000000ull / (a->rate ? a->rate : 48000);
@@ -1225,11 +1300,24 @@ SERVICE("audout:u", audout_u) {
         a->event = kernel_create_event_pair(&a->ev_w, &a->ev_r);
         if (getenv("LARECOMP_AUDOUT_WAV")) a->wav = fopen(getenv("LARECOMP_AUDOUT_WAV"), "wb");
         if (!(getenv("LARECOMP_NO_AUDIO") && strcmp(getenv("LARECOMP_NO_AUDIO"), "0")) && SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-            SDL_AudioSpec spec = {SDL_AUDIO_S16, (int)a->channels, (int)a->rate};
-            a->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-            if (a->stream) {
-                if (getenv("LARECOMP_AUDIO_GAIN")) SDL_SetAudioStreamGain(a->stream, (float)atof(getenv("LARECOMP_AUDIO_GAIN")));
-                SDL_ResumeAudioStreamDevice(a->stream);
+            // the channels the stream takes: the menu's Audio output, or what suits the device (audout_want; mixed by
+            // the port, audout_convert - not by SDL)
+            // The device in its own format (no spec): SDL_OpenAudioDeviceStream would open it with ours, and on
+            // PulseAudio, PipeWire and CoreAudio its channel count would then be our request, not the speakers'.
+            a->dev = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
+            if (a->dev) {
+                SDL_AudioSpec dev;
+                a->out_ch = audout_want(a, SDL_GetAudioDeviceFormat(a->dev, &dev, NULL) ? dev.channels : 0);
+                SDL_AudioSpec spec = {SDL_AUDIO_S16, (int)a->out_ch, (int)a->rate};
+                a->stream = SDL_CreateAudioStream(&spec, NULL);
+                if (a->stream && !SDL_BindAudioStream(a->dev, a->stream)) { SDL_DestroyAudioStream(a->stream); a->stream = NULL; }
+                if (a->stream) {
+                    if (getenv("LARECOMP_AUDIO_GAIN")) SDL_SetAudioStreamGain(a->stream, (float)atof(getenv("LARECOMP_AUDIO_GAIN")));
+                    SDL_ResumeAudioDevice(a->dev);
+                } else {
+                    SDL_CloseAudioDevice(a->dev);
+                    a->dev = 0;
+                }
             }
         }
         pthread_create(&a->thread, NULL, audout_thread, a);
@@ -1244,7 +1332,7 @@ SERVICE("audout:u", audout_u) {
         Service *svc = service_new("IAudioOut", audio_out, a);
         svc->on_close = audout_close;
         ipc_return_object(resp, svc);
-        LOG("[audout] opened %u Hz, %u ch\n", a->rate, a->channels);
+        LOG("[audout] opened %u Hz, %u ch, %u out\n", a->rate, a->channels, a->stream ? a->out_ch : 0);
         break;
     }
     default: LOG("[audout] cmd %u (ok)\n", req->cmd);

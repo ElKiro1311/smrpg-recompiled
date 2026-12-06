@@ -46,6 +46,8 @@ window at that frame to `build/window.png` and exits.
 | `LARECOMP_DATA_ROOT` | folder | Use this folder as the data folder (game files copy, settings, saves, caches). |
 | `LARECOMP_NO_AUDIO` | 1 / 0 | No audio output at all (game and menu sounds). `0` keeps sound. |
 | `LARECOMP_NO_MOVIE_AUDIO` | 1 | Play movies without their audio track. |
+| `LARECOMP_AUDIO_STEREO` | 1 | With Audio output on Automatic: the port's stereo mix (front at full level) even on a 5.1 / 7.1 output device. |
+| `LARECOMP_AUDIO_SDL_DOWNMIX` | 1 | The game's channels as they are, whatever Audio output says: SDL converts them, as before 0.62.0-beta (about 10.6 dB quieter on stereo devices). |
 | `LARECOMP_WINDOW` | `WxH` | Window size in points (default: the remembered size, else 1280x720). Also stops fullscreen. |
 | `LARECOMP_WINDOW_POS` | `x,y` | Window position. |
 | `LARECOMP_HIDDEN` | 1 | Never show the window: renders off screen without taking focus. The game also keeps running when unfocused. |
