@@ -3,29 +3,59 @@ SMRPG Recomp @VERSION@ para Linux
 
 Super Mario RPG (Switch, 2023) recompilado para PC a partir de tu propia copia del juego.
 
-Preparar (una vez por versión)
-  ./AppRun --prepare --game=/ruta/a/tu/copia/extraída
-  (o SMRPG-Recomp-@VERSION@-Linux-x64.AppImage --prepare --game=...). La copia es la carpeta con exefs y romfs de
-  Super Mario RPG 1.0.0 o 1.0.1. Se copia a la carpeta de datos (con enlaces duros si está en el mismo disco) y allí
-  se compila el código del juego para el procesador de este PC: de unos 10 minutos a una hora, según el procesador.
-  RecompLauncher lo hace por ti.
+Preparar (la primera vez)
+  Haz doble clic en SMRPG-Recomp-@VERSION@-Linux-x64.AppImage (o en AppRun, en la carpeta del tarball). Si no se
+  abre, el archivo aún no tiene permiso para ejecutarse: en sus Propiedades > Permisos, marca «Permitir ejecutar el
+  archivo como un programa» (GNOME) o «Es ejecutable» (KDE), o ejecuta chmod +x sobre él en una terminal.
+  Se abre una ventana que te pide tu propia copia del juego ya extraída: la carpeta con exefs y romfs dentro (Super
+  Mario RPG 1.0.0 o 1.0.1). Elígela con «Elegir carpeta...», escribe su ruta en el campo y pulsa «Usar esta carpeta», o
+  suelta la carpeta en la ventana. La ventana comprueba la copia, copia sus archivos a la carpeta de datos (con enlaces
+  duros si está en el mismo disco; tu copia no se cambia) y allí compila el código del juego para este PC: de unos 10
+  minutos a una hora, según el PC. Una barra muestra cómo va. Cuando está listo, el juego empieza solo a los 10
+  segundos (cualquier tecla o botón detiene la cuenta atrás; luego pulsa «Jugar»). Con el sistema en español, la
+  ventana sale en español.
+  - Cancelar, o cerrar la ventana, guarda lo hecho: «Seguir», o la próxima vez que lo abras, sigue desde ahí.
+  - Si algo va mal (otra versión del juego, una copia incompleta, falta de espacio...), la ventana dice por qué y
+    ofrece «Reintentar» y «Elegir otra carpeta».
+  - Cuando el juego está listo, «Añadir al menú de aplicaciones» lo pone en el menú de aplicaciones de tu escritorio
+    (solo para ti). Esa entrada abre el último AppImage con el que abriste el juego, así que un AppImage más nuevo se
+    queda con ella en cuanto lo abres.
+  - La ventana para elegir carpetas es la de tu escritorio (xdg-desktop-portal, o zenity). Si no tiene ninguna de las
+    dos, escribe la ruta.
+  Desde una terminal sigue funcionando sin ventana: ./AppRun --prepare --game=/ruta/a/tu/copia/extraída (o el AppImage
+  con las mismas opciones). RecompLauncher lo hace todo por ti.
 
 Jugar
-  ./AppRun --play (o el AppImage). El menú del port: Esc o F1 (vídeo, sonido, controles). Con mando: - y + a la vez.
+  Haz doble clic en el AppImage (o en AppRun), o elige SMRPG Recomp en tu menú de aplicaciones si lo añadiste. El menú
+  del port: Esc o F1 (vídeo, sonido, controles). Con mando: - y + a la vez.
+
+Steam Deck
+  En el modo escritorio funciona como arriba. La ventana de preparación se maneja con el mando (la cruceta, y A para
+  pulsar); para escribir la ruta de la carpeta, Steam + X abre el teclado en pantalla. Prepáralo en el modo escritorio:
+  en el modo de juego puede que no salga la ventana para elegir carpetas (la ruta se puede escribir igualmente).
 
 Dónde están tus archivos
   Todo lo que escribe el juego va a $RECOMPLAUNCHER_DATA cuando lo abre RecompLauncher y, si no, a
   $XDG_DATA_HOME/smrpg-recomp (~/.local/share/smrpg-recomp): extracted/ (tu copia y el código del juego compilado a
-  partir de ella), save/ (tus partidas), larecomp.ini (tu configuración), cache/ (sombreadores ya preparados),
-  lasrecomp.log y build.log. No se escribe nada junto al programa, así que una actualización puede reemplazar esta
-  carpeta.
+  partir de ella), save/ (tus partidas), larecomp.ini (tu configuración), cache/ (sombreadores ya preparados) y
+  lasrecomp.log (el registro, también el de la preparación). No se escribe nada junto al programa, así que una
+  actualización puede reemplazar esta carpeta.
 
 Actualizar
   RecompLauncher lo actualiza. Si no, el juego te avisa cuando sale una versión nueva (solo fuera de RecompLauncher):
-  descarga el AppImage o el tarball nuevo y ejecuta --prepare otra vez; tus partidas y tu configuración se quedan. Para
-  pasar a la otra versión del juego (la 1.0.1 donde tenías la 1.0.0, o al revés), ejecuta --prepare --game= con tu copia
-  de esa versión: la copia de extracted/ se sustituye y el código del juego se vuelve a compilar para ella.
+  descarga el AppImage o el tarball nuevo y ábrelo. Si la versión nueva necesita volver a compilar el código del juego,
+  la ventana de preparación sale sola y lo compila con la copia que ya está preparada: no hay que elegir nada. Tus
+  partidas y tu configuración se quedan. Para pasar a la otra versión del juego (la 1.0.1 donde tenías la 1.0.0, o al
+  revés), ejecuta --prepare --game= desde una terminal con tu copia de esa versión: la copia de extracted/ se sustituye
+  y el código del juego se vuelve a compilar para ella.
+
+Quitarlo
+  Borra el AppImage (o la carpeta del tarball) y la carpeta de datos (ahí están tus partidas: guarda save/ si las
+  quieres). Si añadiste el juego al menú de aplicaciones, borra también su entrada:
+  ~/.local/share/applications/smrpg-recomp.desktop y ~/.local/share/icons/hicolor/512x512/apps/smrpg-recomp.png.
+  Con RecompLauncher, quítalo desde el launcher.
 
 Necesita glibc 2.35 o posterior (Ubuntu 22.04, Fedora 36, Debian 12 y siguientes), un controlador Vulkan 1.3 y un
-procesador x86-64. AMD FSR, la generación de fotogramas de AMD y NVIDIA DLSS son solo para Windows.
+procesador x86-64 con AVX2 (Intel Haswell de 2013 o posterior, AMD Zen o Excavator o posterior; la Steam Deck lo
+tiene). AMD FSR, la generación de fotogramas de AMD y NVIDIA DLSS son solo para Windows.
 Licencias: licenses/.

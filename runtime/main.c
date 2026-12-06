@@ -317,6 +317,14 @@ int main(int argc, char **argv) {
         // Link's Awakening's. If the game's files or its code are missing (a half-finished installation, another
         // version), a notice that says what to do instead of a technical error.
         skip_launcher = true;
+#if defined(__linux__)
+        // (the applications menu's entry that the setup window wrote, if the player asked for one, follows this
+        // AppImage: a new version downloaded, or the file moved. RecompLauncher keeps its own shortcuts.)
+        if (!no_launcher && !getenv("LARECOMP_INPUT") && !getenv("RECOMPLAUNCHER")) {
+            extern void setup_linux_menu_refresh(void);
+            setup_linux_menu_refresh();
+        }
+#endif
         char m[1100];
         snprintf(m, sizeof m, "%s/exefs/main", root);
         FILE *f = fopen(m, "rb");
@@ -324,18 +332,40 @@ int main(int argc, char **argv) {
         if (f) fclose(f);
         if (!files || !gamelib_present(root)) {
             LOG("[main] %s: %s\n", root, !files ? "no game files" : "no game code library for them");
-            // (the message box, only when opened with a double click or the shortcut: no console or inherited log, like
-            // plat_fatal_notice; a test with its log redirected exits right away with code 3)
-            if (!no_launcher && getenv("LASRECOMP_LOG_FILE"))
-                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, APP_NAME,
-                                         !files ? tr("The game's files are missing (the \"extracted\" folder). Run the "
-                                                     APP_NAME " installer and choose this folder.")
-                                                : tr("The game code built on this PC is missing (extracted\\lasgame.dll), "
-                                                     "belongs to another version of the program or was built on a PC with "
-                                                     "another CPU. Run the " APP_NAME " installer and choose this same folder: "
-                                                     "it will build it again for this PC."),
-                                         NULL);
-            return 3;
+            // (SMRPG) Linux: a double click with nothing set up yet opens the setup window (runtime/ui/setup_linux.mm).
+            // It asks for the player's own copy of the game, puts it in place, builds its code and starts the game in
+            // this same process; with the game's files already there (a setup cut short, or a new version of the
+            // program whose game code is built again) it goes on from them at once. Not for a test
+            // (LARECOMP_NO_LAUNCHER, LARECOMP_INPUT), which has its own files in place, nor for a folder given on the
+            // command line.
+            bool set_up = false;
+#if defined(__linux__)
+            if (!no_launcher && !getenv("LARECOMP_INPUT") && !strcmp(root, "extracted")) {
+                extern bool setup_linux_run(bool have_copy);
+                // (also a copy cut short before its exefs/main was in place: extracted/.source names the folder it came
+                // from, runtime/prepare_posix.c)
+                snprintf(m, sizeof m, "%s/.source", root);
+                FILE *s = fopen(m, "rb");
+                bool cut = s != NULL;
+                if (s) fclose(s);
+                if (!setup_linux_run(files || cut)) exit(0);  // (closed or quit: what was put in place stays)
+                set_up = true;
+            }
+#endif
+            if (!set_up) {
+                // (the message box, only when opened with a double click or the shortcut: no console or inherited log,
+                // like plat_fatal_notice; a test with its log redirected exits right away with code 3)
+                if (!no_launcher && getenv("LASRECOMP_LOG_FILE"))
+                    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, APP_NAME,
+                                             !files ? tr("The game's files are missing (the \"extracted\" folder). Run the "
+                                                         APP_NAME " installer and choose this folder.")
+                                                    : tr("The game code built on this PC is missing (extracted\\lasgame.dll), "
+                                                         "belongs to another version of the program or was built on a PC with "
+                                                         "another CPU. Run the " APP_NAME " installer and choose this same folder: "
+                                                         "it will build it again for this PC."),
+                                             NULL);
+                return 3;
+            }
         }
     }
     {  // (SMRPG) a newer release on GitHub, in the background: the menu's notice (runtime/ui/update_notice.mm)

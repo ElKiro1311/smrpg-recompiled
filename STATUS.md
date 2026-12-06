@@ -238,6 +238,16 @@ test it and what is known about the game.
   (runtime/hle/il2cpp_catch.c; issue #11: the light DukatiMountainOutLightController never got, at the end of the mine
   cart ride, closed the game). Any other throw still ends it, with the exception's class and message and the reason in
   the log.
+- **0.61.0-beta:** on Linux a double click sets the game up: with no game files or no game code for this version in
+  the data folder, runtime/main.c opens the setup window (runtime/ui/setup_linux.mm, Dear ImGui in the game's own
+  Vulkan window), which runs prepare_run (runtime/prepare.h, what --prepare does) on a thread with a progress callback
+  and a cancel flag, and then boots the game in the same process. "Add to applications menu" writes the player's own
+  desktop entry (with Path, the program's folder), which setup_linux_menu_refresh keeps on the AppImage last started:
+  only its TryExec, the program in Exec and Path change, so the player's own edits stay. A copy cut short while it was
+  put in place goes on from the folder it came from (extracted/.source). paths.c dev_start: no dev mode for a program
+  inside $APPDIR (the AppImage), whatever folder called extracted it starts in. --prepare prints as before, in English
+  (setup_tr); tests: LARECOMP_SETUP_PICK, LARECOMP_SETUP_SHOT, LARECOMP_SETUP_MENU (tested by driving the window with
+  xdotool on Xvfb, with lavapipe, in an Ubuntu 22.04 container).
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

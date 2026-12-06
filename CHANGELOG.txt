@@ -11,6 +11,55 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.61.0-beta (2026-12-06) - Linux: the game sets itself up with a double click
+  1. On Linux the game no longer needs a terminal to be set up. A double click on the AppImage (or on the tarball's
+     AppRun) with nothing set up yet opens a setup window (runtime/ui/setup_linux.mm, from runtime/main.c; not for a
+     test run or for a folder given on the command line). Before, it closed at once with only a line in the log, and
+     the setup was "AppRun --prepare --game=<the extracted copy>" in a terminal. The window asks for the player's own
+     extracted copy of the game (the folder with exefs and romfs): "Choose folder..." opens the desktop's folder window
+     (xdg-desktop-portal, or zenity; on a desktop with neither, the window says so), or the path can be typed in the
+     field, or the folder dropped on the window. Then it does what --prepare does (prepare_run, runtime/prepare.h): it
+     checks the copy (1.0.0 or 1.0.1) in full, puts its files in the data folder (hard links on the same drive) and
+     builds the game code for this PC, from about 10 minutes to an hour depending on the PC, with a bar, the step and
+     the minutes gone by. When the game is ready it starts in the same window after 10 seconds (any key, click or
+     button stops the countdown; then Play starts it). The window follows the desktop's scale and works with a
+     controller as the menus do (the d-pad or the left stick, and the confirm button); on a Steam Deck in Desktop Mode
+     the path field takes the on-screen keyboard (Steam + X), and in Game Mode the folder window is zenity's (the
+     portal's, another program's, may not show there). Test switches: LARECOMP_SETUP_PICK, LARECOMP_SETUP_SHOT and
+     LARECOMP_SETUP_MENU (docs/debug-hooks.md).
+  2. When something is wrong (another version of the game, an incomplete copy, not enough free space, a compiler the
+     system stopped for lack of memory...), the window says why in the player's words, with "Try again" and "Choose
+     another folder". Cancel (or Escape, or closing the window) stops the setup where it is, the compilers too, and
+     keeps what was done: "Go on" goes on from there, and so does the next start, which finds the copy in the data
+     folder and goes on from it at once. After an update to a version whose game code must be built again, the window
+     comes up by itself and builds it from the copy already set up, with nothing to choose.
+  3. When the game is ready, "Add to applications menu" adds it to the desktop's applications menu, for this user only:
+     ~/.local/share/applications/smrpg-recomp.desktop, with the program's icon in
+     ~/.local/share/icons/hicolor/512x512/apps ($XDG_DATA_HOME instead of ~/.local/share when it is set). Nothing is
+     written unless the player asks. The entry starts the AppImage (or the tarball's AppRun) the game was last started
+     from, in that file's folder (Path), as a double click on it does: each start outside RecompLauncher moves an entry
+     the program wrote to the one being started (setup_linux_menu_refresh), so a newer AppImage downloaded later takes
+     it over when it is started. Only the program's path changes: what the player changed in the entry with a menu
+     editor (its name, a launch option in Exec, the entry hidden...) stays. A test run, a build of the sources and
+     another data folder (LARECOMP_DATA_ROOT, LARECOMP_DATA_HOME) never move it.
+  4. A folder called extracted where the AppImage starts no longer makes it the data folder (the dev mode of a source
+     checkout, runtime/paths.c dev_start). A double click starts the AppImage in the folder it is in, where the
+     player's own extracted copy of the game may well have that name: the game code would have been built into that
+     copy, and the saves and settings written next to it. A build of the sources keeps its dev mode.
+  5. RecompLauncher doesn't change: its Easy Setup and its setup step run --prepare as before, which prints the same
+     progress lines and the same reasons, in English (runtime/prepare_posix.c is now a wrapper of prepare_run). Under
+     RecompLauncher the window has no "Add to applications menu" and no start moves an entry: the launcher keeps its
+     own shortcuts. "--prepare --game=<the extracted copy>" from a terminal works as before too. One thing is new
+     for it as well: a copy cut short while it was put in place (Cancel, or the program ended) goes on from the folder
+     it came from when it runs without --game (extracted/.source keeps that folder until the copy is in place), instead
+     of failing on the files still missing.
+  6. The window's texts, and the setup's messages in it, are in English and Spanish (runtime/ui/lang_es.inc): Spanish
+     when the game's language is Spanish (Video > Game language, or the system's language with "Automatic"). The
+     Linux README.txt and LEEME.txt (tools/linux/README-linux.txt, LEEME-linux.txt) say how to set the game up with
+     the window, play, update and remove it.
+  7. Windows doesn't change: the installer, and RecompLauncher's zip with its setup step, set the game up as before.
+  8. The game code is the same, so updating doesn't build it again.
+
 0.60.2-beta (2026-12-04) - The game goes on after the mine cart ride
   1. Issue #11: at the end of the mine cart ride in Moleville's mine, the game closed (code 3). The scene outside the
      mine starts a script, DukatiMountainOutLightController, that sets the brightness of a light the scene never

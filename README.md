@@ -39,11 +39,13 @@ Or install it with [RecompLauncher](https://recomplauncher.com): it downloads th
 itself, no installer), asks for the same extracted folder, runs the same setup without a window
 (`smrpg-recomp.exe --prepare`) and keeps your saves backed up. It never asks for keys or packaged copies (`.xci`/`.nsp`).
 
-On **Linux** (beta; glibc 2.35 or newer, Vulkan 1.3, x86-64): `SMRPG-Recomp-<version>-Linux-x64.AppImage` or the
-`.tar.xz` of the same folder. Run it once with `--prepare --game=/path/to/your/extracted/copy` (it checks the copy
-and builds the game's code on your PC), then start it; RecompLauncher does this for you. Your files go to
-`~/.local/share/smrpg-recomp` (`$RECOMPLAUNCHER_DATA` under RecompLauncher). AMD FSR, AMD frame generation and
-NVIDIA DLSS are Windows-only.
+On **Linux** (beta; glibc 2.35 or newer, Vulkan 1.3, x86-64 with AVX2): download `SMRPG-Recomp-<version>-Linux-x64.AppImage`
+(or the `.tar.xz` of the same folder and its `AppRun`) and double-click it. The first time, a window asks for your
+extracted copy of the game (the folder with `exefs` and `romfs`), checks it and builds the game's code on your PC (from
+about 10 minutes to an hour), and the game starts. If the double click doesn't start it, allow the file to run as a
+program in its Properties. Steam Deck, updating and removing it: [`README-linux.txt`](tools/linux/README-linux.txt).
+RecompLauncher sets it up for you. Your files go to `~/.local/share/smrpg-recomp` (`$RECOMPLAUNCHER_DATA` under
+RecompLauncher). AMD FSR, AMD frame generation and NVIDIA DLSS are Windows-only.
 
 Mods of the game's files (RomFS) work as they come for emulators: each in a folder of its own inside `mods\`, next to
 `smrpg-recomp.exe`. See [Mods](GUIDE.md#mods) in the guide.

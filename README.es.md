@@ -39,11 +39,13 @@ O instálalo con [RecompLauncher](https://recomplauncher.com): descarga el zip p
 cual, sin instalador), te pide la misma carpeta extraída, hace la misma preparación sin ventana
 (`smrpg-recomp.exe --prepare`) y guarda copias de tus partidas. Nunca pide llaves ni copias empaquetadas (`.xci`/`.nsp`).
 
-En **Linux** (beta; glibc 2.35 o posterior, Vulkan 1.3, x86-64): `SMRPG-Recomp-<versión>-Linux-x64.AppImage` o el
-`.tar.xz` de la misma carpeta. Ejecútalo una vez con `--prepare --game=/ruta/a/tu/copia/extraída` (comprueba la
-copia y compila el código del juego en tu PC) y luego ábrelo; RecompLauncher lo hace por ti. Tus archivos van a
-`~/.local/share/smrpg-recomp` (`$RECOMPLAUNCHER_DATA` con RecompLauncher). AMD FSR, la generación de fotogramas de
-AMD y NVIDIA DLSS son solo para Windows.
+En **Linux** (beta; glibc 2.35 o posterior, Vulkan 1.3, x86-64 con AVX2): descarga `SMRPG-Recomp-<versión>-Linux-x64.AppImage`
+(o el `.tar.xz` de la misma carpeta y su `AppRun`) y ábrelo con doble clic. La primera vez, una ventana te pide tu copia
+del juego ya extraída (la carpeta con `exefs` y `romfs`), la comprueba y compila el código del juego en tu PC (de unos
+10 minutos a una hora), y el juego empieza. Si el doble clic no lo abre, permite ejecutar el archivo como programa en
+sus Propiedades. Steam Deck, actualizar y quitarlo: [`LEEME-linux.txt`](tools/linux/LEEME-linux.txt). RecompLauncher
+lo prepara por ti. Tus archivos van a `~/.local/share/smrpg-recomp` (`$RECOMPLAUNCHER_DATA` con RecompLauncher). AMD
+FSR, la generación de fotogramas de AMD y NVIDIA DLSS son solo para Windows.
 
 Los mods de los archivos del juego (RomFS) funcionan tal como vienen para emuladores: cada uno en su propia carpeta dentro
 de `mods\`, junto a `smrpg-recomp.exe`. Mira [Mods](GUIDE.es.md#mods) en la guía.

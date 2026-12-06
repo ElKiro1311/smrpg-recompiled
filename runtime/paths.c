@@ -223,10 +223,21 @@ static bool pointer_root(const char *home, char *out, size_t n) {
     return true;
 }
 
+// Dev / portable mode: a folder called extracted where the program starts (a source checkout) is the data folder. Not
+// for a program inside the app (the AppImage): a double click starts it in the folder it is in, and a menu in the home
+// folder, where the player's own extracted copy of the game may well be called that - it would be built into, and the
+// saves and settings would go next to it instead of the data folder.
+static bool dev_start(void) {
+    if (!is_dir("extracted")) return false;
+    char e[1024];
+    exe_dir(e, sizeof e);
+    return !in_app(e);
+}
+
 bool rt_data_root_early(char *out, size_t n) {
     const char *env = getenv("LARECOMP_DATA_ROOT");
     if (env && *env) return (size_t)snprintf(out, n, "%s", env) < n;
-    if (is_dir("extracted")) return false;  // (dev mode)
+    if (dev_start()) return false;  // (dev mode)
     char home[1024];
     default_home(home, sizeof home);
     if (!pointer_root(home, out, n) || !is_dir(out)) snprintf(out, n, "%s", home);
@@ -300,7 +311,7 @@ void rt_paths_init(void) {
     char root[1024];
     const char *env = getenv("LARECOMP_DATA_ROOT");
     if (env && *env) snprintf(root, sizeof root, "%s", env);
-    else if (is_dir("extracted")) snprintf(root, sizeof root, "%s", g_start), g_dev = true;  // dev / portable: as before
+    else if (dev_start()) snprintf(root, sizeof root, "%s", g_start), g_dev = true;  // dev / portable: as before
     else {
         snprintf(root, sizeof root, "%s", g_home);
         char ptr[1024];

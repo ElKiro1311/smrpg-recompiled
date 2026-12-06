@@ -31,6 +31,9 @@ window at that frame to `build/window.png` and exits.
 | `LARECOMP_FORCE_LAUNCHER` | 1 | Show the start screen even when `LARECOMP_INPUT` is set (which normally skips it). |
 | `LARECOMP_LAUNCHER_AUTOPLAY` | 1, `once` | Press PLAY on the start screen at once. `once`: only the first time, so a "Title screen" reboot stays on the start screen. |
 | `LARECOMP_LAUNCHER_PLAY_AT` | seconds | Press PLAY on the start screen that many seconds in. |
+| `LARECOMP_SETUP_PICK` | folder | (Linux) The setup window (`runtime/ui/setup_linux.mm`) starts on that folder as if the player had chosen it, so a setup runs with no desktop to click in. |
+| `LARECOMP_SETUP_SHOT` | frame | (Linux) Save the setup window at that frame to `build/setup.png` (`LARECOMP_SETUP_SHOT_PATH`), and exit. |
+| `LARECOMP_SETUP_MENU` | 1 | (Linux) Press the setup window's "Add to applications menu" when the game is ready; the countdown goes on and the game starts on its own (it writes to `$XDG_DATA_HOME`, so point that at a scratch folder). With `LARECOMP_SETUP_PICK`, `LARECOMP_SETUP_SHOT`, `LARECOMP_DATA_ROOT` or `LARECOMP_DATA_HOME` set, or in dev mode, a start never moves an existing entry to itself. |
 | `LARECOMP_NO_UPDATE_CHECK` | 1 | Skip the update check on the start screen. |
 | `LARECOMP_INPUT` | script (see below) | Scripted controller input for player 1. Also skips the start screen and blocks your own input. |
 | `LARECOMP_NO_USER_INPUT` | 0 / 1 | Ignore keyboard, mouse and controllers. On by default when a scripted input hook is set; `0` lets your input through during a scripted run. |

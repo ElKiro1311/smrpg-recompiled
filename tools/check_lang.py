@@ -73,7 +73,7 @@ def main():
     bad = check('runtime/ui/lang_es.inc',
                 [f for p in ('runtime/*.c', 'runtime/ui/*.mm', 'runtime/nvn/vulkan/*.c', 'runtime/nvn/vulkan/*.cpp',
                                                  'runtime/nvn/vulkan/nosdk/*.c') for f in glob.glob(p)],
-                True, r'\btr')
+                True, r'\b(?:tr|setup_tr)')  # (setup_tr: runtime/prepare_posix.c, for the Linux setup window)
     if os.path.exists('tools/installer/lang_es.inc'):
         bad += check('tools/installer/lang_es.inc', ['tools/installer/installer.c', 'tools/installer/game_builder.cpp'], False,
                      r'\b(?:tr|trw|TR)')

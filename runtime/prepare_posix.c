@@ -8,9 +8,11 @@
 //      version replaces it: put_copy; files that aren't the game's are left out);
 //   3. builds the game code for this PC there (gamebuild_run: the generator and the zig compiler that ship with it).
 // The data folder is RECOMPLAUNCHER_DATA under the launcher (runtime/paths.c), where the game reads it from too.
-// Output, for the launcher's setup screen: "progress <0..1> <text>" lines, and when it fails the reason last, in words
-// a player can act on, and exit code 1. "progress 1 Already built" when this version's game code is already there,
-// built from a copy of the same version as --game's.
+// The work is prepare_run (runtime/prepare.h): it reports by callback and can be cancelled, so a double click on Linux
+// shows the same setup as a window (runtime/ui/setup_linux.mm). prepare_posix is what --prepare runs: the progress
+// lines the launcher's setup screen reads and, when it fails, the reason last, in words a player can act on, and exit
+// code 1. "progress 1 Already built" when this version's game code is already there, built from a copy of the same
+// version as --game's.
 // Without --game it builds from the copy an earlier setup left in extracted/ (recomplauncher.json's keeps_copy).
 // The launcher's Cancel ends this process and what it started: the files put in place so far stay, and the next run
 // goes on from there (the game code is only taken as built once gamebuild_run has written all of it).
@@ -34,44 +36,55 @@
 #include "gamebuild.h"
 #include "gamelib.h"
 #include "paths.h"
+#include "prepare.h"
+#include "ui/tr.h"
 
 #define GAME_TID 0x0100BC0018138000ull  // Super Mario RPG (its versions: runtime/game_addresses/versions.h)
 #define DEST "extracted"                // in the data folder (the working directory)
 
 // ------------------------------------------------------------------ output
+static PrepareCb g_cb;          // who the progress goes to: prepare_run's caller
+static void *g_ud;
+static volatile int *g_cancel;  // the player closed or cancelled the setup window
+static char *g_why;             // where failed() leaves the reason
+static size_t g_why_n;
+static double g_last_t = -10, g_last_f = -1;  // progress' throttle, for a run after another
+
 static double now_s(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-// A progress line: a new step at once, the same step at most twice a second or every hundredth (as the installer)
+static bool cancelled(void) { return g_cancel && *g_cancel; }
+
+// What the player reads: in their language in the setup window (the menu's language, Video > Game language), and in
+// English for --prepare, as before (RecompLauncher's setup screen shows it, and its log keeps it)
+static const char *setup_tr(const char *en) __attribute__((format_arg(1)));
+static const char *setup_tr(const char *en) { return g_cb.window ? tr(en) : en; }
+
+// A progress step: a new step at once, the same step at most twice a second or every hundredth (as the installer)
 static void progress(bool step, double f, const char *fmt, ...) {
-    static double last_t = -10, last_f = -1;
     double t = now_s();
-    if (!step && t - last_t < 0.5 && f - last_f < 0.01) return;
-    last_t = t, last_f = f;
+    if (!step && t - g_last_t < 0.5 && f - g_last_f < 0.01) return;
+    g_last_t = t, g_last_f = f;
     char text[512];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(text, sizeof text, fmt, ap);
     va_end(ap);
     for (char *c = text; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
-    printf("progress %.3f %s\n", f < 0 ? 0 : f > 1 ? 1 : f, text);
-    fflush(stdout);
-    if (step) fprintf(stderr, "[prepare] %s\n", text);
+    if (g_cb.progress) g_cb.progress(g_ud, f < 0 ? 0 : f > 1 ? 1 : f, text, step);
 }
 
-// The reason it failed, last (the launcher shows the last lines printed); exit code 1
+// The reason it failed, for the caller: prepare_run returns 1 and why says it
 static int failed(const char *fmt, ...) {
     char text[1024];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(text, sizeof text, fmt, ap);
     va_end(ap);
-    fprintf(stderr, "[prepare] failed: %s\n", text);
-    printf("error: %s\n", text);
-    fflush(stdout);
+    if (g_why && g_why_n) snprintf(g_why, g_why_n, "%s", text);
     return 1;
 }
 
@@ -152,18 +165,18 @@ static bool check_exefs(const char *root, char *why, size_t n) {
     uint8_t nso[0x60];
     snprintf(p, sizeof p, "%s/exefs/main", root);
     if (!read_at(p, 0, nso, sizeof nso)) {
-        snprintf(why, n, "There is no exefs/main in %s: choose the folder of your extracted copy of the game (the one "
-                 "with exefs and romfs).", root);
+        snprintf(why, n, setup_tr("There is no exefs/main in %s: choose the folder of your extracted copy of the game (the one "
+                 "with exefs and romfs)."), root);
         return false;
     }
-    if (memcmp(nso, "NSO0", 4)) return snprintf(why, n, "The game's program (exefs/main) does not have the expected format."), false;
+    if (memcmp(nso, "NSO0", 4)) return snprintf(why, n, "%s", setup_tr("The game's program (exefs/main) does not have the expected format.")), false;
     char id[33];
     for (int i = 0; i < 16; i++) snprintf(id + 2 * i, 3, "%02x", nso[0x40 + i]);
     const GameVersion *v = game_version_by_build_id(nso + 0x40);
     fprintf(stderr, "[prepare] exefs/main: build ID %s (%s)\n", id, v ? v->label : "unknown version");
     if (!v) {
-        snprintf(why, n, "Your copy is another version of the game (build %.16s): " APP_NAME " works with versions "
-                 "1.0.0 and 1.0.1 of the game.", id);
+        snprintf(why, n, setup_tr("Your copy is another version of the game (build %.16s): " APP_NAME " works with "
+                 "versions 1.0.0 and 1.0.1 of the game."), id);
         return false;
     }
     uint8_t meta[0x80], aci[0x18];
@@ -172,17 +185,18 @@ static bool check_exefs(const char *root, char *why, size_t n) {
     bool ok = read_at(p, 0, meta, sizeof meta) && !memcmp(meta, "META", 4);
     if (ok) memcpy(&aci_off, meta + 0x70, 4);
     ok = ok && aci_off && read_at(p, aci_off, aci, sizeof aci) && !memcmp(aci, "ACI0", 4);
-    if (!ok) return snprintf(why, n, "exefs/main.npdm is missing or does not have the expected format: your copy is incomplete."), false;
+    if (!ok) return snprintf(why, n, "%s", setup_tr("exefs/main.npdm is missing or does not have the expected format: your copy "
+                                                "is incomplete.")), false;
     uint64_t tid;
     memcpy(&tid, aci + 0x10, 8);
     if (tid != GAME_TID) {
-        snprintf(why, n, "That copy is not Super Mario RPG: its title is %016llX (Super Mario RPG's is %016llX).",
+        snprintf(why, n, setup_tr("That copy is not Super Mario RPG: its title is %016llX (Super Mario RPG's is %016llX)."),
                  (unsigned long long)tid, (unsigned long long)GAME_TID);
         return false;
     }
     snprintf(p, sizeof p, "%s/exefs/sdk", root);
     struct stat st;
-    if (stat(p, &st) != 0) return snprintf(why, n, "Your copy lacks exefs/sdk: it is incomplete."), false;
+    if (stat(p, &st) != 0) return snprintf(why, n, "%s", setup_tr("Your copy lacks exefs/sdk: it is incomplete.")), false;
     return true;
 }
 
@@ -196,7 +210,7 @@ typedef struct {
 
 // The RomFS files (rel: under romfs/, '/' separators) that are the copy's version's; the others are left out
 static void walk_romfs(Walk *w, const char *rel, int depth) {
-    if (depth > 32 || w->error) return;
+    if (depth > 32 || w->error || cancelled()) return;
     char dir[PATH_MAX + 32];
     snprintf(dir, sizeof dir, "%s/romfs%s%s", w->root, *rel ? "/" : "", rel);
     DIR *d = opendir(dir);
@@ -206,7 +220,7 @@ static void walk_romfs(Walk *w, const char *rel, int depth) {
         return;
     }
     struct dirent *e;
-    while (!w->error && (e = readdir(d))) {
+    while (!w->error && !cancelled() && (e = readdir(d))) {
         if (e->d_name[0] == '.') continue;  // (also "." and ".."; hidden files are not the game's)
         char r[PATH_MAX], p[PATH_MAX + 64];
         if ((size_t)snprintf(r, sizeof r, "%s%s%s", rel, *rel ? "/" : "", e->d_name) >= sizeof r) continue;
@@ -231,19 +245,19 @@ static void walk_romfs(Walk *w, const char *rel, int depth) {
 
 // Step 1: the copy, checked in full (without writing anything): what goes to extracted/
 static bool check_copy(const char *root, GList *files, char *why, size_t n) {
-    progress(true, 0.002, "Checking your copy of the game...");
+    progress(true, 0.002, "%s", setup_tr("Checking your copy of the game..."));
     if (!check_exefs(root, why, n)) return false;
     char p[PATH_MAX + 32];
     snprintf(p, sizeof p, "%s/romfs", root);
     if (!is_dir(p)) {
-        snprintf(why, n, "The romfs folder is missing next to exefs in %s: choose the folder of your extracted copy, "
-                 "with both.", root);
+        snprintf(why, n, setup_tr("The romfs folder is missing next to exefs in %s: choose the folder of your extracted "
+                 "copy, with both."), root);
         return false;
     }
     if (!game_version_select(root, why, n)) return false;  // (the address table, and the RomFS check's version)
     snprintf(p, sizeof p, "%s/exefs", root);
     DIR *d = opendir(p);
-    if (!d) return snprintf(why, n, "%s could not be read (%s).", p, strerror(errno)), false;
+    if (!d) return snprintf(why, n, setup_tr("%s could not be read (%s)."), p, strerror(errno)), false;
     struct dirent *e;
     bool ok = true;
     while (ok && (e = readdir(d))) {
@@ -256,18 +270,18 @@ static bool check_copy(const char *root, GList *files, char *why, size_t n) {
         ok = glist_add(files, rel, (uint64_t)st.st_size);
     }
     closedir(d);
-    if (!ok) return snprintf(why, n, "Out of memory while checking your copy."), false;
+    if (!ok) return snprintf(why, n, "%s", setup_tr("Out of memory while checking your copy.")), false;
     Walk w = {root, game_romfs_check_begin(game_version()), files, 0, false};
     if (!w.check) return snprintf(why, n, "Internal error: no RomFS file list for this version."), false;
     int before = files->n;
     walk_romfs(&w, "", 0);
     int missing = game_romfs_check_end(w.check);
-    if (w.error) return snprintf(why, n, "Your copy of the game could not be read in %s/romfs (see the log).", root), false;
+    if (w.error) return snprintf(why, n, setup_tr("Your copy of the game could not be read in %s/romfs (see the log)."), root), false;
     fprintf(stderr, "[prepare] RomFS: %d of the game's files; %d that are not its own (not used); %.2f GB in total\n",
             files->n - before, w.other, files->bytes / 1e9);
     if (missing > 0) {
-        snprintf(why, n, "The RomFS of your copy lacks %d of the game's files (or they have another size): it is "
-                 "incomplete or it is not version %s, like its exefs. Put the whole of it in place again.", missing,
+        snprintf(why, n, setup_tr("The RomFS of your copy lacks %d of the game's files (or they have another size): it is "
+                 "incomplete or it is not version %s, like its exefs. Put the whole of it in place again."), missing,
                  game_version()->label);
         return false;
     }
@@ -281,14 +295,16 @@ typedef struct {
 
 static void copy_status(CopyProg *c) {
     progress(false, c->f0 + (c->f1 - c->f0) * (c->total ? (double)c->done / (double)c->total : 1),
-             "Putting your copy of the game in place (%.1f of %.1f GB)", c->done / 1e9, c->total / 1e9);
+             setup_tr("Putting your copy of the game in place (%.1f of %.1f GB)"), c->done / 1e9, c->total / 1e9);
 }
 
-static bool copy_file(const char *src, const char *dst, CopyProg *c) {
+// 1: copied, 0: it failed (errno), -1: the player cancelled it (the part file is removed)
+static int copy_file(const char *src, const char *dst, CopyProg *c) {
     char tmp[PATH_MAX + 16];
     snprintf(tmp, sizeof tmp, "%s.part", dst);
     FILE *in = fopen(src, "rb"), *out = in ? fopen(tmp, "wb") : NULL;
     bool ok = in && out;
+    int r = 0;  // (what it returns when not ok: 0 for a failure, -1 once cancelled)
     static uint8_t buf[1 << 20];
     while (ok) {
         size_t k = fread(buf, 1, sizeof buf, in);
@@ -299,12 +315,17 @@ static bool copy_file(const char *src, const char *dst, CopyProg *c) {
         if (fwrite(buf, 1, k, out) != k) ok = false;
         c->done += k;
         copy_status(c);
+        if (cancelled()) r = -1, ok = false;
     }
     if (in) fclose(in);
     if (out && fclose(out) != 0) ok = false;
     if (ok && rename(tmp, dst) != 0) ok = false;
-    if (!ok) remove(tmp);
-    return ok;
+    if (!ok) {
+        int e = errno;  // (the failure's, for the caller's message: not remove's)
+        remove(tmp);
+        errno = e;
+    }
+    return ok ? 1 : r;
 }
 
 // The build ID of <root>/exefs/main (the 0x20 bytes at 0x40 of its header), or false if there is none
@@ -349,49 +370,77 @@ static bool clear_copy(const char *had, char *why, size_t n) {
     struct stat st;
     for (int i = 0; i < 3; i++)
         if (lstat(sub[i], &st) == 0 && S_ISLNK(st.st_mode))
-            return snprintf(why, n, "%s/%s is a link to another folder: nothing is removed through it. Remove that link "
-                            "(" APP_NAME " keeps its own copy of the game there) and set it up again.", where, sub[i]),
+            return snprintf(why, n, setup_tr("%s/%s is a link to another folder: nothing is removed through it. Remove "
+                                     "that link (" APP_NAME " keeps its own copy of the game there) and set it up "
+                                     "again."), where, sub[i]),
                    false;
     int k = 0;
     if (unlink(DEST "/exefs/main") == 0) k++;  // (first: an interrupted removal leaves no version behind)
     else if (errno != ENOENT)
-        return snprintf(why, n, "%s/" DEST "/exefs/main could not be removed (%s).", where, strerror(errno)), false;
+        return snprintf(why, n, setup_tr("%s/extracted/exefs/main could not be removed (%s)."), where, strerror(errno)), false;
     for (int i = 1; i < 3; i++)
         if (!remove_tree(sub[i], &k))
-            return snprintf(why, n, "%s/%s could not be removed (%s).", where, sub[i], strerror(errno)), false;
+            return snprintf(why, n, setup_tr("%s/%s could not be removed (%s)."), where, sub[i], strerror(errno)), false;
     if (k) fprintf(stderr, "[prepare] the copy in " DEST " was %s: its %d files removed\n", had, k);
     return true;
 }
 
+// While a copy is put in place, DEST/.source has the folder it comes from: a copy cut short (Cancel, the window
+// closed, the program ended) goes on from there on the next run without --game, the setup window's included, instead
+// of taking what was put in place so far for the whole copy. Removed once the copy is in place.
+#define SOURCE DEST "/.source"
+
+static bool copy_source(char *out, size_t n) {  // (false: no copy cut short)
+    FILE *f = fopen(SOURCE, "rb");
+    if (!f) return false;
+    size_t k = fread(out, 1, n - 1, f);
+    fclose(f);
+    out[k] = 0;
+    out[strcspn(out, "\n")] = 0;
+    return *out == '/';
+}
+
 // Step 2: the checked copy -> extracted/ (whatever is already there with its size stays: an earlier setup of the same
-// version)
-static bool put_copy(const char *root, const GList *files, double f0, double f1, char *why, size_t n) {
-    if (!mkdirs(DEST)) return snprintf(why, n, "The folder %s could not be created (%s).", DEST, strerror(errno)), false;
+// version). 1: in place, 0: it failed (why says why), -1: the player cancelled it
+static int put_copy(const char *root, const GList *files, double f0, double f1, char *why, size_t n) {
+    if (!mkdirs(DEST)) return snprintf(why, n, setup_tr("The folder %s could not be created (%s)."), DEST, strerror(errno)), 0;
     char a[PATH_MAX], b[PATH_MAX];
-    if (realpath(root, a) && realpath(DEST, b) && !strcmp(a, b)) {
-        progress(true, f1, "Your copy of the game is in place");  // (no --game: the copy kept by an earlier setup)
-        return true;
+    if (!realpath(root, a)) snprintf(a, sizeof a, "%s", root);
+    if (realpath(DEST, b) && !strcmp(a, b)) {
+        progress(true, f1, "%s", setup_tr("Your copy of the game is in place"));  // (no --game: the copy kept by an earlier setup)
+        return 1;
     }
     // (SMRPG) another version of the game there (1.0.0 and 1.0.1 have files with the same path and size but other
     // contents: main.npdm, monster.tbl, resources.assets...), or none: what extracted/ has of the game goes first
     uint8_t want[0x20], had[0x20];
-    if (!main_id(root, want)) return snprintf(why, n, "%s/exefs/main could not be read.", root), false;
+    if (!main_id(root, want)) return snprintf(why, n, setup_tr("%s/exefs/main could not be read."), root), 0;
     bool known = main_id(DEST, had);
     if (!known || memcmp(had, want, sizeof want)) {
         const GameVersion *v = known ? game_version_by_build_id(had) : NULL;
-        if (!clear_copy(v ? v->label : known ? "another version" : "incomplete", why, n)) return false;
+        if (!clear_copy(v ? v->label : known ? "another version" : "incomplete", why, n)) return 0;
     }
-    progress(true, f0, "Putting your copy of the game in place...");
+    progress(true, f0, "%s", setup_tr("Putting your copy of the game in place..."));
+    {  // (where it comes from, until it is all in place: copy_source)
+        FILE *f = fopen(SOURCE ".part", "wb");
+        bool ok = f && fprintf(f, "%s\n", a) > 0;
+        if (f && fclose(f) != 0) ok = false;
+        if (!ok || rename(SOURCE ".part", SOURCE) != 0) {
+            int e = errno;
+            remove(SOURCE ".part");
+            return snprintf(why, n, setup_tr("The folder %s could not be created (%s)."), DEST, strerror(e)), 0;
+        }
+    }
     CopyProg c = {0, files->bytes, f0, f1};
     bool link_ok = true, space_checked = false;
     int linked = 0, copied = 0, kept = 0;
     for (int i = 0; i < files->n; i++) {
+        if (cancelled()) return -1;
         const GFile *g = &files->f[i];
         char src[PATH_MAX + 300], dst[PATH_MAX + 300];
         snprintf(src, sizeof src, "%s/%s", root, g->rel);
         snprintf(dst, sizeof dst, DEST "/%s", g->rel);
         struct stat ss, ds;
-        if (stat(src, &ss) != 0) return snprintf(why, n, "%s could not be read (%s).", src, strerror(errno)), false;
+        if (stat(src, &ss) != 0) return snprintf(why, n, setup_tr("%s could not be read (%s)."), src, strerror(errno)), 0;
         if (stat(dst, &ds) == 0 && S_ISREG(ds.st_mode) &&
             ((ds.st_dev == ss.st_dev && ds.st_ino == ss.st_ino) || (uint64_t)ds.st_size == g->size)) {
             kept++, c.done += g->size;
@@ -402,7 +451,7 @@ static bool put_copy(const char *root, const GList *files, double f0, double f1,
         *slash = 0;
         bool dir_ok = mkdirs(dst);
         *slash = '/';
-        if (!dir_ok) return snprintf(why, n, "The folder for %s could not be created (%s).", dst, strerror(errno)), false;
+        if (!dir_ok) return snprintf(why, n, setup_tr("The folder for %s could not be created (%s)."), dst, strerror(errno)), 0;
         remove(dst);
         if (link_ok) {
             if (link(src, dst) == 0) {
@@ -423,33 +472,66 @@ static bool put_copy(const char *root, const GList *files, double f0, double f1,
                 if (free_b < need) {
                     char where[PATH_MAX];
                     if (!realpath(DEST, where)) snprintf(where, sizeof where, "%s", DEST);
-                    snprintf(why, n, "Not enough free space: the game's files and its code need %.1f GB more on the "
-                             "drive of %s (%.1f GB free). Free up some space and set it up again.", need / 1e9, where,
+                    snprintf(why, n, setup_tr("Not enough free space: the game's files and its code need %.1f GB more on "
+                                      "the drive of %s (%.1f GB free). Free up some space and set it up again."),
+                             need / 1e9, where,
                              free_b / 1e9);
-                    return false;
+                    return 0;
                 }
             }
         }
-        if (!copy_file(src, dst, &c)) return snprintf(why, n, "%s could not be copied to %s (%s).", src, dst, strerror(errno)), false;
+        int r = copy_file(src, dst, &c);
+        if (r < 0) return -1;
+        if (!r) return snprintf(why, n, setup_tr("%s could not be copied to %s (%s)."), src, dst, strerror(errno)), 0;
         copied++;
     }
     fprintf(stderr, "[prepare] %s: %d files linked, %d copied, %d already there\n", DEST, linked, copied, kept);
-    progress(true, f1, "Your copy of the game is in place");
-    return true;
+    remove(SOURCE);
+    progress(true, f1, "%s", setup_tr("Your copy of the game is in place"));
+    return 1;
 }
 
 // ------------------------------------------------------------------ step 3: the game code
 static double g_b0, g_b1;
-static void build_progress(double f, const char *step) {
-    static int last = -1;
-    static char last_step[128];
-    int k = (int)(f * 1000);
-    bool new_step = strcmp(step, last_step) != 0;
-    if (k == last && !new_step) return;
-    last = k;
-    snprintf(last_step, sizeof last_step, "%s", step);
-    progress(new_step, g_b0 + (g_b1 - g_b0) * f, "Building the game code for this PC: %s", step);
+
+// gamebuild's steps (runtime/gamebuild.c), in the player's language for the setup window
+static const char *build_step(const char *s) {
+    if (!strcmp(s, "Checking completed build files...")) return tr("Checking completed build files...");
+    if (!strcmp(s, "Reading the game code...")) return tr("Reading the game code...");
+    if (!strcmp(s, "Resuming compilation...")) return tr("Resuming compilation...");
+    if (!strcmp(s, "Recompiling...")) return tr("Recompiling...");
+    if (!strcmp(s, "Finishing...")) return tr("Finishing...");
+    return s;
 }
+
+static int g_build_last = -1;  // build_progress' last thousandth and step (prepare_run starts them afresh)
+static char g_build_step[128];
+
+static void build_progress(double f, const char *step) {
+    int k = (int)(f * 1000);
+    bool new_step = strcmp(step, g_build_step) != 0;
+    if (k == g_build_last && !new_step) return;
+    g_build_last = k;
+    snprintf(g_build_step, sizeof g_build_step, "%s", step);
+    if (!g_cb.window) progress(new_step, g_b0 + (g_b1 - g_b0) * f, "Building the game code for this PC: %s", step);
+    else progress(new_step, g_b0 + (g_b1 - g_b0) * f, "%s", build_step(step));  // (the window's headline says it)
+}
+
+// gamebuild's reasons a player may meet, in their language for the setup window (the others are for a bug report)
+static const char *build_reason(const char *s) {
+    static const char *const known[] = {
+        "the game code didn't compile", "the game code didn't link", "the game code couldn't be prepared",
+        "the compiler didn't start", "the game code builder didn't start",
+        "A build helper was killed by the system, likely out of memory.",
+        "This game folder is already being compiled by another process.", "Cannot write a build cache record.",
+    };
+    for (size_t i = 0; g_cb.window && i < sizeof known / sizeof *known; i++)
+        if (!strcmp(s, known[i])) return tr(known[i]);
+    return s;
+}
+
+// (polled on this thread by gamebuild_run: it stops its compilers, and the pieces done stay for the next run)
+static bool build_cancelled(void) { return cancelled(); }
 
 static int build_jobs(void) {
     long cores = sysconf(_SC_NPROCESSORS_ONLN), pages = sysconf(_SC_PHYS_PAGES), psize = sysconf(_SC_PAGESIZE);
@@ -461,32 +543,46 @@ static int build_jobs(void) {
     return jobs;
 }
 
-int prepare_posix(int argc, char **argv) {
-    setvbuf(stderr, NULL, _IOLBF, 0);
-    const char *game = NULL;
-    for (int i = 1; i < argc; i++) {
-        if (!strncmp(argv[i], "--game=", 7)) game = argv[i] + 7;
-        else if (!strcmp(argv[i], "--game") && i + 1 < argc) game = argv[++i];
-    }
+// ------------------------------------------------------------------ the work (runtime/prepare.h)
+int prepare_run(const char *game, const PrepareCb *cb, void *ud, volatile int *cancel, char *why, size_t n) {
+    if (why && n) *why = 0;
+    memset(&g_cb, 0, sizeof g_cb);
+    if (cb) g_cb = *cb;
+    g_ud = ud, g_cancel = cancel, g_why = why, g_why_n = why ? n : 0;
+    g_last_t = -10, g_last_f = -1;
+    g_build_last = -1, g_build_step[0] = 0;
     if (game && !*game) game = NULL;
     // the copy's path, before rt_paths_init makes the data folder the working directory
     static char root[PATH_MAX];
     if (game && !copy_root(game, root, sizeof root))
-        return failed("The folder you chose for the game can't be found: %s", game);
+        return failed(setup_tr("The folder you chose for the game can't be found: %s"), game);
     const char *rl = getenv("RECOMPLAUNCHER_DATA");
     if (rl && *rl == '/' && (!mkdirs(rl) || access(rl, W_OK) != 0))
-        return failed(APP_NAME " can't write to its data folder, %s: check that it is yours and not read-only.", rl);
-    rt_paths_init();  // (the data folder becomes the working directory: runtime/paths.c)
+        return failed(setup_tr(APP_NAME " can't write to its data folder, %s: check that it is yours and not read-only."), rl);
+    // (the data folder becomes the working directory: runtime/paths.c). Only once: the setup window runs after main()
+    // did it, and a second run would see extracted/ in the data folder and take it for a source checkout
+    if (!*rt_data_root()) rt_paths_init();
     char data[PATH_MAX];
     if (!getcwd(data, sizeof data)) snprintf(data, sizeof data, ".");
     fprintf(stderr, "[prepare] " APP_NAME " " APP_VERSION ": the copy %s, the data folder %s\n", game ? root : "(the one kept "
             "in " DEST ")", data);
+    char cut[PATH_MAX];
+    if (!game && copy_source(cut, sizeof cut)) {  // (a copy cut short: it goes on from the folder it came from)
+        char t[PATH_MAX + 32];
+        snprintf(t, sizeof t, "%s/exefs/main", cut);
+        if (access(t, R_OK) != 0 || !copy_root(cut, root, sizeof root))
+            return failed(setup_tr("Your copy of the game was only partly put in place, from %s, which can't be found "
+                                   "now: choose your copy again (what was put in place is kept)."), cut);
+        fprintf(stderr, "[prepare] the copy from %s was cut short: it goes on from there\n", root);
+        game = root;
+    }
     if (!game) {
         if (!is_dir(DEST "/exefs"))
-            return failed("There is no copy of the game set up yet: choose your extracted copy of Super Mario RPG "
-                          "(the folder with exefs and romfs).");
+            return failed("%s", setup_tr("There is no copy of the game set up yet: choose your extracted copy of Super "
+                                        "Mario RPG (the folder with exefs and romfs)."));
         snprintf(root, sizeof root, DEST);
     }
+    if (cancelled()) return 2;
     // built already by this version for this PC (the same game code: a reinstall, a run with nothing new), from a copy
     // of the same version (one of the other version is put in place again, and its game code built)
     char m[PATH_MAX + 32];
@@ -495,33 +591,68 @@ int prepare_posix(int argc, char **argv) {
     bool same = !game || !main_id(root, ia) || (main_id(DEST, ib) && !memcmp(ia, ib, sizeof ia));
     if (!same) fprintf(stderr, "[prepare] the copy is another version than the one in " DEST ": it is put in place again\n");
     if (same && access(m, R_OK) == 0 && is_dir(DEST "/romfs") && gamelib_present(DEST)) {
-        progress(true, 1, "Already built");
+        progress(true, 1, "%s", setup_tr("Already built"));
         return 0;
     }
     if (!gamebuild_available())
-        return failed("The tools that build the game code (lasgen and zig) are missing from the program's folder: "
-                      "install the game again.");
+        return failed("%s", setup_tr("The tools that build the game code (lasgen and zig) are missing from the program's "
+                                    "folder: install the game again."));
     GList files = {0};
-    char why[1024] = "";
-    bool ok = check_copy(root, &files, why, sizeof why) && put_copy(root, &files, 0.01, 0.26, why, sizeof why);
+    char b[1024] = "";
+    bool ok = check_copy(root, &files, b, sizeof b);
+    int put = ok ? put_copy(root, &files, 0.01, 0.26, b, sizeof b) : 0;
     glist_free(&files);
-    if (!ok) return failed("%s", why);
+    if (put < 0 || cancelled()) return 2;
+    if (!ok || !put) return failed("%s", b);
     g_b0 = 0.30, g_b1 = 0.99;
     int jobs = build_jobs();
-    progress(true, g_b0, "Building the game code for this PC (%d compilers at a time)...", jobs);
-    GameBuildOpts o = {build_progress, jobs, NULL};
+    progress(true, g_b0, setup_tr("Building the game code for this PC (%d compilers at a time)..."), jobs);
+    GameBuildOpts o = {build_progress, jobs, build_cancelled};
     double t0 = now_s();
     char dest[PATH_MAX + 16];
     snprintf(dest, sizeof dest, "%s/" DEST, data);
-    if (!gamebuild_run(dest, &o, why, sizeof why))
-        return failed("The game code didn't build: %s%s", why,
-                      gamebuild_killed() ? " (the system stopped a compiler: not enough memory; close other programs "
-                                           "and set it up again)" : "");
-    if (!gamelib_present(dest)) return failed("The game code was built but can't be found in %s.", dest);
+    if (!gamebuild_run(dest, &o, b, sizeof b)) {
+        if (cancelled()) return 2;  // (the pieces built so far stay: the next run goes on from them)
+        return failed(setup_tr("The game code didn't build: %s%s"), build_reason(b),
+                      gamebuild_killed() ? setup_tr(" (the system stopped a compiler: not enough memory; close other "
+                                                    "programs and set it up again)") : "");
+    }
+    if (!gamelib_present(dest)) return failed(setup_tr("The game code was built but can't be found in %s."), dest);
     int s = (int)(now_s() - t0);
     fprintf(stderr, "[prepare] game code built in %d min %d s\n", s / 60, s % 60);
-    progress(true, 1, "Done");
+    progress(true, 1, "%s", setup_tr("Done"));
     return 0;
+}
+
+// ------------------------------------------------------------------ --prepare, for RecompLauncher
+// Its setup screen reads the progress lines and shows the last lines printed: the reason last. Cancel ends this
+// process and what it started, as before (the launcher ends the tree).
+static void cli_progress(void *ud, double f, const char *text, int step) {
+    (void)ud;
+    printf("progress %.3f %s\n", f, text);
+    fflush(stdout);
+    if (step) fprintf(stderr, "[prepare] %s\n", text);
+}
+
+static int failed_cli(const char *why) {
+    fprintf(stderr, "[prepare] failed: %s\n", why);
+    printf("error: %s\n", why);
+    fflush(stdout);
+    return 1;
+}
+
+int prepare_posix(int argc, char **argv) {
+    setvbuf(stderr, NULL, _IOLBF, 0);
+    const char *game = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (!strncmp(argv[i], "--game=", 7)) game = argv[i] + 7;
+        else if (!strcmp(argv[i], "--game") && i + 1 < argc) game = argv[++i];
+    }
+    if (game && !*game) game = NULL;
+    PrepareCb cb = {cli_progress};
+    char why[1024] = "";
+    int r = prepare_run(game, &cb, NULL, NULL, why, sizeof why);
+    return r ? failed_cli(why) : 0;
 }
 #else
 typedef int prepare_posix_unused;  // (Windows: plat_prepare, the installer)
