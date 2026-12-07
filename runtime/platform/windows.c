@@ -109,6 +109,14 @@ bool plat_reset_guest(uint64_t lo, uint64_t hi) {
     return VirtualFree((void *)(uintptr_t)lo, hi - lo, MEM_DECOMMIT) != 0;
 }
 
+// (decommitted: the window's fault handler, or plat_commit, backs it again with zero pages when next used)
+void plat_release(uint64_t addr, uint64_t size) {
+    static int nlog;
+    if (size && !VirtualFree((void *)(uintptr_t)addr, size, MEM_DECOMMIT) && nlog++ < 8)
+        fprintf(stderr, "[plat] release %llx+%llx failed (%lu)\n", (unsigned long long)addr, (unsigned long long)size,
+                GetLastError());
+}
+
 void plat_commit(uint64_t addr, uint64_t size) {
     if (!size) return;
     uint64_t a = addr & ~0xFFFull, e = (addr + size + 0xFFF) & ~0xFFFull;

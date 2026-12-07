@@ -95,6 +95,15 @@ bool plat_reset_guest(uint64_t lo, uint64_t hi) {
 
 void plat_commit(uint64_t addr, uint64_t size) { (void)addr; (void)size; }
 
+void plat_release(uint64_t addr, uint64_t size) {  // (fresh zero pages over the range, as plat_reset_guest)
+    uint64_t pg = vm_page_size, lo = (addr + pg - 1) & ~(pg - 1), e = (addr + size) & ~(pg - 1);  // (platform.h)
+    mach_vm_address_t a = lo;
+    static int nlog;
+    if (lo < e && mach_vm_allocate(mach_task_self(), &a, e - lo, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE) != KERN_SUCCESS &&
+        nlog++ < 8)
+        fprintf(stderr, "[plat] release %llx+%llx failed\n", (unsigned long long)lo, (unsigned long long)(e - lo));
+}
+
 int plat_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, int max, uint64_t *page) {  // (no write tracking)
     (void)addr; (void)size; (void)pages; (void)max; (void)page;
     return -1;

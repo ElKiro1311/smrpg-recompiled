@@ -21,6 +21,11 @@ bool plat_reserve_guest(uint64_t lo, uint64_t hi);
 // Make sure [addr, addr+size) inside the guest window is backed (before the OS itself writes there, e.g.
 // file reads); a no-op where the whole window is backed from the start.
 void plat_commit(uint64_t addr, uint64_t size);
+// The guest gave [addr, addr+size) back (UnmapPhysicalMemory, UnmapMemory: 4 KB-aligned): the host pages wholly inside
+// it are released now (zero again when next touched; still claimed for the guest). Only whole host pages: where they
+// are 16 KB or 64 KB (Apple Silicon, some arm64 Linux kernels) the guest's 4 KB neighbours in the same host page still
+// hold data, so an edge left over keeps its old contents (MapPhysicalMemory zeroes what it maps).
+void plat_release(uint64_t addr, uint64_t size);
 // In-place reboot: every page of [lo, hi) back to zero (and unbacked), the window still claimed.
 bool plat_reset_guest(uint64_t lo, uint64_t hi);
 // Pages of [addr, addr+size) in the guest window the CPU wrote since the last call over them (write tracking: Windows

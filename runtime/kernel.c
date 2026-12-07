@@ -161,6 +161,12 @@ static uint64_t phys_update(uint64_t a, uint64_t n, bool map) {
         if (map) {
             plat_commit(ra, rn);  // (Windows: all at once, not one exception per 64 KB when clearing)
             memset((void *)(uintptr_t)ra, 0, rn);
+        } else {
+            // The host pages go back too, as the Switch's do. Kept, every range the game's allocators gave back stayed
+            // in the process: ~250 MB more each half hour of going in and out of a house (a ROG Ally, issue #17's
+            // test), until the system swapped the game out. Nothing on the GPU reads this region directly (the
+            // shader-memory imports are the heap's), and a page mapped again is zeroed above anyway.
+            plat_release(ra, rn);
         }
         changed += rn;
         pg = run;
@@ -818,6 +824,11 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         break;
     case 0x05:  // UnmapMemory(dst, src, size): copy back
         memcpy((void *)x[1], (void *)x[0], x[2]);
+        // (the copy's pages go back to the system: the game maps its thread stacks here, each at a new address, and
+        // every thread that ended left its stack behind - ~50 MB an hour of scene changes, issue #17's test)
+        // (only inside the stack region, where nn::os maps them: never the heap, which the GPU imports, nor the host's)
+        if (!((x[0] | x[2]) & 0xFFF) && x[0] >= STACK_BASE && x[0] + x[2] > x[0] && x[0] + x[2] <= STACK_BASE + STACK_SIZE)
+            plat_release(x[0], x[2]);
         region_remove(x[0]);
         x[0] = R_OK;
         break;

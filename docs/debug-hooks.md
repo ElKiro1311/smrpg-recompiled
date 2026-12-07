@@ -36,6 +36,7 @@ window at that frame to `build/window.png` and exits.
 | `LARECOMP_SETUP_MENU` | 1 | (Linux) Press the setup window's "Add to applications menu" when the game is ready; the countdown goes on and the game starts on its own (it writes to `$XDG_DATA_HOME`, so point that at a scratch folder). With `LARECOMP_SETUP_PICK`, `LARECOMP_SETUP_SHOT`, `LARECOMP_DATA_ROOT` or `LARECOMP_DATA_HOME` set, or in dev mode, a start never moves an existing entry to itself. |
 | `LARECOMP_NO_UPDATE_CHECK` | 1 | Skip the update check on the start screen. |
 | `LARECOMP_INPUT` | script (see below) | Scripted controller input for player 1. Also skips the start screen and blocks your own input. |
+| `LARECOMP_INPUT_REPEAT` | `<from>,<period>` | From frame `<from>` on, play the script's frames `<from>`..`<from>+<period>-1` again and again (hours-long loops). |
 | `LARECOMP_NO_USER_INPUT` | 0 / 1 | Ignore keyboard, mouse and controllers. On by default when a scripted input hook is set; `0` lets your input through during a scripted run. |
 | `LARECOMP_HOST_INPUT` | script (see below) | Scripted host input that goes through the bindings and menus like a player's: keys, controller buttons, typing, mouse, window resize, screenshots. |
 | `LARECOMP_BIND_TEST` | `frame:pad\|key:<input>:<host>,...` | Start a rebind capture of `<input>` (a `bind_*` name such as `a`, `zl`) at that frame and press `<host>` 90 frames later (`esc` cancels, `wait` times out). `frame:reset:pad\|key` resets to defaults. |

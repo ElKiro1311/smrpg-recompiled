@@ -496,7 +496,9 @@ void input_handle_event(const SDL_Event *e) {
 
 // Scripted input for testing: LARECOMP_INPUT="frame:BUTTON:frames,..." (BUTTON = A,B,X,Y,L,R,ZL,ZR,PLUS,
 // MINUS,LEFT,UP,RIGHT,DOWN, or STICK_UP/DOWN/LEFT/RIGHT, RSTICK_UP/DOWN/LEFT/RIGHT, STICK_<degrees>: full tilt at
-// that angle, 0 = right, 90 = up).
+// that angle, 0 = right, 90 = up). Any length (it was cut at 16 KB). LARECOMP_INPUT_REPEAT=<from>,<period>: from
+// frame <from> on, the script's frames <from> .. <from>+<period>-1 play again and again (hours-long loops in a short
+// string: issue #17's test).
 static _Atomic uint64_t script_buttons;
 static _Atomic int32_t script_lx, script_ly, script_rx, script_ry;
 
@@ -695,13 +697,24 @@ void input_frame(uint64_t frame) {
                                         "MINUS", "LEFT", "UP", "RIGHT", "DOWN"};
     uint64_t b = 0;
     int32_t lx = 0, ly = 0, rx = 0, ry = 0;
-    static char buf[16384];  // (long scripted sessions: the perf walk is ~4 KB)
-    snprintf(buf, sizeof buf, "%s", spec);
+    static char *buf;
+    static size_t cap;
+    size_t need = strlen(spec) + 1;
+    if (need > cap) { free(buf); buf = malloc(need); cap = buf ? need : 0; if (!buf) return; }
+    memcpy(buf, spec, need);
+    static long rep_from = -2, rep_period;
+    if (rep_from == -2) {
+        const char *r = getenv("LARECOMP_INPUT_REPEAT");
+        if (!r || sscanf(r, "%ld,%ld", &rep_from, &rep_period) != 2 || rep_from < 0 || rep_period <= 0) rep_from = -1;
+        else LOG("[input] script frames %ld..%ld repeated from there on\n", rep_from, rep_from + rep_period - 1);
+    }
+    uint64_t sf = frame;  // (the script's frame; the test hooks below keep the real one)
+    if (rep_from >= 0 && frame >= (uint64_t)rep_from) sf = (uint64_t)rep_from + (frame - (uint64_t)rep_from) % (uint64_t)rep_period;
     for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
         unsigned long start = 0, len = 10;
         char name[32] = "";
         if (sscanf(tok, "%lu:%31[A-Z_0-9]:%lu", &start, name, &len) < 2) continue;
-        if (frame < start || frame >= start + len) continue;
+        if (sf < start || sf >= start + len) continue;
         if (!strcmp(name, "STICK_UP")) ly = 32767;
         else if (!strcmp(name, "STICK_DOWN")) ly = -32767;
         else if (!strcmp(name, "STICK_LEFT")) lx = -32767;
