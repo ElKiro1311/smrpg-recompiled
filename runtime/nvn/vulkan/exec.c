@@ -3135,7 +3135,7 @@ static void build_pipeline(void *arg) {
     build_end(bs);
     if (r != VK_SUCCESS) {
         static int n;
-        if (n++ < 10) LOG("[vk] pipeline creation failed: %d\n", r);
+        if (n++ < 100) LOG("[vk] pipeline creation failed: %d (t=%.0f s)\n", r, SDL_GetTicks() / 1000.0);
     }
     atomic_fetch_add(&stat_compiles, 1);
     atomic_store(&pp->state, r == VK_SUCCESS ? 1 : 2);
@@ -5641,6 +5641,9 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
                 }
         } else if (e->dead_format) {
             nvn_dead_slot_sampled(e, tic);
+            static int magenta = -1;
+            if (magenta < 0) magenta = getenv("LARECOMP_DEAD_SLOT_MAGENTA") && strcmp(getenv("LARECOMP_DEAD_SLOT_MAGENTA"), "0");
+            if (magenta && !st_->shadow) view = vk_magenta_view(st_->type);
         }
     }
     if (h && st.spool && tsc < (uint32_t)st.spool->count) smp = vk_sampler(&((NvnSamplerDesc *)st.spool->entries)[tsc]);

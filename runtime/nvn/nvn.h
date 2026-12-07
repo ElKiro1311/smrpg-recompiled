@@ -76,6 +76,7 @@ typedef struct {
     NvnTextureView view;
     bool has_view;
     uint32_t dead_format;  // the texture registered here was finalized (NVN format + 1; 0 = no): tex is NULL
+    uint16_t dead_w, dead_h;  // (that texture's size, for the log)
 } NvnTexEntry;
 
 // A draw named a texture pool slot whose texture was finalized (runtime/nvn/objects.c): logged, a few times

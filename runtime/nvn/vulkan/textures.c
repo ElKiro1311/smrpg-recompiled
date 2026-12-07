@@ -1181,13 +1181,13 @@ VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool 
     return vk_dummy_view(want_textype);
 }
 
-// 1x1 black textures for unbound slots, per type
-VkImageView vk_dummy_view(int textype) {
-    static TexBackend dummies[10];
-    static VkImageView views[10];
+// 1x1 black textures for unbound slots, per type (and magenta ones: LARECOMP_DEAD_SLOT_MAGENTA, exec.c)
+static VkImageView dummy_view(int textype, bool magenta) {
+    static TexBackend dummies[2][10];
+    static VkImageView views[2][10];
     if (textype < 0 || textype >= 10) textype = TEXTYPE_2D;
-    if (views[textype]) return views[textype];
-    TexBackend *b = &dummies[textype];
+    if (views[magenta][textype]) return views[magenta][textype];
+    TexBackend *b = &dummies[magenta][textype];
     VkImageViewType vt = view_type_for(textype);
     bool cube = vt == VK_IMAGE_VIEW_TYPE_CUBE || vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
     VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0,
@@ -1200,15 +1200,17 @@ VkImageView vk_dummy_view(int textype) {
     VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL));
     VkCommandBuffer cb = vk_upload_cmd();
     vk_image_init_layout(cb, b->image, VK_IMAGE_ASPECT_COLOR_BIT);
-    VkClearColorValue zero = {{0, 0, 0, 0}};
+    VkClearColorValue zero = {{0, 0, 0, 0}}, pink = {{1, 0, 1, 1}};
     VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, cube ? 6 : 1};
-    rec_CmdClearColorImage(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
+    rec_CmdClearColorImage(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, magenta ? &pink : &zero, 1, &all);
     b->format = VK_FORMAT_R8G8B8A8_UNORM;
     b->levels = 1;
     b->layers = cube ? 6 : 1;
-    views[textype] = vk_image_view(b, vt, b->format, 0, 1, 0, cube ? 6 : 1, IDENTITY, VK_IMAGE_ASPECT_COLOR_BIT);
-    return views[textype];
+    views[magenta][textype] = vk_image_view(b, vt, b->format, 0, 1, 0, cube ? 6 : 1, IDENTITY, VK_IMAGE_ASPECT_COLOR_BIT);
+    return views[magenta][textype];
 }
+VkImageView vk_dummy_view(int textype) { return dummy_view(textype, false); }
+VkImageView vk_magenta_view(int textype) { return dummy_view(textype, true); }
 
 // Depth compare (sampler*Shadow) needs a view whose format has SAMPLED_IMAGE_DEPTH_COMPARISON: the RGBA8 dummy above
 // has not (VUID-vkCmdDrawIndexed-None-06479). Shadow slots with nothing usable bound get a 1x1 depth image instead,

@@ -1,4 +1,5 @@
 // NVN objects, builders, and state objects (everything except command recording).
+#include <SDL3/SDL_timer.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -776,23 +777,40 @@ static void pool_entries_forget(NvnTexture *t) {
                 ents[i].tex = NULL;
                 ents[i].has_view = false;
                 ents[i].dead_format = t->format + 1;
+                ents[i].dead_w = (uint16_t)t->width;
+                ents[i].dead_h = (uint16_t)t->height;
                 t->pool_refs--;
                 n++;
             }
     }
     pthread_mutex_unlock(&g_pool_lock);
     static int nlog;
-    if (n && nlog++ < 8)
-        LOG("[nvn] texture %ux%u fmt %#x finalized while in %d texture pool slot(s): emptied%s\n", t->width, t->height,
-            t->format, n, nlog == 8 ? " (further ones not logged)" : "");
+    static unsigned total;
+    if (!n) return;
+    total++;
+    if (nlog++ < 8 || total % 1000 == 0)
+        LOG("[nvn] texture %ux%u fmt %#x finalized while in %d texture pool slot(s): emptied (%u so far, t=%.0f s)%s\n",
+            t->width, t->height, t->format, n, total, SDL_GetTicks() / 1000.0, nlog == 8 ? " (from here, every 1000th)" : "");
 }
+// (issue #17: a roof black after hours) every slot / texture that a draw samples after it was emptied, once each, with
+// the time: a run with LARECOMP_DEAD_SLOT_MAGENTA=1 shows those draws in magenta instead of black
 void nvn_dead_slot_sampled(const NvnTexEntry *e, uint32_t slot) {
-    static int nlog;
-    if (nlog < 8) {
-        nlog++;
-        LOG("[nvn] draw samples texture pool slot %u, whose texture (fmt %#x) was finalized: nothing bound%s\n", slot,
-            e->dead_format - 1, nlog == 8 ? " (further ones not logged)" : "");
-    }
+    static struct { uint32_t slot, fmt; uint16_t w, h; } seen[512];
+    static int nseen, nlog;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    for (int i = 0; i < nseen; i++)
+        if (seen[i].slot == slot && seen[i].fmt == e->dead_format && seen[i].w == e->dead_w && seen[i].h == e->dead_h) {
+            pthread_mutex_unlock(&lock);
+            return;
+        }
+    if (nseen < 512) seen[nseen++] = (typeof(seen[0])){slot, e->dead_format, e->dead_w, e->dead_h};
+    bool log = nlog < 300;
+    if (log) nlog++;
+    pthread_mutex_unlock(&lock);
+    if (log)
+        LOG("[nvn] draw samples texture pool slot %u, whose texture (%ux%u fmt %#x) was finalized: nothing bound (t=%.0f s)%s\n",
+            slot, e->dead_w, e->dead_h, e->dead_format - 1, SDL_GetTicks() / 1000.0, nlog == 300 ? " (further ones not logged)" : "");
 }
 NVN(nvnTexturePoolRegisterTexture) { register_texture(c); }
 NVN(nvnTexturePoolRegisterImage) { register_texture(c); }
