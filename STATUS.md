@@ -252,6 +252,10 @@ test it and what is known about the game.
   audout_convert): the menu's Audio output (mono, stereo, 5.1, 7.1), or in Automatic 5.1 to a device with six channels
   or more and stereo to any other (front at 1.0, Ryujinx's coefficients); SDL3's own conversion normalises its rows
   and played the front channels at 0.29 (-10.6 dB, issue #16).
+- **0.62.1-beta:** the device enables the extended dynamic state feature (RADV 26.3.0-26.3.1 crashed in the first draw
+  without it: Mesa issue 16948; LARECOMP_VK_EDS=0 off); UnmapPhysicalMemory and UnmapMemory give the host pages back
+  (plat_release: whole host pages only; UnmapMemory only inside the stack region). Issue #17 diagnostics: dead texture
+  pool slots logged once each with size, format and time; LARECOMP_DEAD_SLOT_MAGENTA.
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:

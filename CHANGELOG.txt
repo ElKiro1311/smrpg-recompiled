@@ -11,6 +11,33 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.62.1-beta (2026-12-07) - Linux: no crash at the start with Mesa 26.3; memory given back while playing
+  1. With Mesa 26.3.0 or 26.3.1's AMD Vulkan driver (RADV), the game closed with "Your graphics driver crashed" before
+     its first picture: a ROG Ally on Bazzite (Mesa 26.3.1), and very likely issue #7 (an RX 9060 XT on Arch, same
+     Mesa, same moment). It is a driver bug (Mesa issue 16948, fixed in 26.3.2): in the first draw whose fragment
+     shader writes depth while the depth test is dynamic state, RADV reads a cache it only sets up when the program
+     enabled the extended dynamic state feature (or a few others), and the port used those states without enabling
+     it. The port now enables it on every driver that has it (runtime/nvn/vulkan/device.c); the states are the same
+     ones, already core in Vulkan 1.3, so nothing else changes. LARECOMP_VK_EDS=0 leaves it off. Tested on the Ally:
+     plays (3 hours); with LARECOMP_VK_EDS=0 it crashes again in the same place.
+  2. Memory the game gives back now goes back to the system, on every system. When the game's allocators unmapped
+     memory (the Switch's UnmapPhysicalMemory, and UnmapMemory for its thread stacks), the port kept the pages, so the
+     game's memory use only grew: about 500 MB an hour going in and out of a house on the ROG Ally, until the system
+     started swapping the game out. Now they are released as on the console (runtime/kernel.c, plat_release in
+     runtime/platform/). The same test for an hour: flat (0.1 MB more in 55 minutes), the stacks 82 MB instead of
+     about 800 MB after two hours, nothing swapped, the same picture. On Windows (Radeon,
+     AMD's driver), the same loop at 60 FPS for 15 minutes, about 240 scene loads: 34 MB more after the first two
+     minutes, the same picture.
+  3. For issue #17 (on a Steam Deck the roof of a house went black after one or two hours), the log says more: each
+     texture pool slot a draw samples after its texture was freed, once, with that texture's size, format and the
+     time; how many textures were freed so far; up to 100 pipeline creation failures, with the time.
+     LARECOMP_DEAD_SLOT_MAGENTA=1 draws those slots in magenta instead of black, to find them on screen. A 3-hour run
+     on the ROG Ally going in and out of that house (about 3,300 scene loads, the Deck's settings) did not show it.
+  4. Test switches: LARECOMP_INPUT has no length limit any more (it was cut at 16 KB, so a long script stopped after
+     about half an hour), and LARECOMP_INPUT_REPEAT=<from>,<period> plays a part of the script again and again
+     (docs/debug-hooks.md).
+  5. The game code is the same: updating takes seconds.
+
 0.62.0-beta (2026-12-06) - Sound at its full level on stereo, and an Audio output option
   1. The game's sound played about 10.6 dB (three times) quieter than on the console or an emulator on stereo speakers
      and headphones (issue #16). The game sends its sound as 5.1 (six channels) to audout, and SDL3 turned it into
