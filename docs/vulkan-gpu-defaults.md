@@ -20,6 +20,7 @@ Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x8086 Intel, 0x1002 AM
 | Guest heap as driver memory | RADV, PanVK | PanVK (Mali-G610), RADV | #564, #483 | `LARECOMP_VK_HEAP_DMABUF` |
 | Upload ring in system memory (not the BAR window) | NVIDIA | RTX 4060 Laptop, 566.07 (18-40 FPS to 60 outside Mushroom Castle) | | `LARECOMP_VK_RING_SYSMEM` |
 | NVIDIA Streamline: the instance, device, surface and swapchain through its proxies; DLSS, DLSS Frame Generation and Reflex (`vk_sl.cpp`) | NVIDIA, with its signed DLLs next to the executable (not in the public releases: NVIDIA's licenses) | RTX 4060 Laptop, with a build that had the DLLs: DLSS, DLSS Frame Generation (on screen, no trail) and Reflex | | `LARECOMP_SL=0` turns it off |
+| Extended dynamic state enabled as a feature (the states are core already): RADV in Mesa 26.3.0-26.3.1 crashes in the first draw without it (Mesa issue 16948) | every driver with `VK_EXT_extended_dynamic_state` | RADV, Mesa 26.3.1 (ROG Ally, Bazzite) | #7 | `LARECOMP_VK_EDS` |
 | Shader memory through copies (no heap import) | drivers without `VK_EXT_external_memory_host` | PanVK | #556 | none (automatic) |
 
 Notes:

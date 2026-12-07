@@ -358,7 +358,7 @@ static void create_device(void) {
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne, sizeof *ep);
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
-    const char *ext[48];
+    const char *ext[56];  // (the FSR list below stops at 46; up to 6 more follow it)
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
@@ -375,6 +375,8 @@ static void create_device(void) {
     g_vk.budget_ext = budget;  // (SMRPG: what the process uses, for the LSFG generation's impact panel)
     // pipeline-building features: logged below (issue #92); dynamic vertex input used, the library one only measured
     bool vids_ext = has_ext(ep, ne, VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME);
+    // extended dynamic state as an enabled feature (below: the states themselves are core in Vulkan 1.3)
+    bool eds_ext = has_ext(ep, ne, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
 #ifdef VK_EXT_graphics_pipeline_library
     bool gpl_ext = has_ext(ep, ne, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) &&
                    has_ext(ep, ne, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
@@ -448,6 +450,9 @@ static void create_device(void) {
     VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT have_vids = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
     if (vids_ext) have_vids.pNext = have.pNext, have.pNext = &have_vids;
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT have_eds = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
+    if (eds_ext) have_eds.pNext = have.pNext, have.pNext = &have_eds;
 #ifdef VK_EXT_graphics_pipeline_library
     VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT have_gpl = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
@@ -565,6 +570,25 @@ static void create_device(void) {
     VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT en_vids = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT, .vertexInputDynamicState = VK_TRUE};
     if (g_vk.vids) en_vids.pNext = f.pNext, f.pNext = &en_vids;
+    // RADV in Mesa 26.3.0 and 26.3.1 (Mesa issue 16948; fixed in 26.3.2) crashes in the first draw whose fragment shader
+    // writes depth while the depth test enable is dynamic (all our pipelines, exec.c DYN), unless the device was created
+    // with extendedDynamicState, graphics pipeline library, shader objects or some of extended dynamic state 3: only
+    // those set up its fragment shader epilog cache. Seen on a ROG Ally (Bazzite, Mesa 26.3.1-2.fc45: SIGSEGV in
+    // radv_shader_part_cache_get from radv_CmdDrawIndexed, before the first picture) and in issue #7 (RX 9060 XT, Arch,
+    // 26.3.1). The states it covers are already core in Vulkan 1.3 and used as such, so turning the feature on changes
+    // nothing else: on for every driver that has the extension. LARECOMP_VK_EDS=0 leaves it off.
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT en_eds = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, .extendedDynamicState = VK_TRUE};
+    {
+        const char *e = getenv("LARECOMP_VK_EDS");
+        bool on = eds_ext && have_eds.extendedDynamicState && !(e && *e && !atoi(e));
+        if (on) {
+            ext[n_ext++] = VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME;
+            en_eds.pNext = f.pNext, f.pNext = &en_eds;
+        }
+        LOG("[vk] extended dynamic state feature: %s\n", on ? "on" : e && *e && !atoi(e) ? "off (LARECOMP_VK_EDS=0)" :
+            !eds_ext ? "off (no VK_EXT_extended_dynamic_state)" : "off (not supported)");
+    }
 #ifdef VK_EXT_graphics_pipeline_library
     VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT en_gpl = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT, .graphicsPipelineLibrary = VK_TRUE};
