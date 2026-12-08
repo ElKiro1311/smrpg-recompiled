@@ -11,6 +11,44 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.63.0-beta (2026-12-08) - Shaders: no black or missing scenery while they compile, no wrong shader in Marrymore
+  1. Menu > Video > Image > "Shader compilation" is now "Wait" by default. In issue #18 (a laptop with an NVIDIA Quadro
+     T2000, on Windows), characters and buildings were black silhouettes and some scenery was missing for a while. The
+     cause: with "Balanced", the default since 0.37.0, a draw whose shader was not ready waited at most 10 ms per
+     frame and was then skipped. Entering a place with an empty shader cache (the first time you play, or after a
+     driver update) needs dozens of new shaders, used by thousands of draws: entering Rose Town, about 2,000 draws
+     were skipped on an RX 9070 XT and on an RTX 4060 laptop, all hidden by the fade-in. With every compilation made
+     150 ms slower (to stand in for a slower PC), about 5,000 were skipped there (10,000 in the whole test), well
+     past the fade: black shapes (only their later passes drawn) and missing scenery. "Wait" never skips a draw: 0
+     skipped in the same tests, and the picture is the one a full cache gives (at most 2% of the pixels differ,
+     from animation). The cost is a longer pause the first time you enter a place, while its shaders are compiled:
+     entering Marrymore with an empty cache, about half a second more than with a full cache on the RX 9070 XT (0.6
+     to 0.8 s with every compilation 150 ms slower) and 0.1 s more on the RTX 4060 laptop. The shaders then stay in
+     the disk cache, and the next time there is no extra pause. "Balanced" is still in the menu, for anyone who
+     prefers scenery showing up late to short pauses. Its help text now says "a short pause".
+  2. With "Wait", the shaders a place needs are compiled at the same time, on all the threads used for compiling,
+     instead of one after another: the draws are recorded on another thread, which waits for each pipeline only when
+     it gets to it (runtime/nvn/vulkan/exec.c, record.c). One after another, the extra pause entering Marrymore was
+     1.3 to 1.5 s on the RX 9070 XT, and about 4.5 s with every compilation 150 ms slower. When the game needs a
+     shader while the start's preparation (the shaders of earlier sessions) is still compiling, the game's goes
+     first.
+  3. Entering a place, part of the scenery could be drawn with the wrong shader until the game was closed: now and
+     then in our tests, on AMD and on NVIDIA, Marrymore's grass turned to water, with dark strips and pine trees
+     missing. The game sometimes loads new shaders into memory where other shaders were before, and the port, which
+     finds the shaders it has translated by their address, kept using the old one there: it noticed the change (the
+     "stale program" lines of the log) but went on with the old shader. Now it uses the shader that is there
+     (runtime/nvn/vulkan/exec.c, runtime/nvn/shader_prep.c). Checked with a test build that gives one address the
+     wrong shader on purpose, by the chapel in Marrymore: without this, a third of the picture was wrong in every
+     frame from then on (the door, the stairs and the ground flat blue); with it, the picture is the same as in a
+     normal run (at most 0.05% of the pixels differ).
+  4. The setting is now written as shader_compile = background / wait / balanced in larecomp.ini. A file from an
+     earlier version starts in "Wait" (every earlier version wrote the old default, Balanced, into it), except "In
+     the background", which is kept. Anyone who wants Balanced again can choose it in the menu.
+  5. tools/linux/appimage.sh, build_deps.sh, package.sh and smoketest.sh are now marked executable in the repository:
+     building the Linux packages from a fresh copy of it stopped with "permission denied" (make appimage, or the
+     build container starting tools/linux/package.sh). Their content is the same.
+  6. The game code is the same: updating takes seconds.
+
 0.62.1-beta (2026-12-07) - Linux: no crash at the start with Mesa 26.3; memory given back while playing
   1. With Mesa 26.3.0 or 26.3.1's AMD Vulkan driver (RADV), the game closed with "Your graphics driver crashed" before
      its first picture: a ROG Ally on Bazzite (Mesa 26.3.1), and very likely issue #7 (an RX 9060 XT on Arch, same

@@ -517,13 +517,14 @@
  "En segundo plano"},
 {"Shader compilation",
  "Compilación de shaders"},
-{"When something new appears, its shader is prepared (the first time; after that it stays saved). Balanced: waits at "
- "most 10 ms per frame, so almost nothing shows up late and there are no long hitches. In the background: no "
- "waiting, new things may be missing for an instant. Wait: nothing is ever missing, at the cost of a hitch or two "
- "when entering a new area.",
- "Cuando aparece algo nuevo, su shader se prepara (la primera vez; luego queda guardado). Equilibrada: espera como "
- "mucho 10 ms por imagen, así casi nada aparece tarde y no hay tirones largos. En segundo plano: sin esperas, lo "
- "nuevo puede faltar un instante. Esperar: nunca falta nada, a costa de algún tirón al entrar en una zona nueva."},
+{"When something new appears, its shader is prepared (the first time; after that it stays saved). Wait: nothing is "
+ "ever missing, at the cost of a short pause the first time you enter an area (longer on a slower PC). Balanced: "
+ "waits at most 10 ms per frame, so there are no long pauses, but on a slower PC new things may show up black or "
+ "late for a moment. In the background: no waiting, new things may be missing for an instant.",
+ "Cuando aparece algo nuevo, su shader se prepara (la primera vez; luego queda guardado). Esperar: nunca falta "
+ "nada, a costa de una pausa breve la primera vez que entras en una zona (más larga en un PC más lento). "
+ "Equilibrada: espera como mucho 10 ms por imagen, así no hay pausas largas, pero en un PC más lento lo nuevo "
+ "puede salir negro o tarde un momento. En segundo plano: sin esperas, lo nuevo puede faltar un instante."},
 {"Maximum",
  "Máximo"},
 {"Uses a more detailed version of each texture at a distance (a finer mipmap level). Sharper, at the cost of some "

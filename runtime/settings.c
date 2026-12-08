@@ -21,6 +21,8 @@ const char *const g_audio_outs[N_AUDIO_OUTS] = {"Automatic", "Mono", "Stereo", "
 static const char *const k_audio_out_keys[N_AUDIO_OUTS] = {"auto", "mono", "stereo", "5.1", "7.1"};  // (larecomp.ini; else auto)
 const char *const g_enemy_colour_modes[N_ENEMY_COLOUR_MODES] = {"Off", "Random per seed", "Random every load"};
 static const char *const k_enemy_colour_keys[N_ENEMY_COLOUR_MODES] = {"off", "seed", "load"};  // (larecomp.ini)
+// (SMRPG) "Shader compilation", the settings' shader_wait: 0 in the background, 1 wait, 2 balanced (larecomp.ini)
+static const char *const k_shader_compile_keys[3] = {"background", "wait", "balanced"};
 const char *const g_screen_filters[N_SCREEN_FILTERS] = {"Off", "Game Boy", "Game Boy Color", "Grayscale"};
 static const char *const k_screen_filter_keys[N_SCREEN_FILTERS] = {"off", "gameboy", "gameboy_color", "grayscale"};  // (else: off)
 
@@ -55,7 +57,8 @@ Settings g_settings = {
     .shadows = 4096,  // (SMRPG: the game's 2048 left Mario's battle shadow a blurred blob; 4096 costs 0.03 ms a frame
                       // on an RX 9070 XT and up to ~50 MB of video memory and as much RAM, 8192 0.11 ms and ~250 MB)
     .fps_limit = 60,
-    .shader_wait = 2,
+    .shader_wait = 1,  // (SMRPG: "Wait" from 0.63.0, issue #18: with Balanced a slower PC drew new scenery black or
+                       // not at all while its shaders were being prepared)
     .tex_pack = true,
     .hdr = false,
     .hdr_paper = 200,
@@ -223,6 +226,7 @@ static void settings_load_file(void) {
     char line[256];
     bool tip_key = false, aspect_key = false;
     bool window_mode_read = false;  // (SMRPG: window_mode overrides the old fullscreen)
+    bool shader_compile_read = false;  // (and shader_compile the old shader_wait)
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         char key[64];
@@ -286,7 +290,13 @@ static void settings_load_file(void) {
             g_settings.fps_limit = n < 60 ? 30 : n >= 240 ? 240 : n >= 180 ? 180 : n / 30 * 30;
         }
         else if (!strcmp(key, "tex_detail")) { int n = atoi(val); g_settings.tex_detail = n < 0 ? 0 : n > 2 ? 2 : n; }
-        else if (!strcmp(key, "shader_wait")) { int n = atoi(val); g_settings.shader_wait = n < 0 || n > 2 ? 2 : n; }
+        else if (!strcmp(key, "shader_compile")) {  // (SMRPG, 0.63.0)
+            for (int i = 0; i < 3; i++) if (!strcmp(val, k_shader_compile_keys[i])) g_settings.shader_wait = i;
+            shader_compile_read = true;
+        } else if (!strcmp(key, "shader_wait")) {  // (before 0.63.0, when Balanced, 2, was the default and every file
+            // got it: a 2 is taken as that default, not as a choice; 0 was chosen. The new key wins in any order)
+            if (!shader_compile_read) g_settings.shader_wait = atoi(val) == 0 ? 0 : 1;
+        }
         else if (!strcmp(key, "fsr_mode")) { int n = atoi(val); g_settings.fsr_mode = n < 0 ? 0 : n > 4 ? 4 : n; }
         else if (!strcmp(key, "fsr_version")) { int n = atoi(val); g_settings.fsr_version = n == 4 || n == 3 || n == 2 ? n : 0; }
         else if (!strcmp(key, "framegen")) g_settings.framegen = atoi(val) != 0;
@@ -415,7 +425,8 @@ void settings_save(void) {
     fprintf(f, "shadows = %d\n", g_settings.shadows);
     fprintf(f, "fps_limit = %d\n", g_settings.fps_limit);
     fprintf(f, "tex_detail = %d\n", g_settings.tex_detail);
-    fprintf(f, "shader_wait = %d\n", g_settings.shader_wait);
+    fprintf(f, "shader_compile = %s\n",
+            k_shader_compile_keys[g_settings.shader_wait >= 0 && g_settings.shader_wait <= 2 ? g_settings.shader_wait : 1]);
     fprintf(f, "fsr_mode = %d\n", g_settings.fsr_mode);
     fprintf(f, "fsr_version = %d\n", g_settings.fsr_version);
     fprintf(f, "framegen = %d\n", g_settings.framegen ? 1 : 0);

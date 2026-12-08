@@ -834,18 +834,29 @@ static VkSpan guest_copy(uint64_t addr, uint64_t size) { return guest_copy_ex(ad
 // First-use compiles run off the render thread; draws needing them are skipped until ready (as on Metal).
 // LARECOMP_SYNC_SHADERS=1 builds on first use, blocking (deterministic tests).
 typedef struct Job { void (*fn)(void *); void *arg; struct Job *next; } Job;
-static Job *jobs_head, *jobs_tail;
+// (SMRPG, 0.63.0) Two queues, both first in, first out: the game's own builds (what a draw asks for) and the shader
+// preparation's (the player's whole list at start, prep_job). The workers take the game's first. With one queue, a
+// draw that "Wait"s for its build (the default from 0.63.0) waited behind all the preparation queued before it: after
+// a driver update (the pipeline cache starts over) that is ~1000 records, 14 s of builds on an RX 9070 XT.
+typedef struct { Job *head, *tail; } JobQueue;
+static JobQueue jobs_game, jobs_prep;
 static pthread_mutex_t jobs_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t jobs_cond = PTHREAD_COND_INITIALIZER;
+static void job_push(JobQueue *q, Job *j) {  // (jobs_lock held)
+    j->next = NULL;
+    if (q->tail) q->tail->next = j; else q->head = j;
+    q->tail = j;
+}
 
 static void *worker(void *a) {
     (void)a;
     for (;;) {
         pthread_mutex_lock(&jobs_lock);
-        while (!jobs_head) pthread_cond_wait(&jobs_cond, &jobs_lock);
-        Job *j = jobs_head;
-        jobs_head = j->next;
-        if (!jobs_head) jobs_tail = NULL;
+        while (!jobs_game.head && !jobs_prep.head) pthread_cond_wait(&jobs_cond, &jobs_lock);
+        JobQueue *q = jobs_game.head ? &jobs_game : &jobs_prep;
+        Job *j = q->head;
+        q->head = j->next;
+        if (!q->head) q->tail = NULL;
         pthread_mutex_unlock(&jobs_lock);
         j->fn(j->arg);
         free(j);
@@ -893,9 +904,12 @@ static void run_translate(void (*fn)(void *), void *arg) {
     pthread_mutex_unlock(&tjobs_lock);
 }
 
-static void run_job(void (*fn)(void *), void *arg) {
+static void run_job_in(JobQueue *q, void (*fn)(void *), void *arg) {
     if (sync_shaders()) { fn(arg); return; }
-    static bool started;
+    Job *j = malloc(sizeof *j);
+    j->fn = fn; j->arg = arg;
+    pthread_mutex_lock(&jobs_lock);
+    static bool started;  // (under the lock: the translator, render and preparation threads all queue jobs)
     if (!started) {
         started = true;
         // first entry into an area builds dozens of pipelines at once: use most of the CPU (draws wait for them)
@@ -906,14 +920,11 @@ static void run_job(void (*fn)(void *), void *arg) {
         if (n > 16) n = 16;
         for (int i = 0; i < n; i++) { pthread_t t; pthread_create(&t, NULL, worker, NULL); }
     }
-    Job *j = malloc(sizeof *j);
-    j->fn = fn; j->arg = arg; j->next = NULL;
-    pthread_mutex_lock(&jobs_lock);
-    if (jobs_tail) jobs_tail->next = j; else jobs_head = j;
-    jobs_tail = j;
+    job_push(q, j);
     pthread_cond_signal(&jobs_cond);
     pthread_mutex_unlock(&jobs_lock);
 }
+static void run_job(void (*fn)(void *), void *arg) { run_job_in(&jobs_game, fn, arg); }
 
 // ================================================================== state
 typedef struct {
@@ -2666,10 +2677,18 @@ static uint64_t prog_content_key(uint64_t vh, uint64_t fh, const ShaderKey *vkey
 #define PROG_TAB 4096
 static struct { uint64_t key; Prog *prog; } prog_tab[PROG_TAB];
 
-static void prog_fp_check(Prog *p, NvnProgram *np) {  // (the lookups below are by code address: shader_prep.h)
-    shader_fp_check(&p->fp[0], &np->stages[0], "vs");
-    shader_fp_check(&p->fp[1], &np->stages[1], "fs");
+// true: the code at np's addresses is not what p was built from (shader_prep.h: the lookups below are by code address).
+// (SMRPG, 0.63.0) The game loads other shaders into memory it used for shaders before: with the program of the old code
+// returned, Marrymore's grass was drawn as water now and then, depending on what had been at that address before.
+static bool prog_fp_stale(Prog *p, NvnProgram *np) {
+    bool v = shader_fp_check(&p->fp[0], &np->stages[0], "vs");
+    bool f = shader_fp_check(&p->fp[1], &np->stages[1], "fs");  // (both: a new program takes both fingerprints)
+    return v || f;
 }
+// (SMRPG) The game's own programs by content (prog_content_key), as prep_progs holds the prepared ones: the code that
+// was at an address before comes back to its program when the game loads it again (render thread only).
+static PrepEnt *own_progs;
+static size_t own_progs_cap, own_progs_n;
 
 // Key memo: draws mostly repeat the program and pipeline state of a recent draw. draw_ compares the inputs of the
 // program lookup with the previous lookup's, and those of the pipeline lookup with the last ones of that program
@@ -2689,9 +2708,10 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     bool on = key_memo_on();
     if (on && m.prog && m.gen == key_gen && (np->stage_mask & 3) == 3 && m.code[0] == np->stages[0].code_addr &&
         m.code[1] == np->stages[1].code_addr && !memcmp(&m.vkey, vkey, sizeof *vkey) && !memcmp(m.rt, fkey->rt_kind, 8)) {
-        prof_prog_memo++;
-        prog_fp_check(m.prog, np);  // (as a table hit)
-        return m.prog;
+        if (!prog_fp_stale(m.prog, np)) {  // (as a table hit)
+            prof_prog_memo++;
+            return m.prog;
+        }
     }
     Prog *p = get_program_(np, vkey, fkey);
     if (on && p) {
@@ -2711,26 +2731,26 @@ static Prog *get_program_(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     if (!h) h = 1;
     uint32_t slot = (uint32_t)(h ^ (h >> 31)) & (PROG_TAB - 1);
     while (prog_tab[slot].key && prog_tab[slot].key != h) slot = (slot + 1) & (PROG_TAB - 1);
-    if (prog_tab[slot].key) {
-        prog_fp_check(prog_tab[slot].prog, np);
-        return prog_tab[slot].prog;
-    }
-    {   // prepared before the game (the same code and keys)
-        uint64_t vh = shader_stage_hash(&np->stages[0]), fh = shader_stage_hash(&np->stages[1]);
-        uint64_t ck = prog_content_key(vh, fh, vkey, fkey);
+    if (prog_tab[slot].key && !prog_fp_stale(prog_tab[slot].prog, np)) return prog_tab[slot].prog;
+    // (a stale entry: this slot gets the program of the code at these addresses now, from below)
+    uint64_t vh = shader_stage_hash(&np->stages[0]), fh = shader_stage_hash(&np->stages[1]);
+    uint64_t ck = prog_content_key(vh, fh, vkey, fkey);
+    {   // prepared before the game (the same code and keys), or (SMRPG) made for this code before
         Prog *pp = vh && fh && prep_progs_n ? PREP_GET(prep_progs, ck) : NULL;
+        if (!pp && vh && fh) pp = prep_get(own_progs, own_progs_cap, ck);
         if (pp) {
             prog_tab[slot].key = h;
             prog_tab[slot].prog = pp;
-            prog_fp_check(pp, np);
+            prog_fp_stale(pp, np);  // (takes the fingerprint if this is its first use)
             return pp;
         }
         shader_first_visit("program", vh, fh, ck);
     }
     Prog *p = calloc(1, sizeof *p);
-    prog_fp_check(p, np);  // (takes the fingerprint)
+    prog_fp_stale(p, np);  // (takes the fingerprint)
     prog_tab[slot].key = h;
     prog_tab[slot].prog = p;
+    if (vh && fh) prep_put(&own_progs, &own_progs_cap, &own_progs_n, ck, p);
     for (int i = 0; i < 2; i++) {
         p->code[i] = np->stages[i].code_addr;
         p->cmax[i] = np->stages[i].const_offset ? np->stages[i].const_offset : 0x10000;
@@ -5847,11 +5867,12 @@ static CsProg *compute_program(NvnProgram *np) {
     NvnShaderStage *ss = &np->stages[5];
     if (!ss->code_addr) return NULL;
     struct CsEnt *tab = g_cs_tab;
-    int n = g_cs_n;
+    int n = g_cs_n, at = -1;  // at: (SMRPG) the entry of this address, when the game put other code there since
     for (int i = 0; i < n; i++)
         if (tab[i].addr == ss->code_addr) {
-            shader_fp_check(&tab[i].cp->p.fp[0], ss, "cs");  // (keyed by code address: shader_prep.h)
-            return tab[i].cp;
+            if (!shader_fp_check(&tab[i].cp->p.fp[0], ss, "cs")) return tab[i].cp;  // (keyed by code address: shader_prep.h)
+            at = i;
+            break;
         }
     uint32_t local[3];
     for (int i = 0; i < 3; i++) {
@@ -5866,7 +5887,8 @@ static CsProg *compute_program(NvnProgram *np) {
     uint64_t ch = shader_stage_hash(ss);
     CsProg *cp = ch && prep_cs_n ? PREP_GET(prep_cs, cs_content_key(ch, local)) : NULL;  // prepared before the game
     if (cp) {
-        if (n < 256) { tab[n].addr = ss->code_addr; tab[n].cp = cp; g_cs_n = n + 1; }
+        if (at >= 0) tab[at].cp = cp;
+        else if (n < 256) { tab[n].addr = ss->code_addr; tab[n].cp = cp; g_cs_n = n + 1; }
         shader_fp_check(&cp->p.fp[0], ss, "cs");
         return cp;
     }
@@ -5874,7 +5896,8 @@ static CsProg *compute_program(NvnProgram *np) {
     cp = calloc(1, sizeof *cp);
     shader_fp_check(&cp->p.fp[0], ss, "cs");  // (takes the fingerprint)
     cp->code = ss->code_addr;  // (for the build logs)
-    if (n < 256) { tab[n].addr = ss->code_addr; tab[n].cp = cp; g_cs_n = n + 1; }
+    if (at >= 0) tab[at].cp = cp;
+    else if (n < 256) { tab[n].addr = ss->code_addr; tab[n].cp = cp; g_cs_n = n + 1; }
     memcpy(cp->local, local, sizeof local);
     if (!translate_compute(cp, (const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000, ss->code_addr))
         return cp;
@@ -5885,7 +5908,7 @@ static CsProg *compute_program(NvnProgram *np) {
 
 // ================================================================== shader preparation (shader_prep.h)
 // Each record: translated here (one thread, the translator isn't re-entrant), compiled and built on the worker
-// threads (run_job), kept in the prep_* tables for the game.
+// threads (the preparation's queue, after the game's own builds), kept in the prep_* tables for the game.
 typedef struct { void (*fn)(void *); void *arg; } PrepJob;
 static void prep_job_run(void *a) {
     PrepJob *j = a;
@@ -5897,7 +5920,22 @@ static void prep_job(void (*fn)(void *), void *arg) {
     PrepJob *j = malloc(sizeof *j);
     j->fn = fn, j->arg = arg;
     prep_pending++;
-    run_job(prep_job_run, j);
+    run_job_in(&jobs_prep, prep_job_run, j);
+}
+// (SMRPG, 0.63.0) A draw is about to wait for a prepared program whose compile is still in the preparation's queue:
+// the job moves to the end of the game's, so a worker takes it next rather than after the rest of the preparation.
+static void prep_job_hurry(void (*fn)(void *), void *arg) {
+    pthread_mutex_lock(&jobs_lock);
+    Job *prev = NULL;
+    for (Job *j = jobs_prep.head; j; prev = j, j = j->next) {
+        const PrepJob *pj = j->arg;  // (every job in this queue is a prep_job_run)
+        if (pj->fn != fn || pj->arg != arg) continue;
+        if (prev) prev->next = j->next; else jobs_prep.head = j->next;
+        if (jobs_prep.tail == j) jobs_prep.tail = prev;
+        job_push(&jobs_game, j);
+        break;
+    }
+    pthread_mutex_unlock(&jobs_lock);
 }
 
 static _Atomic int prep_pipe_dups;  // records whose pipeline another record already made
@@ -6314,11 +6352,13 @@ static void draw_(CmdRec *r, bool indexed);
 
 // (SMRPG) A draw whose program or pipeline is still compiling is skipped (no hitches); but one into a small target (<=
 // 512 x 512: the save thumbnail, icons, small bloom levels) waits: those tend to be one-off draws (the 266x150
-// thumbnail came out black) and waiting costs little. With "Shader compilation: wait" (settings) they all wait (no
-// holes, the odd hitch the first time).
-// "Balanced" (the default mode since version 37): waits too, but for at most 10 ms in total per frame; once that time
-// is used up, whatever is missing is skipped as in background mode. When entering a zone, with the driver's pipeline
-// cache warm, nearly everything arrives in time: no objects popping in late and no long hitches.
+// thumbnail came out black) and waiting costs little. With "Shader compilation: wait" (settings; the default from
+// 0.63.0) they all wait (no holes, the odd hitch the first time).
+// "Balanced" (the default from version 37 to 0.62): waits too, but for at most 10 ms in total per frame; once that
+// time is used up, whatever is missing is skipped as in background mode. On a fast PC nearly everything arrives in
+// time, but entering a place with an empty shader cache asks for thousands of draws' pipelines at once (~2000 skipped
+// in Rose Town on an RX 9070 XT and an RTX 4060 laptop, hidden by the fade-in there): on a slower PC (issue #18, a
+// Quadro T2000) the skipping outlasted the fade - scenery black (only its later passes drawn) or missing.
 static int g_wait_mode;  // (what draw_waits_for_build decided for the current draw: 1 no limit, 2 capped)
 static bool draw_waits_for_build(void) {
     extern int settings_shader_wait(void);
@@ -6358,7 +6398,7 @@ static void draw_(CmdRec *r, bool indexed) {
     for (int i = 0; i < st.nattrib; i++) vkey.attr_kind[i] = (uint8_t)attr_kind(st.attrib[i] & 0xFF);
     for (int i = 0; i < st.rt.ncolor; i++) if (st.rt.color[i]) fkey.rt_kind[i] = (uint8_t)rt_kind(st.rt.color[i]->format);
     Prog *pr = get_program(st.program, &vkey, &fkey);
-    if (pr && atomic_load(&pr->state) == 0 && draw_waits_for_build()) build_wait(&pr->state);  // (SMRPG)
+    if (pr && atomic_load(&pr->state) == 0 && draw_waits_for_build()) { prep_job_hurry(compile_program, pr); build_wait(&pr->state); }  // (SMRPG)
     if (!pr || atomic_load(&pr->state) != 1) { SKIP(!pr ? SK_NO_STAGES : atomic_load(&pr->state) == 2 ? SK_PROG_FAILED : SK_PROG_BUILDING); return; }
     g_mirror_w = 0;
     {   // mirror mode (runtime/hle/mirror.c; as renderer.m): the scene's composite into the window image is mirrored
@@ -6518,15 +6558,23 @@ static void draw_(CmdRec *r, bool indexed) {
             pm->vl = vl;
         }
     }
+    bool bind_waits = false;
     {   // a pipeline still building: the draw is skipped (as on Metal), unless the recorder waits for it at the bind
-        // (LARECOMP_VK_RECORDER_WAIT_PIPES=1, record.c: pipe_resolve); one that failed is always skipped
+        // (LARECOMP_VK_RECORDER_WAIT_PIPES=1, record.c: pipe_resolve); one that failed is always skipped.
+        // (SMRPG, 0.63.0) A draw that waits with no limit ("Wait", or a small target): with the recorder thread on, the
+        // recorder waits at the bind and this thread goes on to the next draws, queuing their pipelines too, so a new
+        // place's pipelines build at the same time on the workers. Waiting here, each draw's pipeline was queued only
+        // once the one before was done: the pause on entering a new place was the sum of all of them.
         int ps = atomic_load(&pp->state);
-        if (ps == 0 && draw_waits_for_build()) { build_wait(&pp->state); ps = atomic_load(&pp->state); }  // (SMRPG)
+        if (ps == 0 && draw_waits_for_build()) {  // (SMRPG)
+            if (g_wait_mode == 1 && rec_on()) bind_waits = true;
+            else { build_wait(&pp->state); ps = atomic_load(&pp->state); }
+        }
         if (ps == 2) { SKIP(SK_PIPE_FAILED); return; }
-        if (ps != 1 && !rec_wait_pipes()) { SKIP(SK_PIPE_BUILDING); return; }
+        if (ps != 1 && !bind_waits && !rec_wait_pipes()) { SKIP(SK_PIPE_BUILDING); return; }
     }
     ss_enabled();
-    if (ss_need(SS_PIPE, ss.pipe == pp)) { ss.pipe = pp; rec_CmdBindPipelineObj(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pp); }
+    if (ss_need(SS_PIPE, ss.pipe == pp)) { ss.pipe = pp; rec_CmdBindPipelineObj(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pp, bind_waits); }
     if (g_vk.vids && ss_need(SS_VI, !memcmp(&ss.vi, &vl, sizeof vl))) { ss.vi = vl; set_vertex_input(cb, &vl); }
     uint64_t prof_td_ = prof ? SDL_GetTicksNS() : 0;
     if (prof) prof_key += prof_td_ - prof_tk_;

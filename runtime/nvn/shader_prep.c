@@ -35,26 +35,29 @@ static void fp_sample(const struct NvnShaderStage *s, uint32_t len, uint32_t w[4
     w[3] = code[n - 1];                // the last word of the constants
 }
 
-void shader_fp_check(ShaderFp *fp, const struct NvnShaderStage *s, const char *stage) {
-    if (fp->state == 2) return;
+bool shader_fp_check(ShaderFp *fp, const struct NvnShaderStage *s, const char *stage) {
+    if (fp->state == 2 || !s->code_addr) return false;
     uint32_t len = fp_len(s), w[4];
     if (fp->state == 0) {
-        if (!s->code_addr || len < 4) { fp->state = 2; return; }
+        if (len < 4) { fp->state = 2; return false; }
         fp->hash = shader_stage_hash(s);
         fp->len = len;
         fp_sample(s, len, fp->w);
         fp->state = 1;
-        return;
+        return false;
     }
-    if (len == fp->len && s->code_addr) {
+    if (len == fp->len) {
         fp_sample(s, len, w);
-        if (!memcmp(w, fp->w, sizeof w)) return;
+        if (!memcmp(w, fp->w, sizeof w)) return false;
     }
-    fp->state = 2;  // (reported once per fingerprint: no per-draw rehash after this)
-    static _Atomic int logged;
-    if (atomic_fetch_add(&logged, 1) < 16)
-        LOG("[shader] stale program: code %" PRIx64 " was %016" PRIx64 " now %016" PRIx64 " (stage %s, %#x -> %#x bytes)\n",
-            s->code_addr, fp->hash, s->code_addr && len ? shader_stage_hash(s) : 0, stage, fp->len, len);
+    if (fp->state == 1) {  // (one line per program: the key memo and the table both meet the change)
+        fp->state = 3;
+        static _Atomic int logged;
+        if (atomic_fetch_add(&logged, 1) < 16)
+            LOG("[shader] stale program: code %" PRIx64 " was %016" PRIx64 " now %016" PRIx64 " (stage %s, %#x -> %#x bytes)\n",
+                s->code_addr, fp->hash, len ? shader_stage_hash(s) : 0, stage, fp->len, len);
+    }
+    return true;
 }
 
 uint8_t shader_topo_class(uint32_t mode) { return mode == 0 ? 0 : mode == 1 || mode == 3 ? 1 : 2; }

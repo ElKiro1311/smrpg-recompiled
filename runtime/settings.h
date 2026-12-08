@@ -61,7 +61,8 @@ typedef struct {
                          // (tools/game_overrides.c shadow_tick)
     int fps_limit;       // (SMRPG) frames per second: the pace of the vsync Unity waits for (60 = the console)
     int tex_detail;      // (SMRPG) texture detail: 0 normal, 1 high (LOD bias -0.5), 2 maximum (-1)
-    int shader_wait;     // (SMRPG) 0 draws with new shaders are skipped, 1 they wait, 2 they wait up to 10 ms per frame
+    int shader_wait;     // (SMRPG) 0 draws with new shaders are skipped, 1 they wait (the default from 0.63.0), 2 they
+                         // wait up to 10 ms per frame (the default before); larecomp.ini shader_compile
                          // (exec.c draw_waits_for_build)
     int fsr_mode;        // (SMRPG) 0 native (anti-aliasing), 1 quality (x1.5), 2 balanced (x1.7), 3 performance (x2), 4 ultra (x3)
                          // (also NVIDIA DLSS's: 0 DLAA, then its quality, balanced, performance and ultra performance)

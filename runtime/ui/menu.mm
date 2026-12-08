@@ -1367,13 +1367,13 @@ static void tab_display_smrpg(void) {
     }
     {
         static const char *sw[] = {"In the background", "Wait", "Balanced"};
-        int si = g_settings.shader_wait >= 0 && g_settings.shader_wait <= 2 ? g_settings.shader_wait : 2;
-        if (opt_choice("Shader compilation", &si, sw, 3, 2, with_impact(IM_SHADERS,
+        int si = g_settings.shader_wait >= 0 && g_settings.shader_wait <= 2 ? g_settings.shader_wait : 1;
+        if (opt_choice("Shader compilation", &si, sw, 3, 1, with_impact(IM_SHADERS,
                        "When something new appears, its shader is prepared (the first time; after that it stays "
-                       "saved). Balanced: waits at most 10 ms per frame, so almost nothing shows up late and there "
-                       "are no long hitches. In the background: no waiting, new things may be missing for an "
-                       "instant. Wait: nothing is ever missing, at the cost of a hitch or two when entering a new "
-                       "area."), false))
+                       "saved). Wait: nothing is ever missing, at the cost of a short pause the first time you "
+                       "enter an area (longer on a slower PC). Balanced: waits at most 10 ms per frame, so there "
+                       "are no long pauses, but on a slower PC new things may show up black or late for a "
+                       "moment. In the background: no waiting, new things may be missing for an instant."), false))
             g_settings.shader_wait = si;
     }
     {

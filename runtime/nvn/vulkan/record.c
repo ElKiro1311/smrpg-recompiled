@@ -825,13 +825,13 @@ void rec_CmdSetBlendConstants(VkCommandBuffer cb, const float c[4]) {
 // translating thread never skips a draw for it; one whose build failed binds nothing, and the draws until the next
 // graphics bind are dropped (as the translating thread drops them when it skips).
 static bool unbound;  // (R; T when the recorder is off: the same thread then)
-CMD_ARGS(CmdBindPipeline, VkPipelineBindPoint bp; VkPipeline p; void *obj;)
+CMD_ARGS(CmdBindPipeline, VkPipelineBindPoint bp; VkPipeline p; void *obj; bool wait;)
 static void CmdBindPipeline_run(const void *p) {
     const CmdBindPipelineArgs *a = p;
     VkPipeline pipe = a->p;
     if (a->obj) {
         pipe = pipe_resolve(a->obj, false);
-        if (!pipe && rec_wait_pipes()) {
+        if (!pipe && (a->wait || rec_wait_pipes())) {
             uint64_t t0 = NOW();
             pipe = pipe_resolve(a->obj, true);
             ADD(r_pipe_waits, 1);
@@ -842,15 +842,15 @@ static void CmdBindPipeline_run(const void *p) {
     if (pipe) vkCmdBindPipeline(a->cb, a->bp, pipe);
 }
 void rec_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline p) {
-    CmdBindPipelineArgs a = {cb, bp, p, NULL};
+    CmdBindPipelineArgs a = {cb, bp, p, NULL, false};
     if (on <= 0) { CmdBindPipeline_run(&a); return; }
     ENQ_T0();
     *(CmdBindPipelineArgs *)push(CmdBindPipeline_run, sizeof a, 0) = a;
     commit();
     ENQ_END();
 }
-void rec_CmdBindPipelineObj(VkCommandBuffer cb, VkPipelineBindPoint bp, void *obj) {
-    CmdBindPipelineArgs a = {cb, bp, VK_NULL_HANDLE, obj};
+void rec_CmdBindPipelineObj(VkCommandBuffer cb, VkPipelineBindPoint bp, void *obj, bool wait) {
+    CmdBindPipelineArgs a = {cb, bp, VK_NULL_HANDLE, obj, wait};
     if (on <= 0) { CmdBindPipeline_run(&a); return; }
     ENQ_T0();
     *(CmdBindPipelineArgs *)push(CmdBindPipeline_run, sizeof a, 0) = a;

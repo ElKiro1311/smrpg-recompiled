@@ -62,8 +62,9 @@ void rec_quit(void);
 
 // ---- pipelines
 // A graphics pipeline still being built (exec.c Pipe): the recorder resolves obj through this at the bind, waiting
-// for it with LARECOMP_VK_RECORDER_WAIT_PIPES=1 (0: ready pipelines only reach it). Returns the pipeline, or NULL
-// once the build failed (the draws until the next bind are dropped).
+// for it when the bind asks to (a draw that waits for its pipeline: "Wait", exec.c draw_) or with
+// LARECOMP_VK_RECORDER_WAIT_PIPES=1 (otherwise ready pipelines only reach it). Returns the pipeline, or NULL once
+// the build failed (the draws until the next bind are dropped).
 typedef VkPipeline (*RecPipeResolve)(void *obj, bool wait);
 void rec_set_pipe_resolver(RecPipeResolve f);
 bool rec_wait_pipes(void);  // LARECOMP_VK_RECORDER_WAIT_PIPES=1: draws wait for their pipeline instead of being skipped
@@ -87,7 +88,7 @@ void rec_stats_take(RecStats *out);
 
 // ---- commands (the translating thread only; cb: a command buffer exec.c owns)
 void rec_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline p);
-void rec_CmdBindPipelineObj(VkCommandBuffer cb, VkPipelineBindPoint bp, void *obj);  // (resolved by the resolver above)
+void rec_CmdBindPipelineObj(VkCommandBuffer cb, VkPipelineBindPoint bp, void *obj, bool wait);  // (the resolver above; wait: for its build)
 void rec_CmdDraw(VkCommandBuffer cb, uint32_t count, uint32_t inst, uint32_t first, uint32_t first_inst);
 void rec_CmdDrawIndexed(VkCommandBuffer cb, uint32_t count, uint32_t inst, uint32_t first, int32_t base_vertex, uint32_t first_inst);
 void rec_CmdDispatch(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z);
