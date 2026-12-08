@@ -993,6 +993,124 @@ static void dt_tick(Cpu *c) {
     }
 }
 
+// ---------------------------------------------------------------- the Thought Peek panel (the "Cheats" tab)
+// Once per frame in a battle, with the setting on: copies the name, HP and element states of every living enemy whose
+// type was already Thought Peeked out of the game's memory (runtime/hle/cheats_smrpg.c, the panel draws from that copy,
+// never from the guest's memory). BattleManager._enemy_list (+0xe0, a BattleJoinCharacterList: its _chara_list +0x10 is
+// a List<BattleCharacter>, _items +0x10, _size +0x18, elements from +0x20) -> BattleCharacter._param (+0x20, a
+// BattleCharacterParam: _name +0x18, _hp +0x28 (BattlePointParam _max +0x10, _current +0x18), _is_defeated +0x82,
+// _element +0xa8 (ElementManager._elements_state +0x10: an array of ints, length +0x18, from +0x20; the index is
+// ElementKind: 1 Jump, 2 Fire, 3 Thunder, 4 Ice), _ei_data +0xc0 (EnemyInfoStatistics.Data: _is_open_think +0x1c, this battle's copy)).
+// Nothing while the monster book's battles run (BattleManager's static _is_in_monster_book, +0x9). st: its statics.
+extern int rt_peek_wanted(void);
+extern void rt_peek_begin(void);
+extern void rt_peek_add(const uint16_t *name, int len, int hp, int hp_max, const int32_t *el);
+extern void rt_peek_end(int enemies, int unpeeked, int unreadable);
+extern void rt_peek_none(int step, int a, int b);
+extern void rt_peek_clear(void);
+static int peek_ok(uint64_t p) { return p >= 0x10000 && !(p & 7); }  // (a guest pointer worth reading)
+// Reading memory only, never calling the game (its accessor get_enemy_info_statistic creates an entry for a missing id).
+// The live record is Manager._data (+0x10, a Dictionary<int, Data>; _k/_v are filled only by save()/load(), as a fallback
+// here): _entries +0x18, _count +0x20 and _freeCount +0x28 (Dictionary.get_Count: count - freeCount), each
+// Entry 0x18 bytes from +0x20 of the array (hashCode +0, next +4, key +8, value +0x10; the game's code takes the stride
+// from the array class's element size, +0x100 of the class). An entry only counts with key == id, a readable value and
+// Data._enemy_id (+0x14) == id.
+static uint64_t peek_saved_dict(uint64_t mgr, int id) {
+    uint64_t dict = peek_ok(mgr) ? LD64(mgr + 0x10) : 0, ents = peek_ok(dict) ? LD64(dict + 0x18) : 0;
+    if (!peek_ok(ents)) return 0;
+    uint64_t kl = LD64(ents);
+    if (!peek_ok(kl) || LD32(kl + 0x100) != 0x18) return 0;
+    int count = (int)LD32(dict + 0x20), len = (int)LD32(ents + 0x18);
+    if (count < 0 || len < 0 || count > len || count > 4096) return 0;
+    for (int i = 0; i < count; i++) {
+        uint64_t e = ents + 0x20 + 0x18 * (uint64_t)i;
+        if ((int)LD32(e + 4) < -1 || (int)LD32(e + 8) != id) continue;  // (next -1 ends a chain, -2 or less: a free slot)
+        uint64_t d = LD64(e + 0x10);
+        if (peek_ok(d) && (int)LD32(d + 0x14) == id) return d;
+    }
+    return 0;
+}
+// The saved record of an enemy type: GlobalWork (the static _inst, +0x0 of the class statics at +0xb8; the class is
+// LD64(LD64(0x7003a58048)), as in GlobalWork.get_inst) -> _save_data +0x130 (SaveData) -> _en_info_statistics +0x148
+// (EnemyInfoStatistics.Manager, GlobalWork.get_en_info_statistics). Its live record is the dictionary _data (+0x10,
+// peek_saved_dict); _k +0x28 (List<int>) / _v +0x30 (List<Data>) are its saved form (the Data of enemy id _k[i] is _v[i]),
+// read if the dictionary cannot be. The per-battle _ei_data is another object (the battle's own manager, GlobalWork +0x48,
+// whose records start without the saved Thought Peek), so the panel asks the saved one too. Checked in the game: a save with
+// enemy 1027 Thought Peeked, 42 records in both. Returns the Data, or 0 (no record, or something unreadable).
+static uint64_t peek_saved_kv(uint64_t mgr, int id) {
+    uint64_t kl = peek_ok(mgr) ? LD64(mgr + 0x28) : 0, vl = peek_ok(mgr) ? LD64(mgr + 0x30) : 0;
+    if (!peek_ok(kl) || !peek_ok(vl)) return 0;
+    uint64_t ka = LD64(kl + 0x10), va = LD64(vl + 0x10);
+    int n = (int)LD32(kl + 0x18), nv = (int)LD32(vl + 0x18);
+    if (!peek_ok(ka) || !peek_ok(va) || n < 0 || n > 4096 || nv < n) return 0;
+    if ((int)LD32(ka + 0x18) < n || (int)LD32(va + 0x18) < n) return 0;
+    for (int i = 0; i < n; i++) {
+        if ((int)LD32(ka + 0x20 + 4 * (uint64_t)i) != id) continue;
+        uint64_t d = LD64(va + 0x20 + 8 * (uint64_t)i);
+        return peek_ok(d) ? d : 0;
+    }
+    return 0;
+}
+static uint64_t peek_saved(uint64_t mgr, int id) {
+    uint64_t d = peek_saved_dict(mgr, id);
+    return d ? d : peek_saved_kv(mgr, id);
+}
+static void peek_tick(uint64_t inst, uint64_t st) {
+    if (!rt_peek_wanted()) {
+        rt_peek_clear();
+        return;
+    }
+    if (!peek_ok(st) || (LD8(st + 0x9) & 1) || !LD32(inst + 0x1c8)) {  // (_frame_rate: set up)
+        rt_peek_none(1, peek_ok(st) ? (int)(LD8(st + 0x9) & 1) : -1, (int)LD32(inst + 0x1c8));
+        rt_peek_clear();
+        return;
+    }
+    uint64_t el = LD64(inst + 0xe0), list = peek_ok(el) ? LD64(el + 0x10) : 0;
+    uint64_t items = peek_ok(list) ? LD64(list + 0x10) : 0;
+    int size = peek_ok(list) ? (int)LD32(list + 0x18) : -1;
+    if (!peek_ok(items) || size < 0 || size > 16 || (int)LD32(items + 0x18) < size) {
+        rt_peek_none(2, size, peek_ok(items) ? (int)LD32(items + 0x18) : -1);
+        rt_peek_clear();
+        return;
+    }
+    uint64_t gv = LD64(0x7003a58048ull), gk = peek_ok(gv) ? LD64(gv) : 0;  // (the variable -> the class, as get_inst)
+    uint64_t gs = peek_ok(gk) ? LD64(gk + 0xb8) : 0, gw = peek_ok(gs) ? LD64(gs) : 0;
+    uint64_t sd = peek_ok(gw) ? LD64(gw + 0x130) : 0, saved = peek_ok(sd) ? LD64(sd + 0x148) : 0;
+    int unpeeked = 0, unreadable = 0;
+    rt_peek_begin();
+    for (int i = 0; i < size; i++) {
+        uint64_t ch = LD64(items + 0x20 + 8 * (uint64_t)i), p = peek_ok(ch) ? LD64(ch + 0x20) : 0;
+        if (!peek_ok(p)) {
+            unreadable++;
+            continue;
+        }
+        if (LD8(p + 0x82) & 1) continue;  // (defeated)
+        uint64_t data = LD64(p + 0xc0), name = LD64(p + 0x18), hp = LD64(p + 0x28), em = LD64(p + 0xa8);
+        if (!peek_ok(data) || !peek_ok(name) || !peek_ok(hp)) {
+            unreadable++;
+            continue;
+        }
+        uint64_t rec = peek_saved(saved, (int)LD32(data + 0x14));  // (the saved record of this enemy type)
+        if (!(LD8(data + 0x1c) & 1) && !(rec && (LD8(rec + 0x1c) & 1))) {  // (Thought Peeked neither in this battle nor in the save:
+                                                                           // logged with the enemy id and the saved times defeated, -1 without record)
+            rt_peek_none(3, (int)LD32(data + 0x14), rec ? (int)LD32(rec + 0x18) : -1);
+            unpeeked++;
+            continue;
+        }
+        int len = (int)LD32(name + 0x10);
+        if (len < 0) len = 0;
+        if (len > 31) len = 31;  // (rt_peek_add keeps 30 and marks a longer name)
+        uint16_t chars[31];
+        for (int k = 0; k < len; k++) chars[k] = (uint16_t)(*(const uint16_t *)(uintptr_t)(name + 0x14 + 2 * (uint64_t)k));
+        int32_t st4[4] = {0, 0, 0, 0};
+        uint64_t arr = peek_ok(em) ? LD64(em + 0x10) : 0;
+        if (peek_ok(arr) && (int)LD32(arr + 0x18) >= 5)
+            for (int k = 0; k < 4; k++) st4[k] = (int32_t)LD32(arr + 0x20 + 4 * (uint64_t)(k + 1));
+        rt_peek_add(chars, len, (int)LD32(hp + 0x18), (int)LD32(hp + 0x10), st4);
+    }
+    rt_peek_end(size, unpeeked, unreadable);
+}
+
 void f_7001cd94c0(Cpu *c) {
     uint64_t ret = c->x[30];
     shadow_tick(c);
@@ -1022,10 +1140,14 @@ void f_7001cd94c0(Cpu *c) {
     c->x[0] = inst, c->x[1] = 0, c->x[2] = 0, c->x[30] = 0x7001cd9548ull;
     f_700179afe0(c);  // (_instance != null)
     if (c->x[0] & 1) {
+        peek_tick(inst, LD64(k + 0xb8));
         c->x[0] = inst, c->x[30] = ret;
         f_7001cd9590(c);
         ip_apply(c, inst);  // (what the logic moves, drawn between its last two steps)
-    } else if (ip_n || ip_stat.frames) ip_n = 0, ip_summary();
+    } else {
+        rt_peek_clear();  // (no battle: no panel)
+        if (ip_n || ip_stat.frames) ip_n = 0, ip_summary();
+    }
     c->x[30] = ret;
 }
 
@@ -1253,6 +1375,23 @@ void ov_battle_gate_done(Cpu *c, int site, int ran) {
         if (ran) g_event_last[i] = (uint8_t)(c->x[0] & 1);
         else c->x[0] = g_event_last[i];
     }
+}
+
+// No touch battles (tools/patches.py, the jump into StartBattle(int encounterId); runtime/hle/cheats_smrpg.c): can that
+// encounter be escaped? Asks the game, EncounterData.GetData(int) (a static row lookup; null when there is no such row)
+// and reads EncounterData._can_escape (+0x30). The patch is at a tail jump: x0 is the id, x30 the ORIGINAL caller's
+// return address (StartBattle(int) returns to it), and the other argument registers are live too, so the whole
+// register file is saved and put back around the guest call. Returns 1 (can be escaped), 0 (cannot), -1 (no row).
+void f_7001c2dc60(Cpu *c);  // EncounterData.GetData(int encounter_id)
+int ov_touch_can_escape(Cpu *c, int id) {
+    Cpu saved = *c;
+    c->x[0] = (uint32_t)id;
+    c->x[30] = 0x7001b29c6cull;  // (the tail jump itself)
+    f_7001c2dc60(c);
+    uint64_t row = c->x[0];
+    int r = row >= 0x10000 ? (LD8(row + 0x30) ? 1 : 0) : -1;
+    *c = saved;
+    return r;
 }
 
 // main 0x70017a4780 = UnityEngine.Time.get_deltaTime and main 0x70017a4800 = get_unscaledDeltaTime: as the game's (the

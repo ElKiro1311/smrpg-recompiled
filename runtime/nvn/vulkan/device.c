@@ -328,6 +328,24 @@ bool vk_vram_budget(uint64_t *usage, uint64_t *budget) {
         if (mp->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) *usage += b[i].usage, *budget += b[i].budget;
     return *budget > 0;
 }
+// (SMRPG) As vk_vram_budget, but the free space inside VMA's blocks counts as available: VMA keeps a block while any
+// allocation lives in it and fills its free space first, so freed textures barely lower the driver's usage figure.
+// What textures.c's eviction measures against the budget.
+bool vk_vram_pressure(uint64_t *used, uint64_t *budget) {
+    *used = *budget = 0;
+    if (!g_vk.vma) return false;
+    const VkPhysicalDeviceMemoryProperties *mp;
+    vmaGetMemoryProperties(g_vk.vma, &mp);
+    VmaBudget b[VK_MAX_MEMORY_HEAPS];
+    vmaGetHeapBudgets(g_vk.vma, b);
+    for (uint32_t i = 0; i < mp->memoryHeapCount; i++)
+        if (mp->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+            uint64_t slack = b[i].statistics.blockBytes - b[i].statistics.allocationBytes;
+            *used += b[i].usage > slack ? b[i].usage - slack : 0;
+            *budget += b[i].budget;
+        }
+    return *budget > 0;
+}
 
 // ---- pipeline cache file
 #define PCACHE_FILE "cache/vk_pipelines.bin"
@@ -1588,6 +1606,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         frames = 0;
         last_fps_time = now;
     }
+    vk_textures_evict();  // (SMRPG: video memory under pressure, textures.c)
     static double mem_at = 60.0;  // (memory in steady state: a minute in, then every 10 minutes)
     if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + 600.0; }
     vk_sl_submit_end(frame);  // (SMRPG: NVIDIA Reflex, the frame's work handed to the recorder)

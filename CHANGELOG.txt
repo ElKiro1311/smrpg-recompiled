@@ -11,6 +11,79 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.64.0-beta (2026-12-08) - A Cheats tab in the menu; textures given back when video memory runs short
+  1. New: Menu > Cheats, with options for battle rewards, battles and the field (runtime/ui/cheats_smrpg.mm, what each
+     does: runtime/hle/cheats_smrpg.c). Every one is off by default, takes effect at once and is saved with the other
+     settings in larecomp.ini (the keys are below). Turning one off puts the game's own behaviour back: the options only
+     change the values the game itself computes (rewards, a roll, a speed, a flag it already has), nothing is written to
+     the save but what the game would save after the same events (the one exception is item 4, the action-command
+     statistics). Checked in the game with every option off: two test battles in which none of them acted (the options
+     log a line whenever they do).
+  2. Battle rewards: "Battle EXP", "Battle coins" and "Battle Frog Coins" (cheat_battle_exp, cheat_battle_coins,
+     cheat_battle_frog: 1 = off, 2, 3 or 4) multiply what a won battle gives. The multiplication happens where the game
+     hands the rewards to its result screen, so what the screen shows is what is granted. The results are capped (99,999
+     EXP, 99,999 coins, 9,999 Frog Coins per battle) so that the game's own sums cannot wrap around. A battle that gives
+     no Frog Coins still gives none. Checked in the game at x2, in two test battles: what the game handed to its result
+     screen doubled (EXP 2 to 4, coins 6 to 12, Frog Coins 1 to 2).
+  3. Battle, timing: "Timing indicator always shown" (cheat_action_guide) shows the button prompt of the action commands
+     in every battle, not only until you have mastered them; "Action commands always perfect" (cheat_action_perfect)
+     makes timed hits, blocks and specials happen by themselves, always perfect: it uses the game's own "forced perfect"
+     switch, so the game's own forced misses still win; "Perfect hits only hit the target" (cheat_one_target) turns off
+     the spread of a perfect normal attack to the other enemies. Seen at work in two test battles in the game (each logs
+     when it acts); not every kind of command was tried one by one.
+  4. While "Action commands always perfect" is on, those commands are not counted in the save's action-command
+     statistics (the counters the game also uses to stop showing the timing guide for a skill): a perfect that the
+     player did not make is not the player's. With the option off they are counted again, as always.
+  5. Battle, enemies: "An elite enemy in every battle" (cheat_elite) makes the game's own roll for an elite (the enemy
+     with an orange name: more HP, stronger, double EXP and coins and a Frog Coin, all the game's) always succeed,
+     instead of 20% of the time; "Always Lucky" (cheat_lucky) plays the Lucky egg game after a won battle, as if a
+     flower had been rolled. Both apply to ordinary battles only: not to story or boss fights, not to a battle that
+     cannot be escaped, not to one where the game gives no bonus, and the elite not to the enemies the game itself
+     leaves out. With "Always Lucky" the Lucky flower animation during the battle is not shown, only the egg game
+     afterwards. Checked in the game: with the options on, an elite came in each test battle (the orange name, "Special
+     Enemy", three times the HP and a Frog Coin when beaten), and the egg game ("Find Yoshi and win!") after a won
+     battle.
+  6. "Thought Peek panel" (cheat_peek_panel): during a battle, a small panel in the top left corner with the HP and the
+     weaknesses, resistances and immunities (Jump, Fire, Thunder, Ice) of the enemies. It lists only the enemies whose
+     type has already been Thought Peeked in the save (the game remembers that per type), and only the ones still
+     standing; a name the menu's font cannot draw shows as "Enemy <number>". The panel reads a copy made once per frame,
+     so it never touches the game's memory from the drawing thread. Checked in the game: with a save that had Thought
+     Peeked the Magmite, both Magmites of a battle were listed (HP 26/26, and 78/78 for the elite; "Weak: Ice, Immune:
+     Jump"), the list followed the battle as one was beaten, and with a save that had Thought Peeked none of the
+     enemies, nothing was shown.
+  7. Field: "Field speed x1.5" (cheat_field_speed) makes Mario move one and a half times as fast in towns and dungeons
+     (not on the world map). It applies to normal walking only: the game's other movements (the bonus coins, the bed,
+     the tree jump, the rides, moving with collision off) are left alone. "No battles from touching enemies"
+     (cheat_no_touch) skips the battle when Mario touches an ordinary enemy on the field. It never skips a fight the
+     game forces: story and boss fights, an encounter that cannot be escaped, a battle a script starts or one that
+     starts with Mario locked in place. "Signal Ring always on" (cheat_signal_ring) gives the Signal Ring its full
+     effect on maps that have hidden chests, without wearing it; it starts the next time a map loads, and turning it off
+     takes effect at the next map too. Checked in the game: field speed in Mushroom Way (Mario covers more ground in the
+     same time; the factor was not measured); a touched enemy in Bandit's Way did not start its battle and play went on;
+     on a map with a hidden chest the ring's level went from 1 to 2.
+  8. The hooks that make these work are small and sit in the game code (tools/patches.py, each one asserting the
+     instruction it replaces); they call functions of the program (runtime/hle/cheats_smrpg.c), which read the settings
+     and decide. With every option off a hook does nothing and the game's own code runs. The addresses of the new hooks
+     are in 1.0.1's table as well (runtime/game_addresses/smrpg_v1_0_1.h), so the options work on both 1.0.0 and 1.0.1
+     (checked against the code of each, and tried in the game with both: with 1.0.1, after an update through
+     RecompLauncher, a test battle with the reward, timing and Thought Peek options on).
+  9. Video memory: when a card's video memory runs short, the port now gives back the textures that are not being used
+     (runtime/nvn/vulkan/textures.c). The game keeps the textures of every place it has shown, and on a desktop GPU they
+     take almost seven times the space they did on the console (its compressed format is decoded): on a card with 4 GB
+     of video memory, a few places in a row could pass the budget, and in our test an AMD card then slowed to 6-12
+     frames per second. Now, when the use of video memory passes 85% of the budget the driver reports, the textures that
+     no draw or copy has used for 1800 frames (30 seconds at 60 FPS) are given back, the longest unused first, until the
+     use is down to 70%. A texture needed again is made and filled again at that moment, from the game's memory, as the
+     first time. Render targets and anything the GPU wrote, HD replacement textures, video, on-screen and scaled
+     textures are never given back. It checks every 30 frames, at the end of a frame, and logs what it gives back.
+     LARECOMP_VK_EVICT=0 turns it off. Checked in the game with a simulated budget of 300 MB
+     (LARECOMP_VK_VRAM_BUDGET_MB) and textures counted as unused after 2 seconds: through a battle and back on the
+     field, 134 textures (131 MB) were given back and 17 made again when they were needed, with no error and the scenery
+     drawn right when it came back. Not yet tried on a real card with 4 GB.
+ 10. Updating builds the game code again, on Windows and on Linux: the hooks of items 2 to 7 are part of it, so the
+     first start after updating rebuilds it from the copy already installed (14 minutes on our test PC, updating through
+     RecompLauncher). The cheats' behaviour lives in the program, so changing one later does not need another build.
+
 0.63.0-beta (2026-12-08) - Shaders: no black or missing scenery while they compile, no wrong shader in Marrymore
   1. Menu > Video > Image > "Shader compilation" is now "Wait" by default. In issue #18 (a laptop with an NVIDIA Quadro
      T2000, on Windows), characters and buildings were black silhouettes and some scenery was missing for a while. The

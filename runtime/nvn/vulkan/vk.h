@@ -138,6 +138,10 @@ typedef struct TexBackend {
     bool replaced;
     uint64_t rkey;
     float rx, ry;
+    // (SMRPG) the last frame a draw or copy used it (vk_tex), and whether its image was given back under video memory
+    // pressure (textures.c vk_textures_evict: made and filled again at its next use)
+    uint64_t used_frame;
+    bool evicted;
 } TexBackend;
 
 // (SMRPG) vulkan/texpack.c
@@ -177,6 +181,8 @@ void vk_defer_view(VkImageView v);
 void vk_defer_buffer(VkBuffer b, VkDeviceMemory m);  // raw memory (an import); destroyed once the pending submission is done
 void vk_views_forget(TexBackend *b);  // drop (deferred) the cached views of an image being replaced
 uint64_t vk_frame_counter(void);
+void vk_textures_evict(void);  // (SMRPG, textures.c: at the end of each frame, render thread)
+bool vk_vram_pressure(uint64_t *used, uint64_t *budget);  // (SMRPG, device.c)
 
 // ---- shaders / pipelines (shaders.c)
 VkShaderModule vk_compile_glsl(const char *src, int stage, const char *name);  // NULL on failure (logged)

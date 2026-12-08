@@ -46,6 +46,9 @@ Settings g_settings = {
     .diff_damage = 1.0f,
     .walk_speed = 1.0f,
     .walk_speed_dungeons = false,
+    .cheat_battle_exp = 1,  // (SMRPG: the cheats, all off: the multipliers at 1, the rest false / 0)
+    .cheat_battle_coins = 1,
+    .cheat_battle_frog = 1,
     .upscaler = UPSCALE_SHARP,  // (MetalFX on macOS, AMD FSR 1 on Windows)
     .upscaler_auto = true,
     .res_auto = true,
@@ -361,6 +364,18 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "cheat_rupees")) g_settings.cheat_rupees = atoi(val) != 0;
         else if (!strcmp(key, "cheat_hookshot")) g_settings.cheat_hookshot = atoi(val) != 0;
         else if (!strcmp(key, "no_buff_drops")) g_settings.no_buff_drops = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_battle_exp")) { int n = atoi(val); g_settings.cheat_battle_exp = n < 1 ? 1 : n > 4 ? 4 : n; }
+        else if (!strcmp(key, "cheat_battle_coins")) { int n = atoi(val); g_settings.cheat_battle_coins = n < 1 ? 1 : n > 4 ? 4 : n; }
+        else if (!strcmp(key, "cheat_battle_frog")) { int n = atoi(val); g_settings.cheat_battle_frog = n < 1 ? 1 : n > 4 ? 4 : n; }
+        else if (!strcmp(key, "cheat_action_guide")) g_settings.cheat_action_guide = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_action_perfect")) g_settings.cheat_action_perfect = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_one_target")) g_settings.cheat_one_target = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_field_speed")) g_settings.cheat_field_speed = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_no_touch")) g_settings.cheat_no_touch = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_signal_ring")) g_settings.cheat_signal_ring = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_elite")) g_settings.cheat_elite = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_lucky")) g_settings.cheat_lucky = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_peek_panel")) g_settings.cheat_peek_panel = atoi(val) != 0;
         else if (!strcmp(key, "diff_damage")) g_settings.diff_damage = (float)atof(val);
         else if (!strcmp(key, "walk_speed")) g_settings.walk_speed = (float)atof(val);
         else if (!strcmp(key, "walk_speed_dungeons")) g_settings.walk_speed_dungeons = atoi(val) != 0;
@@ -468,6 +483,14 @@ void settings_save(void) {
             g_settings.cheat_rupees);
     fprintf(f, "cheat_hookshot = %d\n", g_settings.cheat_hookshot);
     fprintf(f, "no_buff_drops = %d\n", g_settings.no_buff_drops);
+    fprintf(f, "cheat_battle_exp = %d\ncheat_battle_coins = %d\ncheat_battle_frog = %d\n", g_settings.cheat_battle_exp,
+            g_settings.cheat_battle_coins, g_settings.cheat_battle_frog);
+    fprintf(f, "cheat_action_guide = %d\ncheat_action_perfect = %d\ncheat_one_target = %d\n", g_settings.cheat_action_guide,
+            g_settings.cheat_action_perfect, g_settings.cheat_one_target);
+    fprintf(f, "cheat_field_speed = %d\ncheat_no_touch = %d\ncheat_signal_ring = %d\n", g_settings.cheat_field_speed,
+            g_settings.cheat_no_touch, g_settings.cheat_signal_ring);
+    fprintf(f, "cheat_elite = %d\ncheat_lucky = %d\ncheat_peek_panel = %d\n", g_settings.cheat_elite, g_settings.cheat_lucky,
+            g_settings.cheat_peek_panel);
     fprintf(f, "diff_damage = %.2f\ndiff_ohko = %d\ndiff_hero = %d\n", g_settings.diff_damage, g_settings.diff_ohko,
             g_settings.diff_hero);
     fprintf(f, "walk_speed = %.2f\n", g_settings.walk_speed);

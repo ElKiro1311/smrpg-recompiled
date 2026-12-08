@@ -64,7 +64,7 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
 
 - Instalado: el acceso directo «SMRPG Recomp». Desde el repositorio: `play.cmd` (con los controles explicados dentro del
   archivo, en inglés).
-- Menú: **Esc** o **F1** (también Home o Back + Start en el mando). Pestañas: Controles, Vídeo, Audio, Salir. Sale en
+- Menú: **Esc** o **F1** (también Home o Back + Start en el mando). Pestañas: Controles, Vídeo, Audio, Trucos, Salir. Sale en
   español si el idioma del juego es el español (Vídeo > Idioma del juego), y en inglés si no.
 - Menú > **Vídeo**, recuadro de la derecha: arriba, lo que gasta el juego ahora (CPU, GPU, RAM, SSD, VRAM);
   encima de los botones, el impacto del ajuste elegido en cada uno (verde, amarillo, rojo, con cifras);
@@ -72,6 +72,23 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
 - Teclas y botones: Menú > **Controles** dice qué hace cada uno (con el teclado: W A S D moverse, K hablar / aceptar,
   J saltar / cancelar, L objetos, I especiales, Intro menú del juego); «Configurar controles» los cambia.
 
+## Trucos
+
+Menú > **Trucos**. Todas las opciones vienen desactivadas, se aplican al instante y se guardan con los demás ajustes.
+Al desactivar una, el juego vuelve a su comportamiento normal. Algunas necesitan el código del juego compilado para esta
+versión (el primer arranque tras una actualización lo vuelve a compilar).
+
+- **EXP de combate / Monedas de combate / Monedas rana de combate**: x2, x3 o x4 de lo que da un combate ganado (con
+  tope de 99.999 de EXP y de monedas, y de 9.999 monedas rana; un combate que no da monedas rana sigue sin darlas).
+- **Indicador de tiempo siempre visible**, **Comandos de acción siempre perfectos** (mientras está activa, no se cuentan
+  en las estadísticas de comandos de acción de la partida), **Los golpes perfectos solo dan al objetivo**.
+- **Un enemigo de élite en cada combate** y **Siempre Suerte**: solo en los combates normales.
+- **Panel de lectura de pensamientos**: en combate, los PS y las debilidades de los enemigos cuyos pensamientos ya has
+  leído.
+- **Velocidad al caminar x1,5**: solo al caminar con normalidad, en los pueblos y las mazmorras.
+- **Sin combates al tocar enemigos**: solo con enemigos normales; los combates de la historia y de jefes, y los que no se
+  pueden evitar, siguen empezando.
+- **Anillo de señales siempre activo**: en los mapas con cofres ocultos, desde la próxima vez que se carga un mapa.
 ## Ajustes recomendados (Vídeo)
 
 Para un monitor ultrawide de alta frecuencia con HDR y una tarjeta potente (probado: 3440x1440, RX 9070 XT):

@@ -1032,9 +1032,109 @@ def _gate_flow(gen, a, word=None):
             % (a, ins.code, a))
 
 
+# The cheats (Cheats tab, runtime/ui/cheats_smrpg.mm). Every hook is tiny and calls a function of runtime/hle/cheats_smrpg.c,
+# which does the work (and reads the settings, all off by default): changing a cheat later changes the runtime, not the
+# game code built on the player's PC.
+# Entry hooks: before the function's first instruction (asserted), `if (rt_cheat_x(c)) return;` - 1: handled, the
+# result (if any) is already in x0; 0: the game's own code runs as it is.
+SMRPG_CHEAT_ENTRIES = {
+    0x7001ed29c0: (0xa9ba7bfd, 'rt_cheat_battle_rewards', 'BattleMenuManager.startResultMenu: EXP, coins, Frog Coins x2-x4'),
+    0x7001cd4d70: (0xa9bd7bfd, 'rt_cheat_action_guide', 'BattleManager.can_disp_action_guide: the indicator always shown'),
+    0x7001ce1bc0: (0xa9bd7bfd, 'rt_cheat_force_perfect', 'BattleActionCommand.is_force_sweetspot_by_hitori_renkei: forced perfect'),
+    0x7001b7d840: (0xa9bd7bfd, 'rt_cheat_one_target', 'BattleAnim.is_very_just_hit: no perfect-hit spread'),
+    0x7001891360: (0xa9bd7bfd, 'rt_cheat_skip_stats', 'GlobalWork.register_action_command_result: forced perfects not in the save'),
+}
+CHEAT_SPEED_SITE = 0x7002195814  # FieldCharacter.UpdatePlayerDirectionMove: fmul s0, s11, s8 (speed x direction)
+CHEAT_SPEED_ENTRY = 0x7002195410  # ... its first instruction: str d12, [sp, #-0x70]! (x30 = the caller's return address)
+CHEAT_SPEED_CALLER = 0x700219d69c  # ... the return address of the one call from FieldCharacter.UpdatePlayerMove (walking)
+CHEAT_RING_SITE = 0x7001b393bc  # FieldSystem.SetRingAccessoryType: str w20, [x8, #0x19c] (x8 = the statics)
+# FieldSystem.StartBattle(GameObject): the store of the touched enemy's object (str x19, [x8, #0xa8]) and the jump that
+# ends the function into StartBattle(int encounterId) (b 0x7001b32030), after the name is parsed into the id
+CHEAT_TOUCH_STORE_SITE = 0x7001b29c2c
+CHEAT_TOUCH_START_SITE = 0x7001b29c6c
+CHEAT_TOUCH_START_TARGET = 0x7001b32030
+CHEAT_ELITE_SITE = 0x7001cd8b10  # BattleManager.enhanced_normal_monster: mov w0, #0x14 (the 20 % of percent_judge)
+CHEAT_LUCKY_SITE = 0x7001e20ffc  # BattleManager.<ResultFlow>d__67.MoveNext, first state: ldrb w8, [x0, #0x9d]
+                                 # (x0 = GlobalWork.get_inst(): _is_lucky_chance)
+
+
+def _cheat_code(gen, a):
+    """C for the instruction at a: its code ('op'), or, when the lifter hands floating-point and SIMD to the assembler
+    (--simd asm: the aarch64 hosts), the one-instruction batch gen.render_single makes of it (gen.py flushes the batch
+    before a patch site, so the registers are current)."""
+    ins = gen.lift(a)
+    assert ins.kind in ('op', 'asm'), ins.kind
+    return ins.code if ins.kind == 'op' else gen.render_single(ins, a, None, None)[0]
+
+
+def _cheat_entry(gen, a, word=None, fn=None, what=None):
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == word, hex(w)
+    return ('{ extern int %s(Cpu *); if (%s(c)) return; } %s  /* %#x: a cheat (%s) */' % (fn, fn, _cheat_code(gen, a), a, what))
+
+
+def _cheat_before(gen, a, word=None, pre=None, what=None):
+    """The instruction at a (asserted) with a cheat's code in front of it."""
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == word, hex(w)
+    return '{ %s } %s  /* %#x: a cheat (%s) */' % (pre, _cheat_code(gen, a), a, what)
+
+
+def _cheat_speed(gen, a):
+    return _cheat_before(gen, a, 0x1e280960, 'extern float rt_cheat_field_speed(float); float f_; memcpy(&f_, &c->v[11], 4); '
+                         'f_ = rt_cheat_field_speed(f_); memcpy(&c->v[11], &f_, 4);', 'field speed: s11 x 1.5')
+
+
+def _cheat_speed_enter(gen, a, caller=None):
+    return _cheat_before(gen, a, 0xfc190fec, 'extern void rt_cheat_speed_enter(int); rt_cheat_speed_enter(c->x[30] == %#xull);' % caller,
+                         'field speed: is the caller the walking update?')
+
+
+def _cheat_ring(gen, a):
+    return _cheat_before(gen, a, 0xb9019d14, 'extern int rt_cheat_signal_ring(int, int); c->x[20] = (uint32_t)rt_cheat_signal_ring('
+                         '(int)c->x[20], (int)LD32(c->x[8] + 0x13cull));', 'Signal Ring always on')
+
+
+def _cheat_touch_store(gen, a):
+    return _cheat_before(gen, a, 0xf9005513, 'extern void rt_cheat_touch_note(uint64_t); rt_cheat_touch_note(c->x[8] + 0xa8ull);',
+                         'no touch battles: remember the slot')
+
+
+def _cheat_touch_start(gen, a, target=None):
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == (0x14000000 | (((target - a) >> 2) & 0x3FFFFFF)), hex(w)  # b StartBattle(int encounterId)
+    # (the guest call, ov_touch_can_escape in tools/game_overrides.c, only when the setting wants this id; it keeps x0..x30 and
+    # the rest of the registers: at this tail jump x0 is the id and x30 the ORIGINAL caller's return address)
+    return ('{ void f_%x(Cpu *); extern int rt_cheat_touch_wants(int), rt_cheat_touch_blocked(int, int); '
+            'extern int ov_touch_can_escape(Cpu *, int); int id_ = (int)c->x[0]; '
+            'if (rt_cheat_touch_blocked(id_, rt_cheat_touch_wants(id_) ? ov_touch_can_escape(c, id_) : 1)) return; '
+            '__attribute__((musttail)) return f_%x(c); }  /* %#x: b %#x (a cheat: no touch battles) */' % (target, target, a, target))
+
+
+def _cheat_elite(gen, a):
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == 0x52800280, hex(w)  # mov w0, #0x14
+    return ('{ extern int rt_cheat_elite_percent(void); c->x[0] = (uint32_t)rt_cheat_elite_percent(); }'
+            '  /* %#x: mov w0, #0x14 (a cheat: an elite in every battle) */' % a)
+
+
+def _cheat_lucky(gen, a):
+    return _cheat_before(gen, a, 0x39427408, 'extern void rt_cheat_lucky(uint64_t, uint64_t); rt_cheat_lucky(c->x[0], c->x[24]);',
+                         'always Lucky: _is_lucky_chance')
+
+
 SMRPG_PATCHES = {a: _gate_call for a in SMRPG_GATE_CALLS}
 SMRPG_PATCHES[SMRPG_GATE_ENTRY] = _gate_entry
 SMRPG_PATCHES.update({a: _gate_flow for a in SMRPG_GATE_FLOWS})
+import functools as _ft
+SMRPG_PATCHES.update({a: _ft.partial(_cheat_entry, word=w, fn=f, what=t) for a, (w, f, t) in SMRPG_CHEAT_ENTRIES.items()})
+SMRPG_PATCHES[CHEAT_SPEED_SITE] = _cheat_speed
+SMRPG_PATCHES[CHEAT_SPEED_ENTRY] = _ft.partial(_cheat_speed_enter, caller=CHEAT_SPEED_CALLER)
+SMRPG_PATCHES[CHEAT_ELITE_SITE] = _cheat_elite
+SMRPG_PATCHES[CHEAT_LUCKY_SITE] = _cheat_lucky
+SMRPG_PATCHES[CHEAT_RING_SITE] = _cheat_ring
+SMRPG_PATCHES[CHEAT_TOUCH_STORE_SITE] = _cheat_touch_store
+SMRPG_PATCHES[CHEAT_TOUCH_START_SITE] = _ft.partial(_cheat_touch_start, target=CHEAT_TOUCH_START_TARGET)
 
 
 def smrpg_patches(version):
@@ -1059,4 +1159,13 @@ def smrpg_patches(version):
     out[at(SMRPG_GATE_ENTRY)] = _gate_entry
     for a, word in SMRPG_GATE_FLOWS.items():
         out[at(a)] = functools.partial(_gate_flow, word=word)
+    for a, (word, fn, what) in SMRPG_CHEAT_ENTRIES.items():
+        out[at(a)] = functools.partial(_cheat_entry, word=word, fn=fn, what=what)
+    out[at(CHEAT_SPEED_SITE)] = _cheat_speed
+    out[at(CHEAT_SPEED_ENTRY)] = functools.partial(_cheat_speed_enter, caller=at(CHEAT_SPEED_CALLER))
+    out[at(CHEAT_ELITE_SITE)] = _cheat_elite
+    out[at(CHEAT_LUCKY_SITE)] = _cheat_lucky
+    out[at(CHEAT_RING_SITE)] = _cheat_ring
+    out[at(CHEAT_TOUCH_STORE_SITE)] = _cheat_touch_store
+    out[at(CHEAT_TOUCH_START_SITE)] = functools.partial(_cheat_touch_start, target=at(CHEAT_TOUCH_START_TARGET))
     return out

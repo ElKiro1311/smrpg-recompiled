@@ -64,13 +64,30 @@ Testing the builder on its own: `tools/installer/test_builder.c`. Tests without 
 ## Playing
 
 - Installed: the "SMRPG Recomp" shortcut. From the repository: `play.cmd` (with the controls explained inside the file).
-- Menu: **Esc** or **F1** (also Home or Back + Start on a controller). Tabs: Controls, Video, Audio, Quit. It is in
+- Menu: **Esc** or **F1** (also Home or Back + Start on a controller). Tabs: Controls, Video, Audio, Cheats, Quit. It is in
   Spanish when the game's language is Spanish (Video > Game language) and in English otherwise.
 - Menu > **Video**, the box on the right: at the top, what the game is using now (CPU, GPU, RAM, SSD, VRAM); above the
   buttons, the impact of the selected setting on each of them (green, yellow, red, with figures); at the bottom, Save,
   Undo, Reset and Restart (with a controller: Down from the last row).
 - Keys and buttons: Menu > **Controls** says what each one does (on the keyboard: W A S D move, K talk / confirm, J jump /
   cancel, L items, I specials, Enter game menu); "Configure controls" changes them.
+
+## Cheats
+
+Menu > **Cheats**. Every option is off by default, takes effect at once and is saved with the other settings. Turning an
+option off gives the game's own behaviour back. Some of them need the game code built for this version (the first start
+after an update builds it again).
+
+- **Battle EXP / coins / Frog Coins**: x2, x3 or x4 on what a won battle gives (capped at 99,999 EXP and coins and 9,999
+  Frog Coins; a battle that gives no Frog Coins still gives none).
+- **Timing indicator always shown**, **Action commands always perfect** (while on, they are not counted in the save's
+  action-command statistics), **Perfect hits only hit the target**.
+- **An elite enemy in every battle** and **Always Lucky**: ordinary battles only.
+- **Thought Peek panel**: in battle, the HP and weaknesses of the enemies you have already Thought Peeked.
+- **Field speed x1.5**: normal walking only, in towns and dungeons.
+- **No battles from touching enemies**: ordinary enemies only; story and boss fights, and fights that cannot be escaped,
+  still start.
+- **Signal Ring always on**: on maps with hidden chests, from the next time a map loads.
 
 ## Recommended settings (Video)
 

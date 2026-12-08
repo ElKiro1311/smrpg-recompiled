@@ -120,11 +120,12 @@ GAMELIB_SHARED := -shared  # (+ the import library: runtime/gamebuild.c)
 endif
 
 # GAMELIB_ID: what the game code library is built from (the generator, the headers it is compiled against, the
-# flags). A library with another id is rebuilt by the start screen, never loaded.
+# flags; since 0.64.0 also tools/game_overrides.c, which is compiled into it). A library with another id is rebuilt
+# by the start screen, never loaded.
 GAMELIB_SRCS := tools/game_addresses.py runtime/game_addresses/versions.h $(wildcard runtime/game_addresses/patches_v*.h) \
                 $(wildcard runtime/game_addresses/smrpg_v*.h) tools/gen.py tools/lifter.py tools/analyze.py tools/nso.py tools/passes.py tools/patches.py \
-                tools/simd_c.py tools/rando/patch_variants.json tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
-                runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h
+                tools/simd_c.py tools/rando/patch_variants.json tools/gamelib_entry.c tools/game_overrides.c \
+                runtime/hle/hle_symbols.txt runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h
 GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
 # GAMELIB_SAME: <this id>:<an earlier id>, the same code (only comments changed in between): the library keeps the earlier
 # id, so that one built then is not built again. (0.60: 1.0.1 added; 1.0.0's generated code is byte for byte 0.59's.

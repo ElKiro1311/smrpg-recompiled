@@ -63,6 +63,9 @@ void save_editor_on_open(void);
 void rando_tab_draw(float scale);
 bool warp_tab_draw(float scale);  // warp_tab.mm: true when a warp started
 extern "C" void cheats_draw(float scale);  // cheats.mm
+extern "C" void cheats_smrpg_draw(float scale);  // cheats_smrpg.mm (SMRPG's Cheats tab, id 5 too)
+extern "C" int peek_panel_wanted(void);                      // cheats_smrpg.mm: the Thought Peek panel
+extern "C" void peek_panel_draw(ImVec2 display, float scale);
 extern "C" void difficulty_draw(float scale);  // difficulty.mm
 void controls_tab_draw(float scale);  // controls_ui.mm
 bool controls_ui_took_back(void);
@@ -1814,8 +1817,8 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                                                                 // rest (save editor, randomizer, warps, cheats,
                                                                 // gameplay, cosmetics) is Link's Awakening's and reads
                                                                 // its addresses
-    static const char *names_smrpg[] = {"Video", "Audio", "", "", "", "", "", "", "Controls", "Quit"};
-    static const int order_smrpg[] = {8, 0, 1, 9};
+    static const char *names_smrpg[] = {"Video", "Audio", "", "", "", "Cheats", "", "", "Controls", "Quit"};
+    static const int order_smrpg[] = {8, 0, 1, 5, 9};  // Controls, Video, Audio, Cheats, Quit
     if (!g_game_las) {
         for (int i : order_smrpg)
             if (i != 9 || !prelaunch) tabs[ntabs++] = {tr(names_smrpg[i]), i, true};
@@ -1930,7 +1933,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                     break;
                 case 3: rando_tab_draw(scale); break;
                 case 4: if (warp_tab_draw(scale)) set_open(false); break;
-                case 5: cheats_draw(scale); break;
+                case 5: if (g_game_las) cheats_draw(scale); else cheats_smrpg_draw(scale); break;
                 case 6: difficulty_draw(scale); break;
                 case 7: tab_cosmetics(); break;
                 case 8: controls_tab_draw(scale); break;
@@ -1972,8 +1975,8 @@ void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, v
 
 // Whether menu_render draws anything: the menu, the keyboard, an overlay (FPS, inventory, tracker, chaos, race, a
 // pickup card).
-static bool render_needed(bool open, bool kbd, bool inv, bool trk, bool trkd, bool chaos, bool race, bool flyin) {
-    return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin;
+static bool render_needed(bool open, bool kbd, bool inv, bool trk, bool trkd, bool chaos, bool race, bool flyin, bool peek) {
+    return open || kbd || g_settings.show_fps || inv || trk || trkd || chaos || race || flyin || peek;
 }
 
 #ifdef __APPLE__
@@ -1995,7 +1998,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool kbd = g_kbd.load() == 1;
     bool race = las && race_overlay_wanted();  // (run timer, race seed hash: race_overlay.mm)
     bool flyin = las && pickup_flyin_wanted() && !open;  // (a silent pickup's card)
-    if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin)) {
+    bool peek = !las && !open && peek_panel_wanted();  // (SMRPG: the Thought Peek panel, in battle)
+    if (!render_needed(open, kbd, inv, trk, trkd, chaos, race, flyin, peek)) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         g_ov_same = 0;  // (shown again: built afresh first)
         return;
@@ -2020,7 +2024,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         fps_note(now, io.DeltaTime);
         char rk[64];
         // (only the FPS counter and the run timer; input only reaches ImGui while the menu or the name entry is up)
-        if (!open && !kbd && !inv && !trk && !trkd && !chaos && !flyin && race_overlay_key(rk, sizeof rk)) {
+        if (!open && !kbd && !inv && !trk && !trkd && !chaos && !flyin && !peek && race_overlay_key(rk, sizeof rk)) {
             pthread_mutex_lock(&q_lock);
             bool events = !q_events.empty();
             pthread_mutex_unlock(&q_lock);
@@ -2089,6 +2093,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::End();
     }
 
+    if (peek) peek_panel_draw(io.DisplaySize, scale);
     if (race) race_overlay_draw(io.DisplaySize, g_menu_font_big, scale);
     if (flyin) pickup_flyin_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont(), scale);
     if (trk) tracker_overlay_draw(io.DisplaySize, g_font_big ? g_font_big : ImGui::GetFont());
