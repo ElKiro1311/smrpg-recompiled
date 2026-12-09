@@ -28,7 +28,7 @@ The current version is a beta. What changed in each one: [`CHANGELOG.txt`](CHANG
 
 Download `SMRPG-Recomp-Installer-<version>.exe` from the
 [latest release](https://github.com/ElKiro1311/smrpg-recompiled/releases/latest). In its window you choose the folder
-with your extracted copy of the game (the one with `exefs` and `romfs`) and where to install. The installer checks that
+with your extracted copy of the game (the one with `exefs` and `romfs`; the folder just above it works too) and where to install. The installer checks that
 it is a complete copy of version 1.0.0 or 1.0.1, puts it into the installation (with hard links if it is on the same drive, so it takes
 no extra space) and builds the game's code there: 10 to 20 minutes. It needs 64-bit Windows 10 or 11 and a graphics card
 with Vulkan 1.3.

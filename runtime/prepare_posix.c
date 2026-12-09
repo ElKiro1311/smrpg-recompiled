@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
@@ -144,19 +145,97 @@ static void glist_free(GList *l) {
     memset(l, 0, sizeof *l);
 }
 
+static bool is_file(const char *p) {
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+// The immediate subfolders of dir that have exefs/main: how many; the names of the first cap in names
+static int sub_games(const char *dir, char names[][NAME_MAX + 1], int cap) {
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int k = 0;
+    char t[PATH_MAX + NAME_MAX + 32];
+    for (struct dirent *e; (e = readdir(d));) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(t, sizeof t, "%s/%s/exefs/main", dir, e->d_name);
+        if (!is_file(t)) continue;
+        if (k < cap) snprintf(names[k], NAME_MAX + 1, "%s", e->d_name);
+        k++;
+    }
+    closedir(d);
+    return k;
+}
+
 // The copy's folder from what was picked: itself if it has exefs/; its extracted/ if it is an installation; the one
-// above if it is exefs/ or romfs/ itself
-static bool copy_root(const char *picked, char *out, size_t n) {
+// above if it is exefs/ (with main in it) or romfs/ (with exefs/main next to it); else its only subfolder that has
+// exefs/main. False if it can't be found, or (with why, if given) if more than one subfolder has the game
+static bool copy_root(const char *picked, char *out, size_t n, char *why, size_t wn) {
     char full[PATH_MAX], t[PATH_MAX + 32];
     if (!realpath(picked, full)) return false;
     snprintf(t, sizeof t, "%s/exefs", full);
     if (!is_dir(t)) {
-        snprintf(t, sizeof t, "%s/" DEST "/exefs", full);
         char *s = strrchr(full, '/');
-        if (is_dir(t)) strncat(full, "/" DEST, sizeof full - strlen(full) - 1);
-        else if (s && s != full && (!strcmp(s + 1, "exefs") || !strcmp(s + 1, "romfs"))) *s = 0;
+        bool above = false;
+        if (s && s != full && !strcasecmp(s + 1, "exefs")) snprintf(t, sizeof t, "%s/main", full), above = is_file(t);
+        else if (s && s != full && !strcasecmp(s + 1, "romfs"))
+            snprintf(t, sizeof t, "%.*s/exefs/main", (int)(s - full), full), above = is_file(t);
+        snprintf(t, sizeof t, "%s/" DEST "/exefs", full);
+        if (is_dir(t)) {
+            strncat(full, "/" DEST, sizeof full - strlen(full) - 1);
+        } else if (above) {
+            *s = 0;
+        } else {
+            char names[4][NAME_MAX + 1];
+            int k = sub_games(full, names, 4);
+            if (k == 1) {
+                snprintf(t, sizeof t, "%s/%s", full, names[0]);
+                snprintf(full, sizeof full, "%s", t);
+                fprintf(stderr, "[prepare] Found the game's files in %s\n", full);
+            } else if (k > 1) {
+                if (why && wn) {
+                    char list[4 * (NAME_MAX + 3) + 8] = "";
+                    for (int i = 0; i < k && i < 4; i++) {
+                        strncat(list, i ? ", " : "", sizeof list - strlen(list) - 1);
+                        strncat(list, names[i], sizeof list - strlen(list) - 1);
+                    }
+                    if (k > 4) strncat(list, ", ...", sizeof list - strlen(list) - 1);
+                    snprintf(why, wn, setup_tr("Several folders in there hold the game's files: %s. Choose the one you want."), list);
+                }
+                return false;
+            }
+        }
     }
     return (size_t)snprintf(out, n, "%s", full) < n;
+}
+
+// For the error when a folder has no exefs/main: what it holds (up to 6 names, a folder ends in a slash) and, if one
+// is there, that a packaged copy (.nsp, .xci, .nsz, .xcz) is not read
+static void add_folder_summary(char *why, size_t n, const char *dir) {
+    DIR *d = opendir(dir);
+    char list[1024] = "", pack[NAME_MAX + 1] = "";
+    int k = 0;
+    if (!d) return;  // (not there: only the sentence)
+    for (struct dirent *e; (e = readdir(d));) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char t[PATH_MAX + NAME_MAX + 2];
+        snprintf(t, sizeof t, "%s/%s", dir, e->d_name);
+        bool isd = is_dir(t);
+        if (k < 6 && strlen(list) + strlen(e->d_name) + 8 < sizeof list)
+            snprintf(list + strlen(list), sizeof list - strlen(list), "%s%s%s", k ? ", " : "", e->d_name, isd ? "/" : "");
+        k++;
+        const char *x = strrchr(e->d_name, '.');
+        if (!isd && !*pack && x && (!strcasecmp(x, ".nsp") || !strcasecmp(x, ".xci") || !strcasecmp(x, ".nsz") || !strcasecmp(x, ".xcz")))
+            snprintf(pack, sizeof pack, "%s", e->d_name);
+    }
+    closedir(d);
+    if (k > 6 && strlen(list) + 8 < sizeof list) strcat(list, ", ...");
+    size_t l = strlen(why);
+    if (*list) snprintf(why + l, n - l, setup_tr(" It holds: %s."), list);
+    else snprintf(why + l, n - l, "%s", setup_tr(" It is empty."));
+    l = strlen(why);
+    if (*pack) snprintf(why + l, n - l, setup_tr(" %s is a packaged copy, which the setup doesn't read: it needs the extracted "
+                                                 "files (the exefs and romfs folders)."), pack);
 }
 
 // exefs/main (its build ID: a version of versions.h), exefs/main.npdm (Super Mario RPG's title) and exefs/sdk
@@ -167,6 +246,7 @@ static bool check_exefs(const char *root, char *why, size_t n) {
     if (!read_at(p, 0, nso, sizeof nso)) {
         snprintf(why, n, setup_tr("There is no exefs/main in %s: choose the folder of your extracted copy of the game (the one "
                  "with exefs and romfs)."), root);
+        add_folder_summary(why, n, root);
         return false;
     }
     if (memcmp(nso, "NSO0", 4)) return snprintf(why, n, "%s", setup_tr("The game's program (exefs/main) does not have the expected format.")), false;
@@ -554,8 +634,9 @@ int prepare_run(const char *game, const PrepareCb *cb, void *ud, volatile int *c
     if (game && !*game) game = NULL;
     // the copy's path, before rt_paths_init makes the data folder the working directory
     static char root[PATH_MAX];
-    if (game && !copy_root(game, root, sizeof root))
-        return failed(setup_tr("The folder you chose for the game can't be found: %s"), game);
+    char why_root[512] = "";
+    if (game && !copy_root(game, root, sizeof root, why_root, sizeof why_root))
+        return *why_root ? failed("%s", why_root) : failed(setup_tr("The folder you chose for the game can't be found: %s"), game);
     const char *rl = getenv("RECOMPLAUNCHER_DATA");
     if (rl && *rl == '/' && (!mkdirs(rl) || access(rl, W_OK) != 0))
         return failed(setup_tr(APP_NAME " can't write to its data folder, %s: check that it is yours and not read-only."), rl);
@@ -570,7 +651,7 @@ int prepare_run(const char *game, const PrepareCb *cb, void *ud, volatile int *c
     if (!game && copy_source(cut, sizeof cut)) {  // (a copy cut short: it goes on from the folder it came from)
         char t[PATH_MAX + 32];
         snprintf(t, sizeof t, "%s/exefs/main", cut);
-        if (access(t, R_OK) != 0 || !copy_root(cut, root, sizeof root))
+        if (access(t, R_OK) != 0 || !copy_root(cut, root, sizeof root, NULL, 0))
             return failed(setup_tr("Your copy of the game was only partly put in place, from %s, which can't be found "
                                    "now: choose your copy again (what was put in place is kept)."), cut);
         fprintf(stderr, "[prepare] the copy from %s was cut short: it goes on from there\n", root);
@@ -641,13 +722,31 @@ static int failed_cli(const char *why) {
     return 1;
 }
 
+// --check-game=<folder> (tests): resolves the folder and runs the copy's exefs checks, prints the folder or the error;
+// nothing is copied or built. Code 0 = OK
+static int check_game_cli(const char *picked) {
+    char root[PATH_MAX], why[1024] = "", p[PATH_MAX + 32];
+    bool ok = copy_root(picked, root, sizeof root, why, sizeof why);
+    if (!ok && !*why) snprintf(why, sizeof why, "The folder can't be found: %s", picked);
+    if (ok && (ok = check_exefs(root, why, sizeof why))) {
+        snprintf(p, sizeof p, "%s/romfs", root);
+        if (!(ok = is_dir(p))) snprintf(why, sizeof why, "The romfs folder is missing next to exefs in %s.", root);
+    }
+    if (ok) printf("ok: %s\n", root);
+    else printf("error: %s\n", why);
+    fflush(stdout);
+    return ok ? 0 : 1;
+}
+
 int prepare_posix(int argc, char **argv) {
     setvbuf(stderr, NULL, _IOLBF, 0);
-    const char *game = NULL;
+    const char *game = NULL, *check = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "--game=", 7)) game = argv[i] + 7;
         else if (!strcmp(argv[i], "--game") && i + 1 < argc) game = argv[++i];
+        else if (!strncmp(argv[i], "--check-game=", 13)) check = argv[i] + 13;
     }
+    if (check) return check_game_cli(check);
     if (game && !*game) game = NULL;
     PrepareCb cb = {cli_progress};
     char why[1024] = "";

@@ -22,7 +22,7 @@
 // the folder compressed with zstd and an index at the end.
 // Tests: --game G --dest D [--no-shortcuts] --auto: installs without asking and closes (code 0 = OK);
 //   --hidden: no window; --screenshot <file.bmp>: the window drawn into a BMP (off screen), then it closes;
-//   --copy-only: only step 1.
+//   --copy-only: only step 1; --check-game=<folder>: only the checks of the copy, prints the result (no window).
 // In place (--in-place, or this .exe without its payload as <installation>\builder\prepare.exe): the program is
 // already in the folder - RecompLauncher's release is a zip of it - so only steps 1 and 3: smrpg-recomp.exe --prepare
 // (RecompLauncher's setup step) runs it windowless on its own folder with --auto --hidden --progress.
@@ -434,23 +434,128 @@ static bool read_head(const wchar_t *path, uint64_t off, void *buf, size_t n) {
     return ok;
 }
 
+// Whether the path is a file
+static bool has_file(const wchar_t *path) {
+    uint64_t sz;
+    return file_size(path, &sz);
+}
+
+// The immediate subfolders of <dir> that have exefs\main: how many; the names of the first <cap> in names
+static int sub_games(const wchar_t *dir, wchar_t names[][MAX_PATH], int cap) {
+    wchar_t pat[1300], t[1700];
+    WIN32_FIND_DATAW fd;
+    swprintf(pat, 1300, L"%ls\\*", dir);
+    HANDLE h = FindFirstFileW(pat, &fd);
+    int n = 0;
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
+            continue;
+        swprintf(t, 1700, L"%ls\\%ls\\exefs\\main", dir, fd.cFileName);
+        if (!has_file(t)) continue;
+        if (n < cap) swprintf(names[n], MAX_PATH, L"%ls", fd.cFileName);
+        n++;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return n;
+}
+
 // The copy's folder from what was picked (no trailing backslash: "D:" for a drive's root): itself if it has exefs; its
-// extracted if it is an installation; the one above if it is exefs or romfs itself
-static bool game_root(const wchar_t *picked, wchar_t *out, size_t cap) {
-    wchar_t full[1200], t[1300];
+// extracted if it is an installation; the one above if it is exefs (with main in it) or romfs (with exefs\main next to
+// it); else its only subfolder that has exefs\main. kind: 0 as picked (or the one above, or extracted), 1 one level
+// down (out is that subfolder), 2 more than one subfolder has the game (out is the picked folder)
+static bool game_root_ex(const wchar_t *picked, wchar_t *out, size_t cap, int *kind) {
+    wchar_t full[1200], t[1700];
     DWORD n0 = picked[0] ? GetFullPathNameW(picked, 1200, full, NULL) : 0;
+    *kind = 0;
     if (!n0 || n0 >= 1150) return false;  // (and room for "\extracted")
     size_t n = wcslen(full);
     while (n > 2 && full[n - 1] == L'\\') full[--n] = 0;
-    swprintf(t, 1300, L"%ls\\exefs", full);
+    swprintf(t, 1700, L"%ls\\exefs", full);
     if (!is_dir(t)) {
-        swprintf(t, 1300, L"%ls\\extracted\\exefs", full);
         wchar_t *s = wcsrchr(full, L'\\');
-        if (is_dir(t)) wcscat(full, L"\\extracted");
-        else if (s && (!_wcsicmp(s + 1, L"exefs") || !_wcsicmp(s + 1, L"romfs"))) *s = 0;
+        bool above = false;
+        if (s && !_wcsicmp(s + 1, L"exefs")) swprintf(t, 1700, L"%ls\\main", full), above = has_file(t);
+        else if (s && !_wcsicmp(s + 1, L"romfs"))
+            swprintf(t, 1700, L"%.*ls\\exefs\\main", (int)(s - full), full), above = has_file(t);
+        swprintf(t, 1700, L"%ls\\extracted\\exefs", full);
+        if (is_dir(t)) {
+            wcscat(full, L"\\extracted");
+        } else if (above) {
+            *s = 0;
+        } else {
+            wchar_t names[1][MAX_PATH];
+            int k = sub_games(full, names, 1);
+            if (k == 1) swprintf(full + wcslen(full), 1200 - wcslen(full), L"\\%ls", names[0]), *kind = 1;
+            else if (k > 1) *kind = 2;
+        }
     }
     swprintf(out, cap, L"%ls", full);
     return true;
+}
+
+static bool game_root(const wchar_t *picked, wchar_t *out, size_t cap) {  // (without saying why not)
+    int kind;
+    return game_root_ex(picked, out, cap, &kind) && kind != 2;
+}
+
+// The game's folder from what was picked; false with the reason if it is not clear (several copies one level down)
+static bool resolve_game(const wchar_t *picked, wchar_t *out, size_t cap) {
+    int kind;
+    if (!game_root_ex(picked, out, cap, &kind)) return fail(L"Choose the folder of your extracted copy of the game.");
+    if (kind == 2) {
+        wchar_t names[4][MAX_PATH], list[4 * MAX_PATH + 16] = L"";
+        int k = sub_games(out, names, 4);
+        for (int i = 0; i < k && i < 4; i++)
+            swprintf(list + wcslen(list), 4 * MAX_PATH + 16 - wcslen(list), L"%ls%ls", i ? L", " : L"", names[i]);
+        if (k > 4) wcscat(list, L", …");
+        return fail(L"Several folders in there hold the game's files: %ls. Choose the one you want.", list);
+    }
+    if (kind == 1) logf_("Found the game's files in %s", u8(out));
+    return true;
+}
+
+// What a folder holds, for the error when it is not the game's: up to 6 names (a folder ends in a backslash), and the
+// first packaged copy (.nsp, .xci, .nsz, .xcz) in pack. False if the folder cannot be read
+static bool folder_summary(const wchar_t *dir, wchar_t *list, size_t cap, wchar_t *pack, size_t pcap) {
+    wchar_t pat[1300];
+    WIN32_FIND_DATAW fd;
+    int n = 0;
+    list[0] = pack[0] = 0;
+    swprintf(pat, 1300, L"%ls\\*", dir);
+    HANDLE h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        bool d = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (n < 6 && wcslen(list) + wcslen(fd.cFileName) + 8 < cap)
+            swprintf(list + wcslen(list), cap - wcslen(list), L"%ls%ls%ls", n ? L", " : L"", fd.cFileName, d ? L"\\" : L"");
+        n++;
+        const wchar_t *e = wcsrchr(fd.cFileName, L'.');
+        if (!d && !pack[0] && e &&
+            (!_wcsicmp(e, L".nsp") || !_wcsicmp(e, L".xci") || !_wcsicmp(e, L".nsz") || !_wcsicmp(e, L".xcz")))
+            swprintf(pack, pcap, L"%ls", fd.cFileName);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    if (n > 6 && wcslen(list) + 3 < cap) wcscat(list, L", …");
+    return true;
+}
+
+// The error for a folder without exefs\main: the old sentence, what the folder holds and, if one is there, that a
+// packaged copy is not read
+static bool fail_no_main(const wchar_t *root) {
+    wchar_t list[1200], pack[300], msg[2000], what[1300], pk[700];
+    what[0] = 0;
+    if (!folder_summary(root, list, 1200, pack, 300)) pack[0] = 0;  // (not there: only the sentence)
+    else if (list[0]) swprintf(what, 1300, tr(L"It holds: %ls."), list);
+    else swprintf(what, 1300, L"%ls", tr(L"It is empty."));
+    if (pack[0])
+        swprintf(pk, 700, tr(L"%ls is a packaged copy, which the setup doesn't read: it needs the extracted files (the "
+                             L"exefs and romfs folders)."), pack);
+    swprintf(msg, 2000, pack[0] ? L"%ls %ls %ls" : what[0] ? L"%ls %ls" : L"%ls",
+             tr(L"There is no exefs\\main in that folder: choose the folder of your extracted copy of the game (the one "
+                L"with exefs and romfs)."), what, pk);
+    return fail(L"%ls", msg);
 }
 
 // The build ID of <root>\exefs\main (32 hex digits), or false if there is none
@@ -470,8 +575,7 @@ static bool check_exefs(const wchar_t *root) {
     uint8_t nso[0x60];
     swprintf(p, 1300, L"%ls\\exefs\\main", root);
     if (!read_head(p, 0, nso, sizeof nso))
-        return fail(L"There is no exefs\\main in that folder: choose the folder of your extracted copy of the game "
-                    L"(the one with exefs and romfs).");
+        return fail_no_main(root);
     if (memcmp(nso, "NSO0", 4)) return fail(L"The game's program (exefs\\main) does not have the expected format.");
     char id[33];
     for (int i = 0; i < 16; i++) snprintf(id + 2 * i, 3, "%02x", nso[0x40 + i]);
@@ -509,7 +613,7 @@ typedef struct {
 
 // Step 1a: the picked copy, checked in full (without writing anything)
 static bool check_game(const wchar_t *picked, Game *g) {
-    if (!game_root(picked, g->root, 1200)) return fail(L"Choose the folder of your extracted copy of the game.");
+    if (!resolve_game(picked, g->root, 1200)) return false;
     logf_("copy of the game: %s", u8(g->root));
     set_status(-1, L"Checking your copy of the game…");
     if (!check_exefs(g->root)) return false;
@@ -1511,7 +1615,7 @@ static void describe_game(HWND w) {
     g_game_bad = false;
     if (!picked[0]) {
         wcscpy(t, tr(L"The folder with exefs and romfs (an earlier installation's works too)."));
-    } else if (game_root(picked, root, 1200) && check_exefs(root)) {
+    } else if (resolve_game(picked, root, 1200) && check_exefs(root)) {
         swprintf(romfs, 1300, L"%ls\\romfs", root);
         g_game_bad = !is_dir(romfs);
         if (g_game_bad) wcscpy(t, tr(L"The romfs folder is missing next to exefs."));
@@ -1891,10 +1995,26 @@ static void default_dest(void) {
     swprintf(g_dest, 1200, L"%ls\\%ls", p, GetFileAttributesW(old) != INVALID_FILE_ATTRIBUTES ? OLD_APP_NAME : APP_NAME);
 }
 
+// --check-game=<folder> (tests): resolves the folder and runs the copy's exefs checks, prints the folder or the error;
+// no window, nothing is copied or built. Code 0 = OK
+static int check_game_cli(const wchar_t *picked) {
+    wchar_t root[1200], romfs[1300];
+    bool ok = resolve_game(picked, root, 1200) && check_exefs(root);
+    if (ok) {
+        swprintf(romfs, 1300, L"%ls\\romfs", root);
+        ok = is_dir(romfs) || fail(L"The romfs folder is missing next to exefs.");
+    }
+    if (ok) printf("ok: %s (Super Mario RPG %s)\n", u8(root), GAME_VERSIONS[g_version].label);
+    else printf("error: %s\n", u8(g_error));
+    fflush(stdout);
+    return ok ? 0 : 1;
+}
+
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
     (void)prev, (void)cmdline;
     InitializeCriticalSection(&g_cs);
     int argc = 0;
+    wchar_t check[1200] = L"";  // (--check-game)
     bool relaunched = false;  // (--sin-cfg: this is already the copy opened without Control Flow Guard)
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; i++) {
@@ -1908,11 +2028,14 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
         else if (!wcscmp(argv[i], L"--no-shortcuts")) g_links = false;
         else if (!wcscmp(argv[i], L"--auto")) g_auto = true;
         else if (!wcscmp(argv[i], L"--lang") && i + 1 < argc) g_lang = !_wcsnicmp(argv[++i], L"es", 2);
+        else if (!wcsncmp(argv[i], L"--check-game=", 13)) norm_path(check, argv[i] + 13);
+        else if (!wcscmp(argv[i], L"--check-game") && i + 1 < argc) norm_path(check, argv[++i]);
         else if (!wcscmp(argv[i], L"--hidden")) g_hidden = true;
         else if (!wcscmp(argv[i], L"--copy-only")) g_only_copy = true;
         else if (!wcscmp(argv[i], L"--in-place")) g_in_place = true;
         else if (!wcscmp(argv[i], L"--without-cfg")) relaunched = true;
     }
+    if (check[0]) return check_game_cli(check);
     if (!g_capture[0] && cfg_active()) {  // (#337: ver cfg_active)
         DWORD code = 1;
         if (!relaunched && relaunch_without_cfg(g_auto, &code)) return g_auto ? (int)code : 0;

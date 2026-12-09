@@ -10,7 +10,7 @@ not affiliated with Nintendo or Square Enix; Super Mario RPG is a trademark of N
 
 `SMRPG-Recomp-Installer-<version>.exe` (from the GitHub release, or `make installer` → `build/dist/`): a window where you
 choose **the folder of your extracted copy of the game** (the one with `exefs` and `romfs`, version 1.0.0 or 1.0.1; an
-earlier installation works too) and the **installation folder**. When you press Install:
+earlier installation works too; the folder just above it works as well) and the **installation folder**. When you press Install:
 
 1. it checks your copy before touching anything (Super Mario RPG 1.0.0 or 1.0.1: the build ID of `exefs/main`, the title
    and the 1,934 RomFS files of that version by path and size) and puts it in the installation's `extracted/`: with hard links if it is on the

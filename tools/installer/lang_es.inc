@@ -56,6 +56,15 @@
  L"exefs and romfs).",
  L"En esa carpeta no está exefs\\main: elige la carpeta de tu copia del juego ya extraída (la que trae exefs y "
  L"romfs)."},
+{L"It holds: %ls.",
+ L"Tiene: %ls."},
+{L"It is empty.",
+ L"Está vacía."},
+{L"%ls is a packaged copy, which the setup doesn't read: it needs the extracted files (the exefs and romfs folders).",
+ L"%ls es una copia empaquetada, que la instalación no lee: necesita los archivos ya extraídos (las carpetas exefs y "
+ L"romfs)."},
+{L"Several folders in there hold the game's files: %ls. Choose the one you want.",
+ L"Varias carpetas de ahí tienen los archivos del juego: %ls. Elige la que quieras."},
 {L"The game's program (exefs\\main) does not have the expected format.",
  L"El programa del juego (exefs\\main) no tiene la forma esperada."},
 {L"Your copy is another version of the game (build %.16hs): the port works with versions 1.0.0 and 1.0.1 of the "

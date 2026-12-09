@@ -10,7 +10,7 @@ de aficionados, sin relación con Nintendo ni con Square Enix; Super Mario RPG e
 
 `SMRPG-Recomp-Installer-<versión>.exe` (de la release de GitHub, o `make installer` → `build/dist/`): una ventana donde
 se elige **la carpeta de tu copia del juego, ya extraída** (la que trae `exefs` y `romfs`, versión 1.0.0 o 1.0.1; también
-vale una instalación anterior) y la **carpeta de instalación**. Al pulsar Instalar:
+vale una instalación anterior; la carpeta de justo encima también sirve) y la **carpeta de instalación**. Al pulsar Instalar:
 
 1. comprueba tu copia antes de tocar nada (Super Mario RPG 1.0.0 o 1.0.1: el build ID de `exefs/main`, el título y los
    1.934 archivos de la RomFS de esa versión por su ruta y su tamaño) y la pone en `extracted/` de la instalación: con enlaces duros si está

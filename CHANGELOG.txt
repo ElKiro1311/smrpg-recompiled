@@ -11,6 +11,24 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.64.1-beta (2026-12-08) - Setup: the game's folder is found when you choose the one above it
+  1. The setup (the Windows installer and the Linux/macOS --prepare step and setup window) no longer asks for the exact
+     folder with exefs inside. Two players chose a folder one level too high or too low and got only "There is
+     no exefs\main in that folder". Now, before the checks: the folder you chose if it has exefs/main; the one above it
+     if you chose exefs (with main in it) or romfs (with exefs/main next to it); otherwise its only subfolder that has
+     exefs/main (the log says "Found the game's files in <folder>"). If two or more subfolders have it, the setup says
+     which (up to 4 names) and asks you to choose one. Everything after that (the check, the copy, the .source stamp
+     the Linux setup keeps, the log) uses the folder found.
+  2. When no folder is found, the error says what the folder you chose holds (up to 6 names, folders with a trailing
+     slash, or that it is empty) and, if there is a .nsp, .xci, .nsz or .xcz file, that it is a packaged copy which the
+     setup does not read: it needs the extracted files (the exefs and romfs folders). The Spanish texts are in both
+     lang_es.inc files.
+  3. For tests: the installer takes --check-game=<folder> (no window; resolves the folder, runs the exefs and romfs
+     checks, prints "ok: <folder> (...)" or "error: <reason>", exit code 0 or 1; nothing is copied or built) and
+     --prepare takes the same option on Linux/macOS. Windows: checked on seven folders (the correct one, the one above,
+     exefs, romfs, two copies below, a folder with a packaged .nsp, an empty folder). Linux/macOS: only compiled for
+     syntax; not run.
+
 0.64.0-beta (2026-12-08) - A Cheats tab in the menu; textures given back when video memory runs short
   1. New: Menu > Cheats, with options for battle rewards, battles and the field (runtime/ui/cheats_smrpg.mm, what each
      does: runtime/hle/cheats_smrpg.c). Every one is off by default, takes effect at once and is saved with the other

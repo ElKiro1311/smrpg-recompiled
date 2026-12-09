@@ -4,4 +4,4 @@
 // (SMRPG) SMRPG Recomp's version: x.y.z-alpha / -beta (Semantic Versioning: CHANGELOG.txt). Shown in the menu (Quit) and
 // in the log. The base's version (LARECOMP_VERSION, runtime/ui/launcher.mm) is the tag of the shader caches: it does
 // not change along with this one (changing it would empty the player's caches).
-#define APP_VERSION "0.64.0-beta"
+#define APP_VERSION "0.64.1-beta"
