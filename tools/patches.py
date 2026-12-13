@@ -1039,6 +1039,7 @@ def _gate_flow(gen, a, word=None):
 # result (if any) is already in x0; 0: the game's own code runs as it is.
 SMRPG_CHEAT_ENTRIES = {
     0x7001ed29c0: (0xa9ba7bfd, 'rt_cheat_battle_rewards', 'BattleMenuManager.startResultMenu: EXP, coins, Frog Coins x2-x4'),
+    0x700188cf20: (0xd10183ff, 'rt_cheat_star_exp', 'GlobalWork.add_exp_to_all_player_in_star: Star EXP x2-x4'),
     0x7001cd4d70: (0xa9bd7bfd, 'rt_cheat_action_guide', 'BattleManager.can_disp_action_guide: the indicator always shown'),
     0x7001ce1bc0: (0xa9bd7bfd, 'rt_cheat_force_perfect', 'BattleActionCommand.is_force_sweetspot_by_hitori_renkei: forced perfect'),
     0x7001b7d840: (0xa9bd7bfd, 'rt_cheat_one_target', 'BattleAnim.is_very_just_hit: no perfect-hit spread'),

@@ -25,7 +25,8 @@ extern "C" void cheats_smrpg_draw(float scale) {
     opt_begin("##cheats_smrpg", scale);
     opt_section("Battle rewards");
     multiplier_row("Battle EXP", &g_settings.cheat_battle_exp,
-                   "Multiplies the EXP each party member gets from the battles you win.");
+                   "Multiplies the EXP each party member gets from the battles you win and from enemies beaten "
+                   "with a Star. A reward of 0 stays 0.");
     multiplier_row("Battle coins", &g_settings.cheat_battle_coins,
                    "Multiplies the coins you get from the battles you win. The purse still holds 9999 at most.");
     multiplier_row("Battle Frog Coins", &g_settings.cheat_battle_frog,

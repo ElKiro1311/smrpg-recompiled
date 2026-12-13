@@ -9,7 +9,9 @@
 // Battle rewards: BattleMenuManager.startResultMenu(exp, coin, item, chance, frog_coin, ...) is the one place a won
 // battle's rewards pass through (what the result screen shows and what execResult then grants); only ResultFlow (a
 // win) and EscapeFlow (zeros) call it. The products are capped so that the game's own 32-bit adds (EXP, the purse
-// before its 9999, the Frog Coins before their 999) can't wrap around.
+// before its 9999, the Frog Coins before their 999) can't wrap around. Star EXP goes the other way:
+// GlobalWork.add_exp_to_all_player_in_star(value) adds to _star_exp (+0x118) per enemy beaten with an invincibility
+// Star, and end_field_star() grants the total when the Star ends (never scale that one too: it would double-count).
 // Action commands: BattleActionCommand.is_force_sweetspot_by_hitori_renkei is the game's own "forced perfect" switch
 // (every command type reads it; the game's own forced misses still win).
 // No touch battles: see rt_cheat_touch_blocked.
@@ -40,14 +42,20 @@ static void scale_arg(Cpu *c, int reg, int mult, int64_t cap, const char *what) 
     if (n > cap) n = cap;
     if (n == v) return;
     c->x[reg] = (uint32_t)n;
-    LOG("[cheat] battle %s x%d: %d -> %d\n", what, mult, v, (int)n);
+    LOG("[cheat] %s x%d: %d -> %d\n", what, mult, v, (int)n);
 }
 
 int rt_cheat_battle_rewards(Cpu *c) {
-    scale_arg(c, 1, g_settings.cheat_battle_exp, 99999, "EXP");
-    scale_arg(c, 2, g_settings.cheat_battle_coins, 99999, "coins");
-    scale_arg(c, 5, g_settings.cheat_battle_frog, 9999, "Frog Coins");
+    scale_arg(c, 1, g_settings.cheat_battle_exp, 99999, "battle EXP");
+    scale_arg(c, 2, g_settings.cheat_battle_coins, 99999, "battle coins");
+    scale_arg(c, 5, g_settings.cheat_battle_frog, 9999, "battle Frog Coins");
     return 0;  // (the game's own code goes on with the new arguments)
+}
+
+// GlobalWork.add_exp_to_all_player_in_star(value): the same Battle EXP multiplier on Star EXP (x1 here, the argument).
+int rt_cheat_star_exp(Cpu *c) {
+    scale_arg(c, 1, g_settings.cheat_battle_exp, 99999, "Star EXP");
+    return 0;  // (the game's own code adds the scaled value to _star_exp)
 }
 
 // BattleManager.can_disp_action_guide(): true while the setting is on

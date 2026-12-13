@@ -1191,8 +1191,10 @@
  "En el mapa"},
 {"Battle EXP",
  "EXP de combate"},
-{"Multiplies the EXP each party member gets from the battles you win.",
- "Multiplica la EXP que recibe cada miembro del grupo en los combates que ganas."},
+{"Multiplies the EXP each party member gets from the battles you win and from enemies beaten "
+ "with a Star. A reward of 0 stays 0.",
+ "Multiplica la EXP que recibe cada miembro del grupo en los combates que ganas y con los enemigos "
+ "vencidos con una Estrella. Una recompensa de 0 sigue siendo 0."},
 {"Battle coins",
  "Monedas de combate"},
 {"Multiplies the coins you get from the battles you win. The purse still holds 9999 at most.",
