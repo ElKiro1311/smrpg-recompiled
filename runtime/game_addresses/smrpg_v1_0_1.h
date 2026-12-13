@@ -121,6 +121,7 @@ SMRPG_ADDR(0x7001ce10bc, 0x7001ce10bc)  // code
 SMRPG_ADDR(0x7001ce12c0, 0x7001ce12c0)  // code
 SMRPG_ADDR(0x7001ce1308, 0x7001ce1308)  // code
 SMRPG_ADDR(0x7001ce1bc0, 0x7001ce1bc0)  // code
+SMRPG_ADDR(0x7001ce8b40, 0x7001ce8b40)  // code
 SMRPG_ADDR(0x7001d153c0, 0x7001d153c0)  // code
 SMRPG_ADDR(0x7001d92100, 0x7001d5f490)  // code (a moved function)
 SMRPG_ADDR(0x7001d93270, 0x7001d60600)  // code (a moved function)

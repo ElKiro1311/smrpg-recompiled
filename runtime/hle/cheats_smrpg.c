@@ -24,6 +24,7 @@
 #include "../hle.h"
 #include "../peek.h"
 #include "../settings.h"
+#include "../cpu.h"
 
 extern uint64_t renderer_present_count(void);  // (runtime/nvn: the frame being presented)
 
@@ -166,6 +167,27 @@ int rt_cheat_signal_ring(int level, int hidden_boxes) {
     if (!g_settings.cheat_signal_ring || hidden_boxes < 1 || level >= 2) return level;
     LOG("[cheat] Signal Ring: level %d -> 2 (%d hidden boxes)\n", level, hidden_boxes);
     return 2;
+}
+
+// CommandPush.is_button_down (0x7001ce8b40): the action command Super Jump
+// (and every other timed-press skill) really uses. Its fields: _start_frame
+// +0x10, _succeed_start_frame +0x14, _succeed_end_frame +0x18. On: count as
+// pressed exactly when the frame is in the succeed window, so the chain
+// continues with no button at all. Super Jump lands as successive PUSH
+// commands (set_up_push re-arms each jump), not CommandRepeatHits.
+int rt_cheat_push_button(Cpu *c) {
+    if (!g_settings.cheat_action_perfect) return 0;
+    uint64_t obj = c->x[0];
+    uint32_t frame = (uint32_t)c->x[1];
+    int start = (int)LD32(obj + 0x14);
+    int end = (int)LD32(obj + 0x18);
+    if ((int)frame >= start && (int)frame < end) {
+        static uint64_t last;
+        note(&last, "Super Jump: forced perfect press in succeed window");
+        c->x[0] = 1;
+        return 1;
+    }
+    return 0;
 }
 
 // BattleManager.enhanced_normal_monster: once per ordinary battle (encounter id 23..2000, the encounter can be escaped,

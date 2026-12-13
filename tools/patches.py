@@ -1042,6 +1042,7 @@ SMRPG_CHEAT_ENTRIES = {
     0x700188cf20: (0xd10183ff, 'rt_cheat_star_exp', 'GlobalWork.add_exp_to_all_player_in_star: Star EXP x2-x4'),
     0x7001cd4d70: (0xa9bd7bfd, 'rt_cheat_action_guide', 'BattleManager.can_disp_action_guide: the indicator always shown'),
     0x7001ce1bc0: (0xa9bd7bfd, 'rt_cheat_force_perfect', 'BattleActionCommand.is_force_sweetspot_by_hitori_renkei: forced perfect'),
+    0x7001ce8b40: (0xa9bc7bfd, 'rt_cheat_push_button', 'CommandPush.is_button_down: perfect press in succeed window (Super Jump)'),
     0x7001b7d840: (0xa9bd7bfd, 'rt_cheat_one_target', 'BattleAnim.is_very_just_hit: no perfect-hit spread'),
     0x7001891360: (0xa9bd7bfd, 'rt_cheat_skip_stats', 'GlobalWork.register_action_command_result: forced perfects not in the save'),
 }
