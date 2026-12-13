@@ -60,6 +60,9 @@ typedef struct {
     int shadows;         // (SMRPG) the size of the sun's shadow map, in pixels: 0 = the game's own (2048), 4096, 8192
                          // (tools/game_overrides.c shadow_tick)
     int fps_limit;       // (SMRPG) frames per second: the pace of the vsync Unity waits for (60 = the console)
+    bool vsync;          // (SMRPG) V-sync (Vulkan present FIFO): frames locked to the display's refresh rate
+                         // (present_mode, vulkan/device.c); off = today's MAILBOX. macOS's Metal layer is always
+                         // display-synchronised (nvn/metal.m), so there is no row for it on macOS.
     int tex_detail;      // (SMRPG) texture detail: 0 normal, 1 high (LOD bias -0.5), 2 maximum (-1)
     int shader_wait;     // (SMRPG) 0 draws with new shaders are skipped, 1 they wait (the default from 0.63.0), 2 they
                          // wait up to 10 ms per frame (the default before); larecomp.ini shader_compile

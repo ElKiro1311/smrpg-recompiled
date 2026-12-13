@@ -1133,6 +1133,11 @@ static void tab_display_smrpg(void) {
                        "run at 60, as on the console."), false))
             g_settings.fps_limit = flv[fi];
     }
+#ifndef __APPLE__  // (SMRPG: macOS's Metal layer is always display-synchronised, nvn/metal.m: no row there)
+    opt_toggle("V-sync", &g_settings.vsync, false,
+               with_impact(IM_NONE, "Locks frames to your display's refresh rate. Turn it on if you see judder "
+                                     "or tearing; with it on, the FPS limit can't go above the refresh rate."));
+#endif
     // (SMRPG) battles at the FPS limit: their logic stays at 60 steps a second and what it moves is drawn between steps;
     // the menus, the events' checks and what follows another object go by step too (hle/battle_rate.c, the gates)
     opt_toggle("Battles above 60 FPS", &g_settings.battles_above_60, false, with_impact(IM_NONE,

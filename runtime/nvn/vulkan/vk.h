@@ -71,6 +71,7 @@ typedef struct {
     bool lsfg_features;  // (SMRPG) the GPU has what the Lossless Scaling shaders need (vk_lsfg.c)
     bool sc_lsfg;        // (SMRPG) the swapchain was made for Lossless Scaling generation (FIFO, more images)
     uint32_t sc_lsfg_extra;  // (SMRPG) how many extra images
+    bool sc_vsync;       // (SMRPG) the V-sync setting the swapchain was made with (vk_frame_begin recreates on a change)
     bool budget_ext;     // (SMRPG) VK_EXT_memory_budget enabled: what the process uses, according to the driver (vk_lsfg.c)
     VkImage hdr_img;
     VmaAllocation hdr_mem;

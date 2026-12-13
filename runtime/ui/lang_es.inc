@@ -347,6 +347,12 @@
  "Muestra las imágenes por segundo en la esquina superior derecha."},
 {"FPS limit",
  "Límite de FPS"},
+{"V-sync",
+ "V-sync"},
+{"Locks frames to your display's refresh rate. Turn it on if you see judder or tearing; with it on, the FPS limit "
+ "can't go above the refresh rate.",
+ "Sincroniza las imágenes con la tasa de refresco de tu pantalla. Actívalo si ves tirones o tearing; con ello "
+ "activado, el límite de FPS no puede superar la tasa de refresco."},
 {"Battles above 60 FPS",
  "Combates a más de 60 FPS"},
 {"Experimental: battles above 60 too (at the \"Battle FPS limit\" below), drawn smoothly between the console's 60 "

@@ -802,28 +802,43 @@ static bool fg_wanted(void) {
 bool vk_lsfg_wanted(void);
 uint32_t vk_lsfg_extra_images(void);
 void vk_lsfg_drop_pending(void);
+// (SMRPG) the refresh rate of the window's display now, cached once per frame (60 if unknown)
+static volatile float g_display_hz_cache = 0.0f;
+// (SMRPG) the display's refresh rate, cached; returned by vk_display_hz_cached, or 0 before the first frame
+float vk_display_hz_cached(void) {
+    return g_display_hz_cache;
+}
 // (SMRPG, vk_lsfg.c) the refresh rate of the window's display now (60 if unknown)
+// This still calls SDL from whichever thread it runs on; the cached version is used by settings_fps_limit.
 float vk_display_hz(void) {
     const SDL_DisplayMode *dm = window ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)) : NULL;
     return dm && dm->refresh_rate > 1 ? dm->refresh_rate : 60.0f;
 }
+// (SMRPG) why the swapchain's present mode was chosen (the log line in create_swapchain); filled by present_mode
+static const char *g_present_why;
 static VkPresentModeKHR present_mode(void) {
     // MAILBOX by default: the game paces itself (vi.c's emulated 60 Hz vsync), and with FIFO every submission queued
     // behind the one waiting for a window image, so the game's fence waits followed the presentation engine: a
     // throttled / captured / busy compositor slowed the whole game (4-21 fps with the GPU mostly idle; mailbox: 60). No
     // tearing. LARECOMP_VK_PRESENT=fifo|immediate|mailbox to choose.
     // (SMRPG) With Lossless Scaling frame generation, FIFO: each image (the generated ones and the real one) gets one
-    // refresh; in MAILBOX the next one would replace the previous one (vk_lsfg.c)
-    if (g_vk.sc_lsfg) return VK_PRESENT_MODE_FIFO_KHR;
+    // refresh; in MAILBOX the next one would replace the previous one (vk_lsfg.c). With V-sync on, FIFO too: frames are
+    // locked to the display's refresh rate (an FPS limit above it is capped at it; the game still paces itself in vi.c,
+    // so the two clocks just drift a frame apart at worst, like Metal's always-on display sync). The env still wins.
+    if (g_vk.sc_lsfg) { g_present_why = " (Lossless Scaling)"; return VK_PRESENT_MODE_FIFO_KHR; }
     const char *e = getenv("LARECOMP_VK_PRESENT");
-    VkPresentModeKHR want = !e || !strcmp(e, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR
-                          : !strcmp(e, "immediate") ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
+    bool vsync = !e && g_settings.vsync;
+    VkPresentModeKHR want = e ? (!strcmp(e, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR
+                               : !strcmp(e, "immediate") ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR)
+                              : vsync ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_MAILBOX_KHR;
+    g_present_why = e ? " (LARECOMP_VK_PRESENT)" : vsync ? " (V-sync on)" : "";
     uint32_t n = 0;
     vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.phys, g_vk.surface, &n, NULL);
     VkPresentModeKHR m[16];
     if (n > 16) n = 16;
     vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.phys, g_vk.surface, &n, m);
     for (uint32_t i = 0; i < n; i++) if (m[i] == want) return want;
+    if (want == VK_PRESENT_MODE_MAILBOX_KHR) g_present_why = " (no MAILBOX on this driver)";  // (FIFO fallback)
     return VK_PRESENT_MODE_FIFO_KHR;
 }
 
@@ -909,6 +924,7 @@ static void create_swapchain(void) {
         vk_sl_fg_set_loaded(false);  // (SMRPG: AMD's swapchain, without DLSS-G)
     }
     static const char *const modes[] = {"immediate", "mailbox", "fifo", "fifo-relaxed"};
+    LOG("[vk] present mode: %s%s\n", ci.presentMode < 4 ? modes[ci.presentMode] : "other present mode", g_present_why ? g_present_why : "");
     LOG("[vk] swapchain %ux%u, %u images, %s%s\n", ext.width, ext.height, count,
         ci.presentMode < 4 ? modes[ci.presentMode] : "other present mode",
         vk_fg_active() ? " (AMD's, with frame generation)" : vk_sl_fg_loaded() ? " (NVIDIA DLSS Frame Generation's)" :
@@ -916,6 +932,9 @@ static void create_swapchain(void) {
     if (old) vk_sc_destroy(old);
     g_vk.sc_format = sf.format;
     g_vk.sc_extent = ext;
+    g_vk.sc_vsync = g_settings.vsync;  // (SMRPG: what this swapchain was made with; vk_frame_begin sees a menu change)
+    // (SMRPG) cache the display's refresh rate when the swapchain is created/recreated
+    g_display_hz_cache = vk_display_hz();
     g_vk.hdr_active = hdr;
     // (SMRPG) the intermediate HDR image (the window is drawn into it, in win_format), the size of the swapchain
     if (g_vk.hdr_img && (!hdr || g_vk.hdr_extent.width != ext.width || g_vk.hdr_extent.height != ext.height)) {
@@ -1081,6 +1100,9 @@ bool vk_frame_begin(const float clear[4]) {
     int w, h;
     SDL_GetWindowSizeInPixels(window, &w, &h);
     if (!w || !h) return false;  // minimised
+    // (SMRPG) cache the display's refresh rate once per frame so settings_fps_limit() won't
+    // call SDL main-thread functions from the vsync thread.
+    g_display_hz_cache = vk_display_hz();
     // The last present (the recorder's, record.c) must be done before the swapchain is used again - acquire and present
     // on the same swapchain are not allowed at the same time - and it may have asked for a new swapchain
     WAITING(rec_wait_presents(rec_presents_queued()));
@@ -1089,7 +1111,8 @@ bool vk_frame_begin(const float clear[4]) {
         g_vk.hdr_wanted != g_settings.hdr ||  // (SMRPG: the HDR setting changed in the menu)
         vk_fg_active() != fg_wanted() || vk_fg_rebuild_wanted() ||  // (SMRPG: frame generation, turned on or off)
         (vk_sl_on() && vk_sl_fg_loaded() != vk_sl_fg_wanted()) ||  // (SMRPG: NVIDIA's, likewise)
-        g_vk.sc_lsfg != vk_lsfg_wanted() || (g_vk.sc_lsfg && g_vk.sc_lsfg_extra != vk_lsfg_extra_images()))  // (SMRPG: Lossless Scaling)
+        g_vk.sc_lsfg != vk_lsfg_wanted() || (g_vk.sc_lsfg && g_vk.sc_lsfg_extra != vk_lsfg_extra_images()) ||  // (SMRPG: Lossless Scaling)
+        g_vk.sc_vsync != g_settings.vsync)  // (SMRPG: V-sync changed in the menu: a new swapchain, right away)
         recreate_swapchain();
     if (!g_vk.swapchain) return false;
     static int trace = -1;
@@ -1476,6 +1499,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
                     else if (!strcmp(key, "sharpness")) g_settings.sharpness = val;
                     else if (!strcmp(key, "tex_detail")) g_settings.tex_detail = val;
                     else if (!strcmp(key, "fps_limit")) g_settings.fps_limit = val;
+                    else if (!strcmp(key, "vsync")) g_settings.vsync = val != 0;
                     else if (!strcmp(key, "hdr")) g_settings.hdr = val != 0;
                     else if (!strcmp(key, "tex_dump")) g_settings.tex_dump = val != 0;
                     else if (!strcmp(key, "tex_pack")) g_settings.tex_pack = val != 0;

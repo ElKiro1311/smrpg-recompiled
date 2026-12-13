@@ -5,9 +5,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>  // (SMRPG: lroundf in settings_fps_limit)
 
 #include "hle.h"
 #include "input_bind.h"
+
+// (SMRPG) the display's refresh rate, for settings_fps_limit below: defined in nvn/vulkan/device.c (Vulkan); on
+// macOS (Metal) there is no Vulkan, and vi.c's pace never needs the cap there either (the Metal layer itself is
+// always display-synchronised), so 0 there.
+#ifndef __APPLE__
+extern float vk_display_hz(void);
+extern float vk_display_hz_cached(void);
+#endif
 
 #define SETTINGS_FILE settings_file()
 
@@ -60,6 +69,7 @@ Settings g_settings = {
     .shadows = 4096,  // (SMRPG: the game's 2048 left Mario's battle shadow a blurred blob; 4096 costs 0.03 ms a frame
                       // on an RX 9070 XT and up to ~50 MB of video memory and as much RAM, 8192 0.11 ms and ~250 MB)
     .fps_limit = 60,
+    .vsync = false,  // (SMRPG: MAILBOX by default; see settings.h)
     .shader_wait = 1,  // (SMRPG: "Wait" from 0.63.0, issue #18: with Balanced a slower PC drew new scenery black or
                        // not at all while its shaders were being prepared)
     .tex_pack = true,
@@ -155,7 +165,24 @@ int settings_shader_wait(void) { return g_settings.shader_wait; }
 int settings_tex_pack(void) { return g_settings.tex_pack; }  // (SMRPG: vulkan/texpack.c)
 int settings_fsr_version(void) { return g_settings.fsr_version; }  // (SMRPG: vulkan/vk_fsr.cpp)
 int settings_tex_dump(void) { return g_settings.tex_dump; }
-int settings_fps_limit(void) { return g_settings.fps_limit; }  // (SMRPG: the vsync thread, hle/vi.c)
+int settings_fps_limit(void) {
+    // (SMRPG) with V-sync on the present engine caps the game at the display's refresh rate, so a limit above it can
+    // never be reached; the game's own vsync pacing (hle/vi.c) is clamped to it instead, so the two clocks don't
+    // fight (they'd drift a frame apart, and a slow compositor would still throttle the game through the fence waits).
+    if (g_settings.vsync) {
+#ifndef __APPLE__
+        float hz = vk_display_hz_cached();
+#else
+        float hz = 0;
+#endif
+        if (hz > 1) {
+            int cap = (int)lroundf(hz);
+            return g_settings.fps_limit < cap ? g_settings.fps_limit : cap;
+        }
+    }
+    return g_settings.fps_limit;
+}  // (SMRPG: the vsync thread, hle/vi.c)
+bool settings_vsync(void) { return g_settings.vsync; }  // (SMRPG: vulkan/device.c present_mode)
 int settings_battles_above_60(void) { return g_settings.battles_above_60; }  // (SMRPG: hle/battle_rate.c)
 int settings_battle_fps_limit(void) { return g_settings.battle_fps_limit; }  // (SMRPG: hle/battle_rate.c)
 
@@ -207,7 +234,7 @@ void settings_reset_video(void) {
     s->aspect = d->aspect, s->fullscreen = d->fullscreen, s->window_mode = d->window_mode, s->out_w = d->out_w;
     s->out_h = d->out_h, s->res_auto = true, s->res_mode = g_default_res_mode, s->upscaler_auto = true;
     s->upscaler = g_default_upscaler, s->antialias = d->antialias, s->supersample = d->supersample;
-    s->sharpness = d->sharpness, s->aniso = d->aniso, s->fps_limit = d->fps_limit, s->tex_detail = d->tex_detail;
+    s->sharpness = d->sharpness, s->aniso = d->aniso, s->fps_limit = d->fps_limit, s->vsync = d->vsync, s->tex_detail = d->tex_detail;
     s->shadows = d->shadows;
     s->shader_wait = d->shader_wait, s->fsr_mode = d->fsr_mode, s->fsr_version = d->fsr_version;
     s->framegen = d->framegen, s->fg_version = d->fg_version, s->tex_pack = d->tex_pack, s->tex_dump = d->tex_dump;
@@ -292,6 +319,7 @@ static void settings_load_file(void) {
             int n = atoi(val);
             g_settings.fps_limit = n < 60 ? 30 : n >= 240 ? 240 : n >= 180 ? 180 : n / 30 * 30;
         }
+        else if (!strcmp(key, "vsync")) g_settings.vsync = atoi(val) != 0;
         else if (!strcmp(key, "tex_detail")) { int n = atoi(val); g_settings.tex_detail = n < 0 ? 0 : n > 2 ? 2 : n; }
         else if (!strcmp(key, "shader_compile")) {  // (SMRPG, 0.63.0)
             for (int i = 0; i < 3; i++) if (!strcmp(val, k_shader_compile_keys[i])) g_settings.shader_wait = i;
@@ -439,6 +467,7 @@ void settings_save(void) {
     fprintf(f, "aniso = %d\n", g_settings.aniso);
     fprintf(f, "shadows = %d\n", g_settings.shadows);
     fprintf(f, "fps_limit = %d\n", g_settings.fps_limit);
+    fprintf(f, "vsync = %d\n", g_settings.vsync);
     fprintf(f, "tex_detail = %d\n", g_settings.tex_detail);
     fprintf(f, "shader_compile = %s\n",
             k_shader_compile_keys[g_settings.shader_wait >= 0 && g_settings.shader_wait <= 2 ? g_settings.shader_wait : 1]);
