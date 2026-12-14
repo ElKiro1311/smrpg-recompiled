@@ -91,6 +91,8 @@ typedef struct {
     bool movie_audio;
     bool show_fps;
     bool battles_above_60;  // (SMRPG) battles above 60 (experimental: hle/battle_rate.c), at battle_fps_limit
+    // World map above 60 FPS (experimental: real-time walk/camera; minigame hold released only there)
+    bool world_map_above_60;
     int battle_fps_limit;   // (SMRPG) with battles_above_60: the vsync in battle, 120, 180 or 240 (a multiple of 60)
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick
     bool rumble;         // controller vibration from the game (runtime/hle/input.c)

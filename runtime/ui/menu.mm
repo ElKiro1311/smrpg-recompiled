@@ -1155,6 +1155,12 @@ static void tab_display_smrpg(void) {
                        "display, 180 a 165 Hz one)."), false))
             g_settings.battle_fps_limit = blv[bi];
     }
+    // (SMRPG) world map at the FPS limit: the coroutines keep counting in 60 Hz units but advance by elapsed time,
+    // so Mario and the camera move smoothly while arrival times stay the same (hle/minigame_rate.c, game_overrides.c)
+    opt_toggle("World map above 60 FPS", &g_settings.world_map_above_60, false, with_impact(IM_NONE,
+               "Experimental: the world map also runs above 60 FPS (at the FPS limit above), drawn smoothly between "
+               "the console's 60 steps a second. Walking, the camera and the red animation keep the same speed in "
+               "real time. If anything on the world map looks too fast or too slow, turn it off."));
     {
         static const char *wide[] = {"On (fill the screen)", "Off (16:9 with bars)"};
         char d[700];

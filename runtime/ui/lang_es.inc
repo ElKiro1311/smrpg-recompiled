@@ -360,6 +360,14 @@
  "Experimental: los combates también a más de 60 (al «Límite de FPS en combate» de abajo), dibujados con suavidad "
  "entre los 60 pasos por segundo de la consola, en vez de a 60. Si algo del combate se ve demasiado rápido o lento, "
  "desactívalo."},
+{"World map above 60 FPS",
+ "Mapa del mundo a más de 60 FPS"},
+{"Experimental: the world map also runs above 60 FPS (at the FPS limit above), drawn smoothly between "
+ "the console's 60 steps a second. Walking, the camera and the red animation keep the same speed in "
+ "real time. If anything on the world map looks too fast or too slow, turn it off.",
+ "Experimental: el mapa del mundo también va a más de 60 FPS (al límite de FPS de arriba), dibujado con suavidad "
+ "entre los 60 pasos por segundo de la consola. El caminar, la cámara y la animación roja siguen a la misma "
+ "velocidad en tiempo real. Si algo del mapa del mundo se ve demasiado rápido o lento, desactívalo."},
 {"How many frames per second the game draws: 60 is what the console does; 90 to 240 are smoother (150 suits a 144 Hz "
  "display, 180 a 165 Hz one). Battles, minigames and the world map run at 60, as on the console.",
  "Cuántas imágenes por segundo dibuja el juego: 60 es lo de la consola; de 90 a 240 son más fluidas (150 va bien con "

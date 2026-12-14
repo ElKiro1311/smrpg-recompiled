@@ -254,15 +254,25 @@ def check_sources():
             continue
         name = f'smrpg_{key}.h'
         try:
-            have = set(game_addresses.smrpg_map(key))
+            table = game_addresses.smrpg_map(key)
         except FileNotFoundError:
             bad.append(f'{name} is missing')
             continue
+        have = set(table)
         if want - have:
             bad.append(f'{name} has no row for ' + ', '.join(f'{a:#x}' for a in sorted(want - have)))
         if have - want:
             bad.append(f'{name} has rows for addresses the sources no longer name: ' +
                        ', '.join(f'{a:#x}' for a in sorted(have - want)))
+        if not want - have:
+            # (patches.smrpg_patches puts each kind of patch at that version's site, kind by kind: a patch of a kind
+            # it leaves out would be missing from that version's game code, with no error when it builds)
+            import patches
+            mapped = set(patches.smrpg_patches(key))
+            left = sorted(a for a in patches.SMRPG_PATCHES if table[a] not in mapped)
+            if left:
+                bad.append(f'patches.smrpg_patches({key!r}) leaves out the patches at ' +
+                           ', '.join(f'{a:#x}' for a in left))
     if bad:
         raise SystemExit('\n'.join(bad) + '\n(run tools/smrpg_versions.py <1.0.0 copy> <copy of that version> --to <version>)')
     print(f'smrpg_versions: the {len(want)} addresses the sources name are in every version\'s table', file=sys.stderr)

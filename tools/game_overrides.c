@@ -870,8 +870,14 @@ static void shadow_tick(Cpu *c) {
 // Its class through the TypeInfo variable at 0x7003a648a8, as that function reads it - only once its metadata is set
 // up (its flag at 0x7003cb9139, or UpdateController's at 0x7003cb913a: before that the variable holds a token, and no
 // minigame has run). LARECOMP_MINIGAME_TEST="<frame>:<type>,<frame>" (tests): at the first frame (Time.frameCount)
-// ProcessScriptCommand(type, 0) creates that minigame (nothing runs it: the field script's cmd_update_mini_game is
-// what calls its Update), and at the second its Instance is cleared, as the end does after Terminate.
+// ProcessScriptCommand(type, 0) creates that minigame, and between the two frames it is updated every frame through
+// cmd_update_mini_game (main 0x7001afc430), as the field event's minigame loop does (creation alone runs nothing:
+// from a field save nothing calls its Update); at the second its Instance is cleared, as the end does after Terminate.
+// While it lasts the test also sets FieldSystem.IsPlayerLocked (statics +0x8, through its TypeInfo variable at
+// 0x7003a579d8, the same one SetDeltaTime uses below), which is what the field event's own player lock does
+// (ScriptCommandClass.cmd_player_lock, main 0x7001b04fe0, state 2: IsLocked = 0, IsPlayerLocked = 1): UpdateExecute
+// and UpdateInFade then skip UpdatePlayerCharacter, so the field player does not move - and does not write the
+// world map walker's transform - while the map is up, as in the real game. Cleared at the end frame.
 extern void rt_minigame_note(uint64_t inst, const char *cls);
 extern void rt_minigame_update(void);
 void f_70020ab650(Cpu *c);  // MiniGameController.ProcessScriptCommand(int type, int subType)
@@ -892,17 +898,39 @@ static void minigame_tick(Cpu *c) {
         test = v && sscanf(v, "%d:%d,%d", &t_start, &t_type, &t_end) == 3;
     }
     if (test) {
+        // (the caller's registers and return address are borrowed below; f_7001cd94c0 keeps them from its own
+        // frame, so save and put back both: the calls clobber x0-x18 and the vector registers, restore x30)
+        Cpu saved = *c;
         c->x[0] = 0, c->x[30] = 0x7001cd94c0ull;
         f_70017a4990(c);  // (Time.frameCount)
         int frame = (int32_t)c->x[0];
+        // FieldSystem statics, once SetDeltaTime's flag says the TypeInfo variable holds the class (see below).
+        uint64_t fst = 0;
+        if ((LD8(0x7003cb65bcull) & 1) && LD64(0x7003a579d8ull)) {
+            uint64_t fk = LD64(LD64(0x7003a579d8ull));
+            fst = fk ? LD64(fk + 0xb8) : 0;
+        }
         if (frame == t_start) {
+            // (take player control away the event's way first, so the field player cannot write the walker's
+            // transform while the map runs: FieldSystem.IsPlayerLocked (statics +0x8) = 1, as cmd_player_lock
+            // leaves it in state 2; its FieldInput.IsLocked (statics +0x0) = 0 goes to that class, not this one)
+            if (fst) ST8(fst + 0x8, 1);
             c->x[0] = (uint32_t)t_type, c->x[1] = 0, c->x[30] = 0x7001cd94c0ull;
-            f_70020ab650(c);
+            f_70020ab650(c);  // ProcessScriptCommand(type, 0): creates the minigame
         }
         if (frame == t_end && ((LD8(0x7003cb9139ull) | LD8(0x7003cb913aull)) & 1)) {
             uint64_t k = LD64(LD64(0x7003a648a8ull)), st = k ? LD64(k + 0xb8) : 0;
             if (st) ST64(st, 0);
+            // (give control back: the event's lock is released, IsPlayerLocked = 0)
+            if (fst) ST8(fst + 0x8, 0);
+        } else if (frame >= t_start && frame < t_end) {
+            // (the field script's own loop: cmd_update_mini_game runs the minigame's Update once per frame;
+            // from a field save nothing else does, so the test minigame must be driven here or it never runs -
+            // the world map at issue #20, and the Yoshi race, are tested this way)
+            c->x[0] = 0, c->x[30] = 0x7001cd94c0ull;
+            f_7001afc430(c);  // cmd_update_mini_game
         }
+        *c = saved;
     }
     // (the field's own time step: FieldSystem.SetDeltaTime, main 0x7001b2d300, sets its statics' deltaTime (+0x0) and
     // frame step (+0x4) by its mode (+0x14): 0 Unity's deltaTime and x60, 1 a fixed 1/60 and 1, 2 a fixed 1/30 and 2 -
@@ -1188,6 +1216,7 @@ void f_70017a7f70(Cpu *c);  // Transform.set_localEulerAngles(s0, s1, s2)
 void f_70017a7cb0(Cpu *c);  // Transform.get_eulerAngles
 void f_70017a7da0(Cpu *c);  // Transform.set_eulerAngles
 void f_70017a7860(Cpu *c);  // Transform.get_position
+
 void f_70017a9720(Cpu *c);  // Transform.RotateAround(point s0-s2, axis s3-s5, angle s6)
 typedef struct { float x, y, z; } Vec3;
 static Vec3 ldv3(uint64_t a) { return (Vec3){ldf(a), ldf(a + 4), ldf(a + 8)}; }
@@ -1399,6 +1428,68 @@ int ov_touch_can_escape(Cpu *c, int id) {
 // (g_in_step), and times g_frame_time_scale while a gated menu update runs (only the game's code sees it: the engine
 // reads its own value).
 void f_70000c40f0(Cpu *c);  // (il2cpp: an internal call by name)
+
+// ---------------------------------------------------------------- World Map above 60 FPS (issue #20)
+#define WM_N 8
+#define WM_STEP 16666667ull
+static uint64_t wm_key[WM_N], wm_last[WM_N];   // wm_last: the time of the last whole step
+
+static int wm_slot(uint64_t iter) {
+    int i, oldest = 0;
+    for (i = 0; i < WM_N; i++) if (wm_key[i] == iter) return i;
+    for (i = 1; i < WM_N; i++) if (wm_last[i] < wm_last[oldest]) oldest = i;
+    wm_key[oldest] = iter; wm_last[oldest] = 0;
+    return oldest;
+}
+
+// Advance a world map integer counter by real time.
+// Returns the number of whole 60 Hz steps to add to the counter.
+// The 100 ms threshold is only for detecting NEW or STALE iterators.
+// On first call or stale: set last = now, advance by exactly 1 step.
+// Otherwise: advance by the whole 60 Hz steps elapsed and keep the remainder.
+uint32_t ov_worldmap_step(uint64_t iter) {      // option on, at the add
+    uint64_t now = plat_now_ns(); int i = wm_slot(iter); uint64_t d = now - wm_last[i];
+    if (!wm_last[i] || d > 100000000ull) { wm_last[i] = now; return 1; }   // new or stale: one step, as at 60
+    uint64_t steps = d / WM_STEP; wm_last[i] += steps * WM_STEP; return (uint32_t)steps;
+}
+
+// Fraction for smooth float conversion: leftover after the last whole step / 16.67 ms.
+// Stays between 0 and < 1 (capped at 0.999f when a full step elapsed).
+float ov_worldmap_frac(uint64_t iter) {         // option on, at the scvtf just after
+    for (int i = 0; i < WM_N; i++) if (wm_key[i] == iter && wm_last[i]) {
+        uint64_t d = plat_now_ns() - wm_last[i]; return d >= WM_STEP ? 0.999f : (float)d / (float)WM_STEP; }
+    return 0.0f;
+}
+
+void ov_worldmap_log_timing(const char *phase, const char *event, uint64_t time_ns) {
+    // Only log when LARECOMP_LOG_WORLDMAP=1 is set (cached once). Wall-clock ms only: the patched sites must
+    // not call into the game for a frame count (that would clobber registers the coroutine still needs).
+    static int log_on = -1;
+    if (log_on < 0) log_on = getenv("LARECOMP_LOG_WORLDMAP") != NULL;
+    if (!log_on) return;
+    static uint64_t walk_start_ns = 0;
+    static uint64_t cam_start_ns = 0;
+
+    if (strcmp(phase, "walk") == 0) {
+        if (strcmp(event, "start") == 0) {
+            walk_start_ns = time_ns;
+            fprintf(stderr, "[worldmap] walk start: time=%.3f ms\n", time_ns / 1e6);
+        } else if (strcmp(event, "end") == 0 && walk_start_ns) {
+            double ms = (time_ns - walk_start_ns) / 1e6;
+            fprintf(stderr, "[worldmap] walk end: time=%.3f ms\n", ms);
+            walk_start_ns = 0;
+        }
+    } else if (strcmp(phase, "camera") == 0) {
+        if (strcmp(event, "start") == 0) {
+            cam_start_ns = time_ns;
+            fprintf(stderr, "[worldmap] camera start: time=%.3f ms\n", time_ns / 1e6);
+        } else if (strcmp(event, "end") == 0 && cam_start_ns) {
+            double ms = (time_ns - cam_start_ns) / 1e6;
+            fprintf(stderr, "[worldmap] camera end: time=%.3f ms\n", ms);
+            cam_start_ns = 0;
+        }
+    }
+}
 // LARECOMP_DT_SITES=1 (tests): in a battle, who reads Unity's frame time (the call's return address), how often, inside
 // a paced logic step or not, and the average value; a line per site every 10 s.
 extern int g_in_step;

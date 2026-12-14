@@ -1139,6 +1139,158 @@ SMRPG_PATCHES[CHEAT_TOUCH_STORE_SITE] = _cheat_touch_store
 SMRPG_PATCHES[CHEAT_TOUCH_START_SITE] = _ft.partial(_cheat_touch_start, target=CHEAT_TOUCH_START_TARGET)
 
 
+# ---------------------------------------------------------------- World Map above 60 FPS (issue #20)
+# Patch the integer frame counters in three world map coroutines to advance by real time.
+# Each patch replaces an `add wX, wX, #1` with a call to ov_worldmap_step (C helper)
+# which advances by whole 60 Hz steps elapsed (keeping the remainder). A 100 ms threshold
+# is only for detecting new/stale iterators. The fraction is added in the following scvtf
+# for smooth motion via ov_worldmap_frac.
+
+# WorldMap.<Move>d__62.MoveNext (0x70020a6dc0) - counter at iterator+0x28, register w8
+# Four increment sites in the walking loop
+WORLDMAP_MOVE_INC_SITES = {
+    0x70020a71b0: 'L_70020a7240',  # state 1 -> next basic block at 0x70020a7240
+    0x70020a7354: 'L_70020a73ec',  # state 2 -> next basic block at 0x70020a73ec
+    0x70020a73d0: 'L_70020a73ec',  # state 3 -> next basic block at 0x70020a73ec
+    0x70020a7598: 'L_70020a75a0',  # state 4 -> next basic block at 0x70020a75a0
+}
+
+# WorldMap.<MoveCamera>d__63.MoveNext (0x70020a77a0) - counter at iterator+0x10, register w9
+WORLDMAP_MOVECAMERA_INC_SITE = {
+    0x70020a7804: 'L_70020a78f8',  # next basic block at 0x70020a78f8
+}
+
+# WorldMap.<RedAnimWait>d__68.MoveNext (0x70020a79a0) - counter at iterator+0x10, register w8
+WORLDMAP_REDANIMWAIT_INC_SITE = {
+    0x70020a7ba4: 'L_70020a7ba0',  # same basic block
+}
+
+
+# Addresses where x19 has been advanced by `str xzr, [x19, #24]!` (#24 = 0x18),
+# so the original iterator address is x19 - 0x18. Normalize the key so one iterator
+# has one slot in the accumulator table.
+WORLDMAP_ADJUST_ITER_SITES = {0x70020a7354, 0x70020a7ba4}
+
+
+def _worldmap_counter_patch(gen, a, counter_offset, reg_name, next_label, adjust=None):
+    """Patch an integer counter increment: if option off, += 1 as before.
+    If option on, advance the int counter by the number of whole 60 Hz steps
+    since this coroutine's last call, using a per-iterator real-time accumulator
+    keyed by the iterator address (x19). The int counter then advances 60 times
+    per second of real time at any FPS. The fraction left in the accumulator is
+    used for smooth float conversion in the game's own scvtf that follows.
+    counter_offset: offset from iterator object (x19) to the int counter field.
+    reg_name: 'w8' or 'w9' - the register holding the counter.
+    next_label: the label to goto after the patch (the game's own next instruction).
+    adjust: the iterator is x19 - 0x18 here (None: by the 1.0.0 site, WORLDMAP_ADJUST_ITER_SITES; smrpg_patches
+    passes it for another game version, whose sites are elsewhere).
+    """
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    expected = 0x11000508 if reg_name == 'w8' else 0x11000529  # add w8/w9, w8/w9, #1
+    assert w == expected, f'worldmap counter patch at {a:#x}: expected {expected:#x}, got {w:#x}'
+
+    reg_num = 8 if reg_name == 'w8' else 9
+    # At two sites the preceding `str xzr, [x19, #24]!` has advanced x19 by 0x18,
+    # so the iterator address is x19 - 0x18. Subtract to normalize the key.
+    if adjust is None:
+        adjust = a in WORLDMAP_ADJUST_ITER_SITES
+    iter_expr = 'c->x[19] - 0x18' if adjust else 'c->x[19]'
+    return ('{ extern int settings_world_map_above_60(void); '
+            'extern uint32_t ov_worldmap_step(uint64_t); '
+            'if (!settings_world_map_above_60()) { '
+            'c->x[%d] = (uint32_t)((uint32_t)c->x[%d] + 1u); } else { '
+            'c->x[%d] = (uint32_t)((uint32_t)c->x[%d] + ov_worldmap_step(%s)); } }'
+            '  /* %#x: world map timed counter step (tools/game_overrides.c) */'
+            % (reg_num, reg_num, reg_num, reg_num, iter_expr, a))
+
+
+# Add the patches to SMRPG_PATCHES
+# The goto target is the instruction immediately following the add (a + 4),
+# so the game's own scvtf and position math still execute on the updated counter.
+for a, next_label in WORLDMAP_MOVE_INC_SITES.items():
+    SMRPG_PATCHES[a] = _ft.partial(_worldmap_counter_patch, counter_offset=0x28, reg_name='w8', next_label=a + 4)
+
+for a, next_label in WORLDMAP_MOVECAMERA_INC_SITE.items():
+    SMRPG_PATCHES[a] = _ft.partial(_worldmap_counter_patch, counter_offset=0x10, reg_name='w9', next_label=a + 4)
+
+# RedAnimWait: same pattern, counter at iterator+0x10, register w8
+for a, next_label in WORLDMAP_REDANIMWAIT_INC_SITE.items():
+    SMRPG_PATCHES[a] = _ft.partial(_worldmap_counter_patch, counter_offset=0x10, reg_name='w8', next_label=a + 4)
+
+# WorldMapAnim.<AnimKerokeroLake>d__11.MoveNext (0x70020a8c90): the Tadpole Pond animation waits by counting frames
+# too (cnt at iterator+0x48: up to 18, then up to 6, one per frame). Both adds follow `str xzr, [x19, #24]!`, so the
+# iterator is x19 - 0x18. (WorldMapAnim.Move adds FieldSystem's frame step, which is Unity's deltaTime x60 there, and
+# its other coroutines wait on animations: already real time.)
+WORLDMAP_KEROKERO_INC_SITES = (0x70020a9094, 0x70020a9198)
+WORLDMAP_ADJUST_ITER_SITES |= set(WORLDMAP_KEROKERO_INC_SITES)
+for a in WORLDMAP_KEROKERO_INC_SITES:
+    SMRPG_PATCHES[a] = _ft.partial(_worldmap_counter_patch, counter_offset=0x30, reg_name='w8', next_label=a + 4)
+
+# scvtf patches for smooth motion (point 4): add fraction to the float result.
+# The scvtf right after the walk counter (0x70020a71b4) and camera counter (0x70020a7808)
+# converts int counter to float. With option on, add the accumulator's fraction.
+def _worldmap_scvtf_patch(gen, a, counter_reg, frac_reg):
+    """Patch scvtf sN, wM to add fraction: sN = (float)wM + frac.
+    counter_reg: the integer register (e.g. 'w8', 'w9').
+    frac_reg: the float destination register (e.g. 's0', 's1').
+    """
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    # gen.py has already selected these patch sites; the instruction is scvtf.
+    rn = (w >> 5) & 31
+    rd = w & 31
+    # Generate code: emit the original scvtf, then if option on add fraction.
+    # Original instruction via _cheat_code, then option-on path reads the S register,
+    # adds ov_worldmap_frac(c->x[19]), writes back.
+    return ('{ extern int settings_world_map_above_60(void); '
+            'extern float ov_worldmap_frac(uint64_t); '
+            '%s '
+            'if (settings_world_map_above_60()) { '
+            'float f; memcpy(&f, &c->v[%d], 4); '
+            'f += ov_worldmap_frac(c->x[19]); '
+            'c->v[%d] = 0; memcpy(&c->v[%d], &f, 4); } }'
+            '  /* %#x: scvtf s%d, w%d (world map smooth fraction) */'
+            % (_cheat_code(gen, a), rd, rd, rd, a, rd, rn))
+
+# Walk counter scvtf at 0x70020a71b4 (after add at 0x70020a71b0)
+SMRPG_PATCHES[0x70020a71b4] = _ft.partial(_worldmap_scvtf_patch, counter_reg='w8', frac_reg='s0')
+# Camera counter scvtf at 0x70020a7808 (after add at 0x70020a7804)
+SMRPG_PATCHES[0x70020a7808] = _ft.partial(_worldmap_scvtf_patch, counter_reg='w9', frac_reg='s1')
+# 15-frame phase scvtf at 0x70020a737c (walk state 3: t = counter / 15.0, then min 1.0)
+# The counter is at iterator+0x28 (x19 is the iterator here), converted to float,
+# divided by 15.0 and clamped to [0, 1] to interpolate a value at +0x34 -> +0x38.
+# Adding the fraction here gives sub-frame smoothness for this interpolation too.
+# x19 is the iterator itself here (no "str xzr, [x19, #24]!" before it), so no key adjustment.
+SMRPG_PATCHES[0x70020a737c] = _ft.partial(_worldmap_scvtf_patch, counter_reg='w0', frac_reg='s0')
+
+
+# Timing logs (debug, LARECOMP_LOG_WORLDMAP=1): record walk/camera start and end.
+# At function entry x0 = iterator; state at +0x10 == 0 means the first call.
+def _worldmap_log_patch(gen, a, phase, event, check_state=False):
+    code = _cheat_code(gen, a)
+    # Timing only, by wall-clock ms read by the helper: no frame field, and no call into the game from here
+    # (a call would clobber the registers the coroutine still needs at this instruction). The helper below
+    # does nothing unless LARECOMP_LOG_WORLDMAP is set, so with it unset the patched sites run nothing extra.
+    if check_state:
+        pre = ('{ extern void ov_worldmap_log_timing(const char *, const char *, uint64_t); '
+               'extern uint64_t plat_now_ns(void); '
+               'if (LD32(c->x[0] + 0x10) == 0) ov_worldmap_log_timing("%s", "%s", plat_now_ns()); } '
+               % (phase, event))
+    else:
+        pre = ('{ extern void ov_worldmap_log_timing(const char *, const char *, uint64_t); '
+               'extern uint64_t plat_now_ns(void); '
+               'ov_worldmap_log_timing("%s", "%s", plat_now_ns()); } '
+               % (phase, event))
+    return pre + code + ('  /* %#x: world map timing log (%s %s) */' % (a, phase, event))
+
+
+# Walk: entry at 0x70020a6dc0, completion (return false) at 0x70020a7348
+SMRPG_PATCHES[0x70020a6dc0] = _ft.partial(_worldmap_log_patch, phase='walk', event='start', check_state=True)
+SMRPG_PATCHES[0x70020a7348] = _ft.partial(_worldmap_log_patch, phase='walk', event='end')
+# Camera: entry at 0x70020a77a0, completion (return false) at 0x70020a7914
+SMRPG_PATCHES[0x70020a77a0] = _ft.partial(_worldmap_log_patch, phase='camera', event='start', check_state=True)
+SMRPG_PATCHES[0x70020a7914] = _ft.partial(_worldmap_log_patch, phase='camera', event='end')
+
+
 def smrpg_patches(version):
     """SMRPG_PATCHES for that game version (gen.py): 1.0.0's as they are; for another one, each site and target where
     runtime/game_addresses/smrpg_<version>.h puts it (tools/smrpg_versions.py), a call's word the bl from the one to
@@ -1170,4 +1322,13 @@ def smrpg_patches(version):
     out[at(CHEAT_RING_SITE)] = _cheat_ring
     out[at(CHEAT_TOUCH_STORE_SITE)] = _cheat_touch_store
     out[at(CHEAT_TOUCH_START_SITE)] = functools.partial(_cheat_touch_start, target=at(CHEAT_TOUCH_START_TARGET))
+    # (#20) the world map's timed counters, the fraction added after their scvtf and the timing log: the same patch
+    # at this version's site (a counter's iterator is x19 - 0x18 where it is at the 1.0.0 site)
+    for a, p in SMRPG_PATCHES.items():
+        if isinstance(p, functools.partial) and p.func in (_worldmap_counter_patch, _worldmap_scvtf_patch,
+                                                           _worldmap_log_patch):
+            kw = dict(p.keywords)
+            if p.func is _worldmap_counter_patch:
+                kw.update(next_label=at(a) + 4, adjust=a in WORLDMAP_ADJUST_ITER_SITES)
+            out[at(a)] = functools.partial(p.func, **kw)
     return out

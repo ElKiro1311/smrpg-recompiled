@@ -17,9 +17,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "../hle.h"
 #include "../platform.h"
+#include "../settings.h"
 
 static volatile int mg_on;  // (what the vsync thread reads: that thread doesn't touch game memory)
 static uint64_t last_update_ns;
@@ -39,15 +41,18 @@ void rt_minigame_note(uint64_t inst, const char *cls) {
     static uint64_t last, start_ns;
     static int stale;
     uint64_t now = plat_now_ns();
+    // Exact IL2CPP class name: WorldMapScene is only the scene, not MiniGameMap.
+    int world_map = cls && strcmp(cls, "MiniGameMap") == 0;
+    int hold = enabled() && !(world_map && g_settings.world_map_above_60);
     if (inst != last) {
         if (inst)
             LOG("[minigame] %s starts%s\n", cls ? cls : "?",
-                enabled() ? ": the vsync at 60 Hz while it lasts" : " (LARECOMP_MINIGAME_60=0: at the FPS limit)");
+                hold ? ": the vsync at 60 Hz while it lasts" : " (at the FPS limit)");
         else
             LOG("[minigame] ends\n");
         last = inst, start_ns = now, stale = 0;
     }
-    int on = inst != 0 && enabled();
+    int on = inst != 0 && hold;
     if (on) {
         uint64_t since = last_update_ns > start_ns ? last_update_ns : start_ns;
         if (now - since > STALE) {
