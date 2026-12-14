@@ -1201,6 +1201,16 @@
  "Recompensas de combate"},
 {"In battle",
  "En combate"},
+{"Minigames",
+ "Minijuegos"},
+{"Easy Yoshi race",
+ "Carrera de Yoshi fácil"},
+{"In the Yoshi race on Yo'ster Isle, every beat of your Yoshi counts as a perfectly timed press, so it "
+ "runs at the top speed without your having to press to the beat. Boshi and the other racers are "
+ "unchanged.",
+ "En la carrera de Yoshi de la isla de Yo, cada tiempo de tu Yoshi cuenta como una pulsación perfecta, así "
+ "que corre a la máxima velocidad sin que tengas que pulsar al ritmo. Boshi y los demás corredores no "
+ "cambian."},
 {"Field",
  "En el mapa"},
 {"Battle EXP",

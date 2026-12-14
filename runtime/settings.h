@@ -132,6 +132,7 @@ typedef struct {
     bool cheat_elite;         // one enemy in every ordinary battle is an elite (the game's own "enhanced" enemy)
     bool cheat_lucky;         // the Lucky egg game after every ordinary battle won
     bool cheat_peek_panel;    // in battle, a panel with the HP and weaknesses of the enemies already Thought Peeked
+    bool cheat_yoshi_race;    // the Yoshi race on Yo'ster Isle: every beat of your Yoshi counts as a perfect press
     // difficulty (runtime/ui/difficulty.mm)
     float diff_damage;   // damage taken multiplier (1 = normal)
     float walk_speed;    // Link's walking speed multiplier (1 = normal; Gameplay tab, runtime/hle/qol.c)

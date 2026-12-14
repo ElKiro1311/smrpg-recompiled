@@ -15,6 +15,7 @@
 // Action commands: BattleActionCommand.is_force_sweetspot_by_hitori_renkei is the game's own "forced perfect" switch
 // (every command type reads it; the game's own forced misses still win).
 // No touch battles: see rt_cheat_touch_blocked.
+// Yoshi race: see rt_cheat_yoshi_note / rt_cheat_yoshi_act.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -302,3 +303,33 @@ int rt_peek_get(PeekRow *out, int max) {
 }
 
 RT_ON_RESET(peek_reset) { rt_peek_clear(); }  // (a restart: no stale panel)
+
+// The Yoshi race on Yo'ster Isle: YoshiController.set_manual_move (the Manager's setup, given the player's Yoshi and
+// its field character) remembers which controller is yours. Your Yoshi runs one act at a time (WORK, JOG, RUN, DASH:
+// its animation is the move): manual_move, every frame, first judges your press against the beat (act_judge reserves
+// the act it earned in _reserved_act, +0x4c, or nothing: NUM, 10) and, once the current act's animation has ended,
+// takes the reserved act - or, with nothing reserved, stops until you press again. With the cheat on, at that choice
+// (rt_cheat_yoshi_next) the reserved act is a DASH at least, the act a perfectly timed press earns, so Yoshi dashes
+// from beat to beat without a press; set_act(act), which starts an act at once, is forced to DASH the same way. Only
+// the racing acts are raised: a Yoshi Cookie you eat (COOKIE, 5, then the faster COOKIE_DASH) and the win or loss at
+// the end go through, and Boshi's controller (the automatic move, never set up for the manual one) is untouched.
+// The setting is read at each choice, so turning it off mid-race hands the race back at once.
+static uint64_t yoshi_mine;
+
+void rt_cheat_yoshi_note(uint64_t who) {  // (set_manual_move's x0: the player's YoshiController)
+    yoshi_mine = who;
+    if (g_settings.cheat_yoshi_race) LOG("[cheat] Yoshi race: your Yoshi at %llx runs at its top speed\n", (unsigned long long)who);
+}
+
+void rt_cheat_yoshi_act(Cpu *c) {  // (set_act's entry: x0 = the controller, x1 = the act it was about to take)
+    if (!g_settings.cheat_yoshi_race || c->x[0] != yoshi_mine) return;
+    int act = (int)c->x[1];
+    if (act < 0 || act > 3) return;  // (WORK, JOG, RUN, DASH only; JUMP/COOKIE/WIN/LOSE keep the player's aim)
+    c->x[1] = 3;                     // (DASH: the top speed a perfect player gets)
+}
+
+void rt_cheat_yoshi_next(uint64_t who) {  // (manual_move, the next act's choice: x19 = the controller)
+    if (!g_settings.cheat_yoshi_race || !who || who != yoshi_mine || (LD8(who + 0x10) & 1)) return;  // (+0x10: _is_goal)
+    uint32_t act = LD32(who + 0x4c);  // (_reserved_act)
+    if (act <= 2 || act == 10) ST32(who + 0x4c, 3);  // (WORK/JOG/RUN or nothing reserved: DASH)
+}

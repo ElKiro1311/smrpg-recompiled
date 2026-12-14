@@ -1058,6 +1058,14 @@ CHEAT_TOUCH_START_TARGET = 0x7001b32030
 CHEAT_ELITE_SITE = 0x7001cd8b10  # BattleManager.enhanced_normal_monster: mov w0, #0x14 (the 20 % of percent_judge)
 CHEAT_LUCKY_SITE = 0x7001e20ffc  # BattleManager.<ResultFlow>d__67.MoveNext, first state: ldrb w8, [x0, #0x9d]
                                  # (x0 = GlobalWork.get_inst(): _is_lucky_chance)
+# YoshiRace.YoshiController.set_manual_move / set_act (easy Yoshi race): the Manager gives the player's controller
+# the manual move (and the others the automatic one); set_act then takes the racing acts. Both are entry hooks.
+CHEAT_YOSHI_NOTE = 0x70018af860  # its first instruction: stp x29, x30, [sp, #-0x50]!
+CHEAT_YOSHI_ACT = 0x70018b2850   # ... set_act's: stp x29, x30, [sp, #-0x30]!
+# YoshiController.manual_move (the player's Yoshi, every frame): once the current act's animation has ended, it takes
+# the act act_judge reserved for the beat (_reserved_act, +0x4c; NUM, 10, when you pressed nothing) - or stops until
+# you press again. Hooked where it starts that choice: ldr w8, [x19, #0x50] (_cookie_dash_remain), x19 = the controller.
+CHEAT_YOSHI_NEXT = 0x70018b2c2c
 
 
 def _cheat_code(gen, a):
@@ -1125,6 +1133,21 @@ def _cheat_lucky(gen, a):
                          'always Lucky: _is_lucky_chance')
 
 
+def _cheat_yoshi_note(gen, a):
+    return _cheat_before(gen, a, 0xa9bb7bfd, 'extern void rt_cheat_yoshi_note(uint64_t); rt_cheat_yoshi_note(c->x[0]);',
+                         'easy Yoshi race: this controller is the player\'s')
+
+
+def _cheat_yoshi_act(gen, a):
+    return _cheat_before(gen, a, 0xa9bd7bfd, 'extern void rt_cheat_yoshi_act(Cpu *); rt_cheat_yoshi_act(c);',
+                         'easy Yoshi race: the player\'s racing acts are DASH')
+
+
+def _cheat_yoshi_next(gen, a):
+    return _cheat_before(gen, a, 0xb9405268, 'extern void rt_cheat_yoshi_next(uint64_t); rt_cheat_yoshi_next(c->x[19]);',
+                         'easy Yoshi race: the next act is a DASH at least')
+
+
 SMRPG_PATCHES = {a: _gate_call for a in SMRPG_GATE_CALLS}
 SMRPG_PATCHES[SMRPG_GATE_ENTRY] = _gate_entry
 SMRPG_PATCHES.update({a: _gate_flow for a in SMRPG_GATE_FLOWS})
@@ -1134,6 +1157,9 @@ SMRPG_PATCHES[CHEAT_SPEED_SITE] = _cheat_speed
 SMRPG_PATCHES[CHEAT_SPEED_ENTRY] = _ft.partial(_cheat_speed_enter, caller=CHEAT_SPEED_CALLER)
 SMRPG_PATCHES[CHEAT_ELITE_SITE] = _cheat_elite
 SMRPG_PATCHES[CHEAT_LUCKY_SITE] = _cheat_lucky
+SMRPG_PATCHES[CHEAT_YOSHI_NOTE] = _cheat_yoshi_note
+SMRPG_PATCHES[CHEAT_YOSHI_ACT] = _cheat_yoshi_act
+SMRPG_PATCHES[CHEAT_YOSHI_NEXT] = _cheat_yoshi_next
 SMRPG_PATCHES[CHEAT_RING_SITE] = _cheat_ring
 SMRPG_PATCHES[CHEAT_TOUCH_STORE_SITE] = _cheat_touch_store
 SMRPG_PATCHES[CHEAT_TOUCH_START_SITE] = _ft.partial(_cheat_touch_start, target=CHEAT_TOUCH_START_TARGET)
@@ -1319,6 +1345,9 @@ def smrpg_patches(version):
     out[at(CHEAT_SPEED_ENTRY)] = functools.partial(_cheat_speed_enter, caller=at(CHEAT_SPEED_CALLER))
     out[at(CHEAT_ELITE_SITE)] = _cheat_elite
     out[at(CHEAT_LUCKY_SITE)] = _cheat_lucky
+    out[at(CHEAT_YOSHI_NOTE)] = _cheat_yoshi_note
+    out[at(CHEAT_YOSHI_ACT)] = _cheat_yoshi_act
+    out[at(CHEAT_YOSHI_NEXT)] = _cheat_yoshi_next
     out[at(CHEAT_RING_SITE)] = _cheat_ring
     out[at(CHEAT_TOUCH_STORE_SITE)] = _cheat_touch_store
     out[at(CHEAT_TOUCH_START_SITE)] = functools.partial(_cheat_touch_start, target=at(CHEAT_TOUCH_START_TARGET))

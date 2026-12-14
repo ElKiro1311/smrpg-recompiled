@@ -406,6 +406,7 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "cheat_signal_ring")) g_settings.cheat_signal_ring = atoi(val) != 0;
         else if (!strcmp(key, "cheat_elite")) g_settings.cheat_elite = atoi(val) != 0;
         else if (!strcmp(key, "cheat_lucky")) g_settings.cheat_lucky = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_yoshi_race")) g_settings.cheat_yoshi_race = atoi(val) != 0;
         else if (!strcmp(key, "cheat_peek_panel")) g_settings.cheat_peek_panel = atoi(val) != 0;
         else if (!strcmp(key, "diff_damage")) g_settings.diff_damage = (float)atof(val);
         else if (!strcmp(key, "walk_speed")) g_settings.walk_speed = (float)atof(val);
@@ -522,8 +523,8 @@ void settings_save(void) {
             g_settings.cheat_action_perfect, g_settings.cheat_one_target);
     fprintf(f, "cheat_field_speed = %d\ncheat_no_touch = %d\ncheat_signal_ring = %d\n", g_settings.cheat_field_speed,
             g_settings.cheat_no_touch, g_settings.cheat_signal_ring);
-    fprintf(f, "cheat_elite = %d\ncheat_lucky = %d\ncheat_peek_panel = %d\n", g_settings.cheat_elite, g_settings.cheat_lucky,
-            g_settings.cheat_peek_panel);
+    fprintf(f, "cheat_elite = %d\ncheat_lucky = %d\ncheat_peek_panel = %d\ncheat_yoshi_race = %d\n", g_settings.cheat_elite, g_settings.cheat_lucky,
+            g_settings.cheat_peek_panel, g_settings.cheat_yoshi_race);
     fprintf(f, "diff_damage = %.2f\ndiff_ohko = %d\ndiff_hero = %d\n", g_settings.diff_damage, g_settings.diff_ohko,
             g_settings.diff_hero);
     fprintf(f, "walk_speed = %.2f\n", g_settings.walk_speed);

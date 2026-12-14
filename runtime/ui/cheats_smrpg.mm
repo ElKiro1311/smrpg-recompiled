@@ -62,6 +62,12 @@ extern "C" void cheats_smrpg_draw(float scale) {
     opt_toggle("Signal Ring always on", &g_settings.cheat_signal_ring, false,
                "The Signal Ring's effect is always on, on the maps that have hidden chests, without wearing the ring. "
                "It starts the next time a map loads.");
+
+    opt_section("Minigames");
+    opt_toggle("Easy Yoshi race", &g_settings.cheat_yoshi_race, false,
+               "In the Yoshi race on Yo'ster Isle, every beat of your Yoshi counts as a perfectly timed press, so it "
+               "runs at the top speed without your having to press to the beat. Boshi and the other racers are "
+               "unchanged.");
     opt_end();
 }
 
