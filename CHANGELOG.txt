@@ -11,6 +11,26 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.67.0-beta (2026-12-14) - Faster on CPUs without AVX2
+  1. Faster on CPUs without AVX2 (Intel Core up to the 3rd generation, Pentium and Celeron up to the 10th, older AMD; a
+     report on RecompLauncher came from a Core i5-3570 with a Radeon RX 550). For them the installer builds the game
+     code for x86-64-v2 or x86-64, where a fused multiply-add of floats has no instruction: each of the game's FRECPS,
+     FRSQRTS and FMLA (about 6,500 places) became a call to Windows' fmaf per lane, which on a CPU without FMA computes
+     it in software, 22 times the FMA instruction (55.8 against 2.5 ns per 4 lanes, measured). runtime/simd_fp.h now
+     computes them in double precision there, at 4.5 ns: the product of two floats is exact in a double and the sum
+     rounds once before the result rounds to float. That gives the same bits in all but 2 of 80 million random lanes,
+     and always in FRECPS/FRSQRTS's Newton steps (2 - a*b and 3 - a*b with a*b near 1 are exact in a double). The slow
+     path (rounding modes other than the nearest, flush-to-zero) keeps the exact fmaf, and so do doubles. Measured in
+     the game on our test PC (Ryzen 7 9800X3D) held to 4 cores without SMT, with the same save in the Mushroom Kingdom,
+     200-205 s each, FPS limit 240, two runs of each build and Windows' math made to run without FMA for the x86-64-v2
+     ones (LARECOMP_CRT_FMA3=0): the x86-64-v2 build went from 57 and 60 FPS (37.6 and 36.5 ms of CPU per frame, all
+     threads together) to 123 and 111 FPS (14.9 and 15.1 ms), the same as the x86-64-v3 build (97, 136 and 137 FPS; 14.0
+     to 15.6 ms). The log says the level: "[gamelib] ... built for x86-64-v2: this CPU has no AVX2/FMA".
+  2. Updating from 0.66.0-beta builds nothing again on a CPU with AVX2, on Windows or Linux: its game code is byte for
+     byte 0.66.0's (the same preprocessed C), so the library keeps 0.66.0's id (GAMELIB_SAME). On a CPU without AVX2 the
+     installer and RecompLauncher's setup build it again once (" fma-in-double" in the builder's base.txt).
+  3. For tests: LARECOMP_CRT_FMA3=0 makes Windows' math run without FMA, as on those CPUs (docs/debug-hooks.md).
+
 0.66.0-beta (2026-12-14) - An easy Yoshi race
   1. New (issue #21): Cheats > Minigames > "Easy Yoshi race" (off by default; cheat_yoshi_race in larecomp.ini). In the
      Yoshi race on Yo'ster Isle your Yoshi runs one act at a time (walk, jog, run, dash: its animation is the move).
