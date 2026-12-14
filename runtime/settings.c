@@ -225,24 +225,29 @@ void settings_note_gpu(const char *name, uint64_t vram) {
     LOG("[settings] video memory: %llu MB%s\n", (unsigned long long)(vram >> 20), e && *e ? " (LARECOMP_VRAM_MB)" : "");
 }
 
-// (SMRPG) "Modest PC": 720p inside (the GPU's own upscaling to the window), SMAA (it costs next to nothing and the
-// upscaling needs its smooth edges), no supersampling or extra sharpness, 4x anisotropic filtering, the game's own
-// shadows and texture detail, no HD textures, no frame generation, 60 FPS at most and no battles or world map above 60.
-// The display mode and resolution, V-sync, widescreen, HDR and shader compilation stay as they are.
-void settings_apply_modest(void) {
+// (SMRPG) "Modest PC": 720p inside (the default upscaling to the window: AMD FSR 1, bilinear on an integrated GPU),
+// SMAA (it costs next to nothing and the upscaling needs its smooth edges), no supersampling or extra sharpness, 4x
+// anisotropic filtering, the game's own shadows and texture detail, no HD textures, no frame generation, 60 FPS at most
+// and no battles or world map above 60. Nothing gets heavier: a lower internal resolution or Dynamic (res_light),
+// bilinear upscaling, anti-aliasing off and the game's own or 2x filtering stay. The display mode, V-sync, widescreen,
+// HDR and shader compilation stay as they are.
+void settings_apply_modest(bool res_light) {
     Settings *s = &g_settings;
-    s->res_mode = RES_H720, s->res_auto = false, s->upscaler = g_default_upscaler, s->upscaler_auto = true;
-    s->antialias = AA_SMAA, s->supersample = 1, s->sharpness = 0, s->aniso = 4, s->shadows = 0, s->tex_detail = 0;
+    if (!res_light) s->res_mode = RES_H720, s->res_auto = false;
+    if (s->upscaler != UPSCALE_BILINEAR) s->upscaler = g_default_upscaler, s->upscaler_auto = true;
+    if (s->antialias != AA_OFF) s->antialias = AA_SMAA;
+    if (s->aniso > 4) s->aniso = 4;
+    s->supersample = 1, s->sharpness = 0, s->shadows = 0, s->tex_detail = 0;
     s->tex_pack = false, s->framegen = false, s->lsfg = 0;
     if (s->fps_limit > 60) s->fps_limit = 60;
     s->battles_above_60 = false, s->world_map_above_60 = false;
 }
-bool settings_is_modest(void) {
+bool settings_is_modest(bool res_light) {
     const Settings *s = &g_settings;
-    return s->res_mode == RES_H720 && (s->upscaler == g_default_upscaler || s->upscaler == UPSCALE_BILINEAR) &&
-           s->antialias == AA_SMAA && s->supersample <= 1 && s->sharpness == 0 && s->aniso <= 4 && s->shadows == 0 &&
-           s->tex_detail == 0 && !s->tex_pack && !s->framegen && s->lsfg < 2 && s->fps_limit <= 60 &&
-           !s->battles_above_60 && !s->world_map_above_60;
+    return res_light && (s->upscaler == g_default_upscaler || s->upscaler == UPSCALE_BILINEAR) &&
+           (s->antialias == AA_OFF || s->antialias == AA_SMAA) && s->supersample <= 1 && s->sharpness == 0 &&
+           s->aniso <= 4 && s->shadows == 0 && s->tex_detail == 0 && !s->tex_pack && !s->framegen && s->lsfg < 2 &&
+           s->fps_limit <= 60 && !s->battles_above_60 && !s->world_map_above_60;
 }
 
 // (SMRPG) The defaults (the initializer above, before reading larecomp.ini: the menu's "Reset") and the values of this

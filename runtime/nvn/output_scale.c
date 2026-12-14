@@ -417,6 +417,10 @@ static void dyn_update(double now, double game_ms, double win_ms, double lines) 
 }
 
 double output_scale_dynamic_factor(void) { return g_dyn; }
+// (SMRPG) the lines of the game's 1080 that the internal resolution gives on this window, before Dynamic's steps,
+// supersampling and AMD FSR's lower input (0 before the first frame): the menu's "Modest PC" (menu.mm)
+static double g_mode_h;
+double output_scale_mode_lines(void) { return g_mode_h * 1080; }
 double output_scale_dynamic_hold_fps(void) { return g_hold_dt > 0 ? 1000 / g_hold_dt : 0; }
 
 void output_scale_log(unsigned long long frame, double dw, double dh, const OutScale *o) {
@@ -473,6 +477,7 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
         else if (mode == RES_Q67) h *= 2.0 / 3.0;
         else if (mode == RES_Q85) h *= 0.85;
     }
+    g_mode_h = h;
     // (SMRPG) supersampling x2..x16: sqrt(N) times as many lines (and columns); exec.c post_process scales it down to
     // the window with a box filter. The size limit below clamps it if it doesn't fit.
     if (forced <= 0 && g_settings.supersample > 1) h *= sqrt((double)g_settings.supersample);

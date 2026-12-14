@@ -13,24 +13,29 @@ Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 2
 
 0.68.0-beta (2026-12-14) - Settings for a modest PC
   1. Video > Image has a new first row, "Modest PC" ("Equipo modesto" in Spanish): pressed twice (the first press asks
-     for confirmation), it sets at once the settings that cost the GPU and video memory the most: internal resolution
-     720p with the GPU's own upscaling (AMD FSR 1; bilinear on an integrated GPU), SMAA, 4x anisotropic filtering, the
+     for confirmation), it lowers at once the settings that cost the GPU and video memory the most: internal resolution
+     720p with the default upscaling (AMD FSR 1; bilinear on an integrated GPU), SMAA, 4x anisotropic filtering, the
      game's own shadows (2048) and texture detail, no supersampling, extra sharpness, HD textures or frame generation,
-     60 FPS at most and battles and the world map at 60 (settings_apply_modest). The display mode and resolution,
-     V-sync, widescreen, HDR and shader compilation stay as they are; "Undo" goes back and "Reset" restores the
-     defaults. The row says "In use" when the settings are already that light or lighter, and its description shows the
-     GPU it found and its video memory, and what the change would save there, from the meter (the GPU's time in
-     proportion to the pixels, the render targets, the shadow map and the HD textures). Measured on our test PC
-     (RX 9070 XT) at 1920x1080 in the same place (the meter, the last 20 s of a 110 s run each): 1.22 ms of GPU per
-     frame with the defaults (1.00 times 1080p's pixels) and 0.86 ms with Modest PC (0.44); the render targets took 79
-     MB and 34 MB of video memory.
+     60 FPS at most and battles and the world map at 60 (settings_apply_modest). Nothing gets heavier: an internal
+     resolution of 720 lines or fewer on that window, or Dynamic, bilinear upscaling, anti-aliasing off and the game's
+     own or 2x filtering stay as they are, and so do the display mode, V-sync, widescreen, HDR and shader compilation;
+     "Undo" goes back and "Reset" restores the defaults. The row says "In use" when the settings are already that light
+     or lighter, and its description shows the GPU it found and its video memory, and what the change would save there,
+     from the meter (the GPU's time in proportion to the pixels, at the shape of the game's screen, the render targets,
+     the shadow map and the HD textures). Measured on our test PC (RX 9070 XT) at 1920x1080 in the same place (the
+     meter, the last 20 s of a 110 s run each): 1.22 ms of GPU per frame with the defaults (1.00 times 1080p's pixels)
+     and 0.86 ms with Modest PC (0.44); the render targets took 79 MB and 34 MB of video memory.
   2. On a graphics card with 4 GB of video memory or less (its largest device-local memory heap, read when the renderer
      starts: settings_note_gpu), or an integrated one, the game asks once, four seconds in, whether to use them: the
      menu opens with "Settings for a modest PC", the card's name and memory, and "Use lighter settings" or "Keep the
-     current ones" (Enter or A picks the one with the gold ring, the first by default; B or Esc keeps them). The answer
-     is kept in larecomp.ini (modest_asked) and the question is not asked again; it is not asked when the settings are
-     already that light, in test runs, or where the video memory is unknown (macOS). Players updating from an earlier
-     version get it once too: a report on RecompLauncher came from a Radeon RX 550.
+     current ones" (Enter or A picks the one with the gold ring, the first by default; B or Esc keeps them). For its
+     first second, and for a second after each key pressed in it then, it takes no answer and its buttons are dim:
+     pressing A or Enter through the game's screens doesn't answer it unread. The answer is kept in larecomp.ini
+     (modest_asked) and the question is not asked again; closing the menu over it keeps the settings too, and applying
+     "Modest PC" in the menu counts as an answer. It is not asked when the settings are already that light (checked
+     again when it is due), in test runs, or where the video memory is unknown (macOS), and it waits while the update
+     notice is up. Players updating from an earlier version get it once too: a report on RecompLauncher came from a
+     Radeon RX 550.
   3. The Anti-aliasing row showed SMAA, its default, as changed (brighter): its default there is now SMAA too.
   4. Test hooks: LARECOMP_VRAM_MB=<n> (that much video memory) and LARECOMP_MODEST_PROMPT=1 / 0 (ask anyway / never):
      docs/debug-hooks.md.

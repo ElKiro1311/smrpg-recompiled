@@ -290,6 +290,11 @@ extern "C" bool update_notice_wants_menu(void) {
     int expected = U_FOUND;
     return g_state.compare_exchange_strong(expected, U_SHOWN);
 }
+// Whether its window is up, or comes back when the menu opens (closed over it): the modest PC question waits (menu.mm)
+extern "C" bool update_notice_up(void) {
+    int s = g_state.load();
+    return s == U_SHOWN || s == U_DOWNLOADING || s == U_STARTED || s == U_FAILED;
+}
 
 // Draws the notice while it is up (inside the menu's frame); true the frame it is done: the menu closes again
 extern "C" bool update_notice_draw(float scale) {

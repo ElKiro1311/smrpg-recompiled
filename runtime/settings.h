@@ -189,10 +189,11 @@ void settings_note_gpu(const char *name, uint64_t vram);
 extern char g_gpu_name[256];
 extern uint64_t g_gpu_vram;
 // (SMRPG) "Modest PC" (the Video tab, and the question asked once on a GPU with 4 GB of video memory or less or an
-// integrated one: runtime/ui/menu.mm): the Video settings that cost the GPU and video memory set low at once.
-// settings_is_modest: they are all at those values (or lighter) now.
-void settings_apply_modest(void);
-bool settings_is_modest(void);
+// integrated one: runtime/ui/menu.mm): the Video settings that cost the GPU and video memory lowered at once, and what
+// is already lighter left as it is. res_light: the internal resolution is that light already (it depends on the window:
+// menu.mm's modest_res_light), and it stays. settings_is_modest: they are all at those values (or lighter) now.
+void settings_apply_modest(bool res_light);
+bool settings_is_modest(bool res_light);
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
 const char *settings_language(void);
 // That code's name for the menu ("Spanish")

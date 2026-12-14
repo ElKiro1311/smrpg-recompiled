@@ -569,6 +569,7 @@ static void drain_events(ImGuiIO &io) {
 extern "C" void renderer_get_scale(float *sx, float *sy);
 extern "C" int input_pad_family(void);  // runtime/hle/input.c
 extern "C" double output_scale_dynamic_factor(void);
+extern "C" double output_scale_mode_lines(void);  // (SMRPG: Modest PC, modest_res_light)
 
 extern "C" bool g_game_las;  // runtime/game_addresses.c (false en SMRPG)
 extern "C" int g_guest_w, g_guest_h;  // runtime/nvn/output_scale.c: the game's screen (1920x1080 or wider)
@@ -618,6 +619,17 @@ static const char *vram_text(void) {
     if (g < 1) snprintf(b, sizeof b, "%s MB", num(g_gpu_vram / 1048576.0, 0));
     else snprintf(b, sizeof b, "%s GB", num(g, g == floor(g) ? 0 : 1));
     return b;
+}
+// (SMRPG) Whether the internal resolution is as light as "Modest PC"'s 720p already, so it keeps it: at most 720 of
+// the game's 1080 lines on this window (output_scale.c: before supersampling and AMD FSR's lower input, which it turns
+// off), or Dynamic, which lowers it by itself. Before the first frame Match display and the percentages count as not.
+static bool modest_res_light(void) {
+    int m = g_settings.res_mode;
+    if (m == RES_DYNAMIC) return true;
+    if (res_mode_height(m)) return res_mode_height(m) <= 720;
+    if (m >= 1 && m <= 8) return m == 1 && g_gpu_integrated;  // (1x is 720 lines on an integrated GPU)
+    double lines = output_scale_mode_lines();  // (Match display and the percentages: those of this window)
+    return lines > 0 && lines <= 720.5;
 }
 struct Impact {
     signed char lv[PM_N] = {0, 0, 0, 0, 0};
@@ -883,12 +895,18 @@ static void impact_for(int which, Impact &im) {
     case IM_MODEST: {  // (SMRPG) what "Modest PC" would save, from what is measured now: the GPU's time in proportion
                        // to the pixels (as IM_RES) and the render targets, plus the shadow map, HD textures, AMD FSR and
                        // frame generation it turns off (their own costs: their rows)
-        if (settings_is_modest()) {
+        bool rl = modest_res_light();
+        if (settings_is_modest(rl)) {
             im.add("In use: nothing more to save.");
             break;
         }
-        double a = g_guest_h > 0 ? (double)g_guest_w / g_guest_h : 16.0 / 9;
-        double Pm = 1280.0 * 720.0 * (a / (16.0 / 9)) / (1920.0 * 1080.0), fr = P > Pm ? (P - Pm) / P : 0;
+        // the pixels it would draw, in 1080p's: 720 of the 1080 lines of the game's screen in the shape drawn now
+        // (perf_meter.c's px), or the resolution it keeps, without supersampling
+        float sx = 1, sy = 1;
+        renderer_get_scale(&sx, &sy);
+        double h7 = 720.0 / 1080, ss = g_settings.supersample > 1 ? g_settings.supersample : 1;
+        double Pm = rl ? P / ss : (double)g_guest_w * g_guest_h * h7 * h7 * (sy > 0 ? sx / sy : 1) / (1920.0 * 1080.0);
+        double fr = P > Pm ? (P - Pm) / P : 0;
         double ms = n->gpu_ms * fr, vb = n->vram_targets * fr;
         if (g_settings.shadows > 2048) vb += ((double)g_settings.shadows * g_settings.shadows - 2048.0 * 2048.0) * 4;
         if (g_settings.tex_pack) vb += (double)n->vram_hd;
@@ -896,9 +914,16 @@ static void impact_for(int which, Impact &im) {
         if (g_settings.framegen) vb += (double)n->vram_fg;
         if (ms >= 0.05) im.set(PM_GPU, "-%s ms", num(ms, 1));
         if (vb >= 1048576) im.set(PM_VRAM, "-%s", mem(vb));
-        im.add("GPU: from %s to %s times the pixels of 1080p: about %s ms less per frame (measured now: %s ms), "
-               "plus what the effects it turns off cost (see their rows).", num(P, 2), num(Pm, 2), num(ms, 1),
-               num(n->gpu_ms, 1));
+        if (fr > 0)
+            im.add("GPU: from %s to %s times the pixels of 1080p: about %s ms less per frame (measured now: %s ms), "
+                   "plus what the effects it turns off cost (see their rows).", num(P, 2), num(Pm, 2), num(ms, 1),
+                   num(n->gpu_ms, 1));
+        else if (rl)
+            im.add("GPU: the internal resolution stays as it is (it is that light already); the effects it turns off "
+                   "cost what their rows say.");
+        else  // (AMD FSR drawing fewer pixels and enlarging them: SMAA draws them all)
+            im.add("GPU: from %s to %s times the pixels of 1080p, without what the effects it turns off cost (see "
+                   "their rows).", num(P, 2), num(Pm, 2));
         im.add("Video memory: about %s less (render targets, shadow map, HD textures).", mem(vb));
         break;
     }
@@ -1228,14 +1253,15 @@ static void tab_display_smrpg(void) {
         static int ask;
         if (ask && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
             ask = 0;
-        bool on = settings_is_modest();
-        char d[1400];  // (the description, the GPU's name - up to 256 - and its memory)
+        bool rl = modest_res_light(), on = settings_is_modest(rl);
+        char d[1700];  // (the description, the GPU's name - up to 256 - and its memory)
         int k = snprintf(d, sizeof d, "%s", tr("Lighter settings for a modest PC (a graphics card with 4 GB of video memory "
-                         "or less, or an integrated one): internal resolution 720p with your GPU's upscaling, SMAA, 4x "
+                         "or less, or an integrated one): internal resolution 720p with the default upscaling, SMAA, 4x "
                          "anisotropic filtering, the game's own shadows and texture detail, no supersampling, extra "
                          "sharpness, HD textures or frame generation, and 60 FPS at most, with battles and the world map "
-                         "at 60. The display mode, V-sync, widescreen and HDR do not change. Asks for confirmation: press "
-                         "again. \"Undo\" goes back."));
+                         "at 60. What is already lighter stays as it is (a lower or Dynamic internal resolution, "
+                         "Bilinear, anti-aliasing off, less filtering), and the display mode, V-sync, widescreen and HDR "
+                         "do not change. Asks for confirmation: press again. \"Undo\" goes back."));
         if (g_gpu_name[0] && k > 0 && k < (int)sizeof d)
             snprintf(d + k, sizeof d - k, tr("\n\nThis PC: %s, %s of video memory%s."), g_gpu_name, vram_text(),
                      g_gpu_integrated ? tr(" (integrated)") : "");
@@ -1246,8 +1272,9 @@ static void tab_display_smrpg(void) {
             else if (!ask) ask = 1;
             else {
                 ask = 0;
-                settings_apply_modest();
-                LOG("[menu] Modest PC settings applied\n");
+                settings_apply_modest(rl);
+                g_settings.modest_asked = true;  // (applied here: the one-time question is not needed)
+                LOG("[menu] Modest PC settings applied%s\n", rl ? " (the internal resolution kept)" : "");
             }
         }
     }
@@ -2043,48 +2070,89 @@ void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, v
 }
 
 // (SMRPG) "Settings for a modest PC?", asked once (settings.modest_asked) on a graphics card with 4 GB of video memory or
-// less, or an integrated one (settings_note_gpu), when its settings are not that light already: a few seconds into the
-// game the menu opens with the question, as it does for the update notice (one after the other when both are due).
-// Yes applies "Modest PC" (settings_apply_modest); either answer is saved. Not in test runs (LARECOMP_NO_LAUNCHER,
-// LARECOMP_INPUT) or Link's Awakening, nor where the GPU's memory is unknown (macOS). LARECOMP_MODEST_PROMPT=1 (test):
-// asked anyway (with LARECOMP_VRAM_MB, as on another card), =0: never.
+// less (what vram_text shows as 4 GB: under 4.25) or an integrated one (settings_note_gpu), when its settings are not
+// that light already: a few seconds into the game the menu opens with the question, as it does for the update notice
+// (one after the other when both are due: it waits while the notice is up). Yes applies "Modest PC"
+// (settings_apply_modest). The answer is saved, and so is closing the menu over the question (as "Keep the current
+// ones"); applying "Modest PC" in the menu counts as one. Not in test runs (LARECOMP_NO_LAUNCHER, LARECOMP_INPUT) or
+// Link's Awakening, nor where the GPU's memory is unknown (macOS). LARECOMP_MODEST_PROMPT=1 (test): asked anyway (with
+// LARECOMP_VRAM_MB, as on another card), =0: never.
+extern "C" bool update_notice_up(void);  // (runtime/ui/update_notice.mm)
 enum { MP_UNDECIDED, MP_WAITING, MP_SHOWN, MP_DONE };
 static int g_modest_state;  // (render thread)
+static bool g_modest_forced;  // (LARECOMP_MODEST_PROMPT=1)
 static uint64_t g_modest_due;  // (SDL_GetTicks: when it may open)
+static int g_modest_frames, g_modest_drawn;  // the menu's frames since it opened for it; the frames it was drawn in
+static void modest_prompt_answer(bool yes, const char *how) {
+    if (yes) settings_apply_modest(modest_res_light());
+    g_settings.modest_asked = true;
+    settings_save();
+    LOG("[menu] modest PC question answered: %s\n", how);
+    g_modest_state = MP_DONE;
+}
 static bool modest_prompt_wants_menu(void) {
     if (g_modest_state == MP_UNDECIDED) {
         const char *f = getenv("LARECOMP_MODEST_PROMPT"), *nl = getenv("LARECOMP_NO_LAUNCHER");
         bool test = (nl && *nl && strcmp(nl, "0")) || getenv("LARECOMP_INPUT");
-        bool small = g_gpu_integrated || (g_gpu_vram && g_gpu_vram <= (4608ull << 20));
-        bool ask = f && *f ? atoi(f) != 0 : !test && !g_game_las && !g_settings.modest_asked && small && !settings_is_modest();
+        bool small = g_gpu_integrated || (g_gpu_vram && g_gpu_vram < (4352ull << 20));
+        g_modest_forced = f && *f && atoi(f) != 0;
+        bool ask = f && *f ? g_modest_forced : !test && !g_game_las && !g_settings.modest_asked && small;
 #ifdef __ANDROID__
         ask = false;
 #endif
         g_modest_state = ask ? MP_WAITING : MP_DONE;
         g_modest_due = SDL_GetTicks() + 4000;
         if (ask || small)
-            LOG("[menu] modest PC question: %s (%s, %s%s)\n", ask ? "will be asked" : g_settings.modest_asked ? "answered "
+            LOG("[menu] modest PC question: %s (%s, %s%s)\n", ask ? "due in 4 s" : g_settings.modest_asked ? "answered "
                 "before" : "not needed", g_gpu_name, vram_text(), g_gpu_integrated ? ", integrated" : "");
     }
-    if (g_modest_state != MP_WAITING || SDL_GetTicks() < g_modest_due) return false;
-    g_modest_state = MP_SHOWN;
+    if (g_modest_state != MP_WAITING || SDL_GetTicks() < g_modest_due || update_notice_up()) return false;
+    // (the player can have changed the settings in the menu since: "Modest PC", or as light by hand)
+    if (!g_modest_forced && (g_settings.modest_asked || settings_is_modest(modest_res_light()))) {
+        LOG("[menu] modest PC question: not needed any more (%s)\n", g_settings.modest_asked ? "Modest PC applied in "
+            "the menu" : "the settings are that light already");
+        g_modest_state = MP_DONE;
+        return false;
+    }
+    g_modest_state = MP_SHOWN, g_modest_frames = 0, g_modest_drawn = 0;
     LOG("[menu] modest PC question shown\n");
     return true;
 }
+// The menu was closed while the question was up (F1, the Guide button): seen, as "Keep the current ones"; not seen
+// yet (closed in its first frames, or while the update notice was over it), it comes back a few seconds later
+static void modest_prompt_closed(void) {
+    if (g_modest_state != MP_SHOWN) return;
+    if (g_modest_drawn > 1) modest_prompt_answer(false, "the menu was closed over it, current settings kept");
+    else g_modest_state = MP_WAITING, g_modest_due = SDL_GetTicks() + 4000;
+}
 // Draws the question while it is up (inside the menu's frame); true the frame it is answered: the menu closes again
 static bool modest_prompt_draw(float scale) {
-    if (g_modest_state != MP_SHOWN) return false;
-    // (the menu's first frames put its cursor on a tab, g_focus_tab - over the window's: it opens after them)
-    static int frames;
-    if (++frames < 8) return false;
     const char *id = "##modest";
+    // (the menu's first frames put its cursor on a tab, g_focus_tab - over the window's: it opens after them; and not
+    // under the update notice)
+    if (g_modest_state != MP_SHOWN || ++g_modest_frames < 8 || update_notice_up()) {
+        g_modest_drawn = 0;
+        // left open by a menu closed over it: closed here (an open modal blocks the menu even when it isn't drawn)
+        if (g_modest_state != MP_SHOWN && ImGui::IsPopupOpen(id)) ImGui::ClosePopupToLevel(GImGui->BeginPopupStack.Size, true);
+        return false;
+    }
     if (!ImGui::IsPopupOpen(id)) ImGui::OpenPopup(id);
     ImGuiIO &io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(fminf(io.DisplaySize.x * 0.9f, 760 * scale), 0), ImGuiCond_Always);
     bool done = false;
     if (ImGui::BeginPopupModal(id, NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+        g_modest_drawn++;
+        // A second before it takes an answer, and a key pressed in it starts the second again: someone pressing A or
+        // Enter through the game's screens doesn't answer it unread (its buttons are dim meanwhile)
+        static uint64_t ready_at;
+        uint64_t now = SDL_GetTicks();
+        bool press = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
+                     ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
         bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (g_modest_drawn == 1) ready_at = now + 1000;
+        if (now < ready_at && (press || back)) ready_at = now + 1000;
+        bool ready = now >= ready_at;
         ImGui::PushTextWrapPos(0);
         ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1), "%s", tr("Settings for a modest PC"));
         ImGui::Spacing();
@@ -2092,7 +2160,8 @@ static bool modest_prompt_draw(float scale) {
         else ImGui::Text(tr("Your graphics card (%s) has %s of video memory."), g_gpu_name, vram_text());
         ImGui::Spacing();
         ImGui::TextUnformatted(tr("The game can use lighter settings so it runs more smoothly: internal resolution 720p, "
-                                  "the game's own shadows, 4x anisotropic filtering and no extra effects."));
+                                  "the game's own shadows, 4x anisotropic filtering, no extra effects and 60 FPS at "
+                                  "most. What is already lighter stays as it is."));
         ImGui::Spacing();
         ImGui::TextDisabled("%s", tr("You can change them any time in this menu's Video tab: \"Modest PC\" applies them "
                                      "again and \"Reset\" puts the defaults back."));
@@ -2105,24 +2174,21 @@ static bool modest_prompt_draw(float scale) {
             ImGui::GetWindowDrawList()->AddRect(ImVec2(a.x - m, a.y - m), ImVec2(b.x + m, b.y + m),
                                                 IM_COL32(236, 194, 84, 255), 6 * scale, 0, 2 * scale);
         };
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ready ? 1.0f : 0.4f);
         bool yes = ImGui::Button(tr("Use lighter settings"));
-        if (ImGui::IsWindowAppearing()) ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+        if (g_modest_drawn == 1) ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
         ring();
         ImGui::SameLine(0, 14 * scale);
         bool no = ImGui::Button(tr("Keep the current ones")) || back;
         bool no_focus = ImGui::IsItemFocused();
         ring();
+        ImGui::PopStyleVar();
         // Enter / A: the button with the cursor (ImGui's own activation didn't reach a popup that opened by itself)
-        if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
-            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))
-            (no_focus ? no : yes) = true;
+        if (press) (no_focus ? no : yes) = true;
+        if (!ready) yes = no = false;
         ImGui::PopTextWrapPos();
         if (yes || no) {
-            if (yes) settings_apply_modest();
-            g_settings.modest_asked = true;
-            settings_save();
-            LOG("[menu] modest PC question answered: %s\n", yes ? "lighter settings applied" : "current settings kept");
-            g_modest_state = MP_DONE;
+            modest_prompt_answer(yes, yes ? "lighter settings applied" : "current settings kept");
             ImGui::CloseCurrentPopup();
             done = true;
         }
@@ -2145,6 +2211,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     const double tw = target_w, th = target_h;
 #endif
     // (SMRPG: a newer release, its notice; then the modest PC question)
+    if (!g_open.load()) modest_prompt_closed();
     if (!g_open.load() && (update_notice_wants_menu() || modest_prompt_wants_menu())) set_open(true);
     bool open = g_open.load();
     // (SMRPG: these layers are Link's Awakening's - its inventory, tracker, dungeon map, run timer, pickup cards - and
