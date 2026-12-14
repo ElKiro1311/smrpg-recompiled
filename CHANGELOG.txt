@@ -11,6 +11,21 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.66.0-beta (2026-12-14) - An easy Yoshi race
+  1. New (issue #21): Cheats > Minigames > "Easy Yoshi race" (off by default; cheat_yoshi_race in larecomp.ini). In the
+     Yoshi race on Yo'ster Isle your Yoshi runs one act at a time (walk, jog, run, dash: its animation is the move).
+     Every frame YoshiController.manual_move judges your press against the beat and, once the current act's animation
+     has ended, takes the act that press earned, or stops when you pressed nothing. With the option on, that choice
+     takes a dash at least, the act a perfectly timed press earns (main 0x70018b2c2c), and set_act raises the racing
+     acts to a dash the same way, so your Yoshi dashes from beat to beat without a press. Only your Yoshi changes
+     (set_manual_move tells its controller apart from Boshi's); a Yoshi Cookie, the win and the loss go through as
+     before, and turning the option off during a race gives the race back at once. A first version that only raised
+     set_act still lost, because the race picks its acts in manual_move. Checked in the game (version 1.0.0) with the
+     same inputs and no press during the race, from a test build that warps to Yo'ster Isle (the warp is not in the
+     release): with the option on, your Yoshi reached the goal well ahead of Boshi and the game said "Yoshi came in
+     first!"; with it off, Yoshi lost. Version 1.0.1 gets the same patches at its own addresses (its address table has
+     the three). The Spanish texts are in lang_es.inc.
+
 0.65.0-beta (2026-12-14) - The world map above 60 FPS, Super Jump with "Action commands always perfect", a V-sync option
   1. New (issue #20): Menu > Video > Display > "World map above 60 FPS" (experimental, off by default;
      world_map_above_60 in larecomp.ini). Until now the world map ran at 60 FPS whatever the FPS limit, like every
