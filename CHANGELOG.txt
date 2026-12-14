@@ -11,6 +11,48 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.65.0-beta (2026-12-14) - The world map above 60 FPS, Super Jump with "Action commands always perfect", a V-sync option
+  1. New (issue #20): Menu > Video > Display > "World map above 60 FPS" (experimental, off by default;
+     world_map_above_60 in larecomp.ini). Until now the world map ran at 60 FPS whatever the FPS limit, like every
+     minigame, because its coroutines count frames. With the option on it runs at the FPS limit: the frame counters of
+     Mario's walk (WorldMap.Move, 4 places), the camera's move (MoveCamera), the red marker animation (RedAnimWait) and
+     the Tadpole Pond animation (WorldMapAnim.AnimKerokeroLake, 2 places) advance by the whole 60 Hz steps that have
+     really passed, and the walk and the camera also add the part of a step already passed, so they move smoothly and
+     take the same time as at 60. The other minigames still run at 60. Checked in the game with the same three walks and
+     camera move in 8 runs (times from the start to the end of each move): at 180 FPS (6 runs) walk 1 took 590-600 ms,
+     walk 2 557-561 ms, walk 3 909-1034 ms and the camera 491-624 ms; at 60 FPS with the option on 616, 584, 933 and 516
+     ms; with it off 613, 583, 950 and 515 ms. The ~22 ms by which 180 FPS is shorter is the end being seen two frames
+     late (two frames last less at 180); walk 3 and the camera vary as much from run to run at 60 FPS. The Tadpole Pond
+     animation's two counters were changed the same way but not seen in the game (the test save is far from it).
+     Version 1.0.1 gets the same patches at its own addresses (patches.smrpg_patches), checked in the game there too:
+     at 180 FPS (2 runs) walk 1 took 594 and 600 ms, walk 2 656 and 565 ms, walk 3 916 and 922 ms and the camera 493
+     and 498 ms; at 60 FPS with the option off 617, 583, 948 and 513 ms. tools/smrpg_versions.py --sources, which
+     `make installer` runs, now also stops when patches.smrpg_patches leaves a patch out of another game version.
+  2. Cheats (issue #22): "Action commands always perfect" now also chains Super Jump. Each landing of Super Jump is a
+     timed press (CommandPush, set up again for every jump), not the repeated-hits command the option already handled,
+     so the jumps stopped after the first. With the option on, CommandPush.is_button_down now counts as pressed while
+     the frame is inside the press's success window (main 0x7001ce8b40), so Mario keeps jumping with no button press
+     until the enemy is beaten, as with perfect timing; it applies to every skill with a timed press. Checked in the
+     game with the same inputs: with the option on, 101 jumps in a row, each pressed inside its window; with it off, 2.
+     The option's tooltip now says "Timed hits, blocks and specials happen by themselves, always perfect."
+  3. Cheats (a RecompLauncher report): the "Battle EXP" multiplier now also counts the EXP of enemies beaten with a
+     Star (the invincibility item). The game adds that EXP through its own function
+     (GlobalWork.add_exp_to_all_player_in_star), which the multiplier missed; it is scaled there now (main
+     0x700188cf20), and the tooltip says the multiplier covers won battles and enemies beaten with a Star. Checked by
+     calling the game's own Star functions from a temporary test hook (no Star block was reached in a test): off,
+     7 EXP and Mario 201 -> 208; x2, 14 EXP and 201 -> 215. Won battles: off 2 EXP, x2 4 EXP, as before.
+  4. New (a RecompLauncher report): Menu > Video > Display > "V-sync" (off by default; vsync in larecomp.ini). With it
+     on the frames are shown in step with the display (Vulkan FIFO) and the FPS limit is capped at the display's refresh
+     rate (read once per frame from a cache, not from SDL), against judder or tearing. Off keeps what the game did until
+     now (mailbox, or FIFO where the driver has no mailbox). macOS is unchanged (its Metal layer is always in step).
+     Checked on a 240 Hz display with an AMD driver that has no mailbox: off logs "fifo (no MAILBOX on this driver)" as
+     0.64.1 did, on logs "fifo (V-sync on)" and the game held 223-237 FPS for a minute; turning it on and off in the
+     menu during a run works without a restart. The Spanish texts are in lang_es.inc.
+  5. Tests: LARECOMP_MINIGAME_TEST now updates the test minigame every frame through the field script's own
+     cmd_update_mini_game (before, nothing ran it), and while it lasts holds the field player as the field event does
+     (FieldSystem.IsPlayerLocked), so the field player can no longer move the world map's walker.
+     LARECOMP_LOG_WORLDMAP=1 logs the world map's walk and camera times (docs/debug-hooks.md).
+
 0.64.1-beta (2026-12-08) - Setup: the game's folder is found when you choose the one above it
   1. The setup (the Windows installer and the Linux/macOS --prepare step and setup window) no longer asks for the exact
      folder with exefs inside. Two players chose a folder one level too high or too low and got only "There is
