@@ -2,6 +2,7 @@
 #pragma once
 #include "cosmetic_colour.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 // unlocked: the game's screen takes the aspect of the player's (21:9, 32:9, 16:10: more of the scene on the sides or
 // above and below, never stretched); original: 16:9 with black bars
@@ -113,6 +114,7 @@ typedef struct {
     bool aspect_asked;   // the start screen's one-time "authentic 16:9 or unlocked?" question was answered
     bool menu_tip_seen;  // the start screen's one-time "how to open the menu" note was shown (first PLAY ever)
     bool onedrive_kept;  // the start screen's OneDrive warning (Windows) was answered with Keep here
+    bool modest_asked;   // (SMRPG) the one-time "settings for a modest PC?" question was answered (runtime/ui/menu.mm)
     // cheats (runtime/ui/cheats.mm), applied every frame while a save is loaded
     bool cheat_hearts;   // health kept full
     bool cheat_ammo;     // bombs / arrows / magic powder kept full (for the bags Link owns)
@@ -181,6 +183,16 @@ extern int g_default_res_mode;  // RES_*: likewise
 // An integrated GPU (as settings_resolve_defaults was told): the fixed 1x renders 1280x720 there, what the game itself
 // picked on such a GPU (runtime/nvn/output_scale.c)
 extern bool g_gpu_integrated;
+// (SMRPG) The GPU, as the renderer found it (vulkan/device.c; unknown on macOS): its name and its video memory, the
+// largest device-local heap in bytes (0: unknown). LARECOMP_VRAM_MB=<n> (test): that much instead.
+void settings_note_gpu(const char *name, uint64_t vram);
+extern char g_gpu_name[256];
+extern uint64_t g_gpu_vram;
+// (SMRPG) "Modest PC" (the Video tab, and the question asked once on a GPU with 4 GB of video memory or less or an
+// integrated one: runtime/ui/menu.mm): the Video settings that cost the GPU and video memory set low at once.
+// settings_is_modest: they are all at those values (or lighter) now.
+void settings_apply_modest(void);
+bool settings_is_modest(void);
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
 const char *settings_language(void);
 // That code's name for the menu ("Spanish")

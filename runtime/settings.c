@@ -215,6 +215,36 @@ void settings_resolve_defaults(bool integrated) {
         g_settings.antialias == AA_DLSS ? "dlss" : "off");
 }
 
+char g_gpu_name[256];
+uint64_t g_gpu_vram;
+void settings_note_gpu(const char *name, uint64_t vram) {
+    const char *e = getenv("LARECOMP_VRAM_MB");
+    if (e && *e) vram = (uint64_t)strtoull(e, NULL, 10) << 20;
+    snprintf(g_gpu_name, sizeof g_gpu_name, "%s", name ? name : "");
+    g_gpu_vram = vram;
+    LOG("[settings] video memory: %llu MB%s\n", (unsigned long long)(vram >> 20), e && *e ? " (LARECOMP_VRAM_MB)" : "");
+}
+
+// (SMRPG) "Modest PC": 720p inside (the GPU's own upscaling to the window), SMAA (it costs next to nothing and the
+// upscaling needs its smooth edges), no supersampling or extra sharpness, 4x anisotropic filtering, the game's own
+// shadows and texture detail, no HD textures, no frame generation, 60 FPS at most and no battles or world map above 60.
+// The display mode and resolution, V-sync, widescreen, HDR and shader compilation stay as they are.
+void settings_apply_modest(void) {
+    Settings *s = &g_settings;
+    s->res_mode = RES_H720, s->res_auto = false, s->upscaler = g_default_upscaler, s->upscaler_auto = true;
+    s->antialias = AA_SMAA, s->supersample = 1, s->sharpness = 0, s->aniso = 4, s->shadows = 0, s->tex_detail = 0;
+    s->tex_pack = false, s->framegen = false, s->lsfg = 0;
+    if (s->fps_limit > 60) s->fps_limit = 60;
+    s->battles_above_60 = false, s->world_map_above_60 = false;
+}
+bool settings_is_modest(void) {
+    const Settings *s = &g_settings;
+    return s->res_mode == RES_H720 && (s->upscaler == g_default_upscaler || s->upscaler == UPSCALE_BILINEAR) &&
+           s->antialias == AA_SMAA && s->supersample <= 1 && s->sharpness == 0 && s->aniso <= 4 && s->shadows == 0 &&
+           s->tex_detail == 0 && !s->tex_pack && !s->framegen && s->lsfg < 2 && s->fps_limit <= 60 &&
+           !s->battles_above_60 && !s->world_map_above_60;
+}
+
 // (SMRPG) The defaults (the initializer above, before reading larecomp.ini: the menu's "Reset") and the values of this
 // launch (after reading it: what only applies on reopening the game, the language, is compared against them)
 Settings g_settings_defaults, g_settings_boot;
@@ -388,6 +418,7 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "menu_tip_seen")) g_settings.menu_tip_seen = atoi(val) != 0, tip_key = true;
         else if (!strcmp(key, "aspect_asked")) g_settings.aspect_asked = atoi(val) != 0, aspect_key = true;
         else if (!strcmp(key, "onedrive_kept")) g_settings.onedrive_kept = atoi(val) != 0;
+        else if (!strcmp(key, "modest_asked")) g_settings.modest_asked = atoi(val) != 0;
         else if (!strcmp(key, "chaos_letters"))
             g_settings.chaos_letters = !strcmp(val, "off") ? CHAOS_LETTERS_OFF : !strcmp(val, "explored") ? CHAOS_LETTERS_EXPLORED : CHAOS_LETTERS_MAP;
         else if (!strcmp(key, "cheat_hearts")) g_settings.cheat_hearts = atoi(val) != 0;
@@ -511,6 +542,7 @@ void settings_save(void) {
     fprintf(f, "aspect_asked = %d\n", g_settings.aspect_asked);
     fprintf(f, "menu_tip_seen = %d\n", g_settings.menu_tip_seen);
     fprintf(f, "onedrive_kept = %d\n", g_settings.onedrive_kept);
+    fprintf(f, "modest_asked = %d\n", g_settings.modest_asked);
     static const char *const letters[] = {"off", "explored", "map"};
     fprintf(f, "chaos_letters = %s\n", letters[g_settings.chaos_letters]);
     fprintf(f, "cheat_hearts = %d\ncheat_ammo = %d\ncheat_rupees = %d\n", g_settings.cheat_hearts, g_settings.cheat_ammo,

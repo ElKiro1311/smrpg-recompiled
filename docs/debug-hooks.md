@@ -206,6 +206,8 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_LMEM_FULL` | 1 | Give shaders their local memory at the old fixed 256 words whatever their SPH says. |
 | `LARECOMP_SHADER_TOUR` | frames per spot | Warp through every warp spot so its shaders get compiled, then exit. |
 | `LARECOMP_INTEGRATED` | 0 / 1 | Treat the GPU as dedicated (0) or integrated (1) when picking default video settings. |
+| `LARECOMP_VRAM_MB` | MB | Treat the GPU as having that much video memory (the largest device-local heap): the one-time "Settings for a modest PC" question is for 4 GB or less, or an integrated GPU. |
+| `LARECOMP_MODEST_PROMPT` | 0 / 1 | 1: ask that question anyway, a few seconds into the game (also in test runs, which never ask it otherwise, and when it was answered before); 0: never. |
 | `LARECOMP_DYN_TEST` | number | Pin Dynamic resolution at this render height (units of 1080 lines). |
 | `LARECOMP_GAME_DYNRES` | 1 | Turn the game's own dynamic resolution back on (it is off by default). |
 | `LARECOMP_NO_SCALE` | 1 | Keep all render targets at the game's own size (no resolution scaling). |
