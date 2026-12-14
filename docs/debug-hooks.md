@@ -273,6 +273,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 |---|---|---|
 | `LARECOMP_PACE` | 0 | Turn the frame pacer off (it holds the game's 30 fps mode when frames don't fit 60). |
 | `LARECOMP_SIM_SLOW_FRAME_MS` | ms | Sleep this long every frame after frame 2600, to simulate a slow machine. |
+| `LARECOMP_CRT_FMA3` | `0` | Windows: the C library's math without the FMA instruction, as on a CPU without FMA. With the game code built for x86-64-v2 and `-DSIMD_EXACT_FMA`, each of the game's multiply-adds costs a software `fmaf`, as on Sandy or Ivy Bridge up to 0.66.0; without that define, as since 0.67.0, they go in double precision (runtime/simd_fp.h). |
 | `LARECOMP_SLOW_FRAME_UNTIL` | frame | With `LARECOMP_SIM_SLOW_FRAME_MS`: stop at that frame (recovery tests). |
 | `LARECOMP_SPIKE_MS` | ms | Stall the presenting thread this long every N frames. |
 | `LARECOMP_SPIKE_EVERY` | frames | How often `LARECOMP_SPIKE_MS` stalls (default 60). |

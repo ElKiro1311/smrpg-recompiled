@@ -51,16 +51,37 @@ SN T FN(nan3)(Cpu *c, T a, T b, T d) {
     return FN(fv)(DNAN);
 }
 
-// The arithmetic itself, for scalars (KK = K) and vectors (KK = VK). MADD: a + b*d (a = addend).
-// RECPS/RSQRTS get their first operand already negated (FPNeg happens before NaN processing).
-#define FCALC(op, a, b, d, KK)                                                                       \
+// (x86 CPUs without FMA, which get the game code built for x86-64-v2 or x86-64: Sandy and Ivy Bridge, Xeon E5 v1/v2,
+// Pentium and Celeron up to the 10th generation...) A fused multiply-add of floats has no instruction there:
+// __builtin_elementwise_fma becomes a call to Windows' fmaf per lane, which then computes it in software, about 22
+// times the FMA instruction (55.8 against 2.5 ns per 4 lanes, measured). In double precision the product of two
+// floats is exact and the sum rounds once before the result rounds to float: the same bits in all but 2 of 80 million
+// random lanes, and always in FRECPS/FRSQRTS's Newton steps (2 - a*b and 3 - a*b with a*b near 1 need at most 50 bits,
+// so the double sum is exact), at 4.5 ns. SIMD_EXACT_FMA keeps the call (tests). Doubles keep it (few in the game), and
+// so does the slow path below (FPCR rounding modes, FZ: rare).
+#undef FFMA
+#if defined(__x86_64__) && !defined(__FMA__) && !defined(SIMD_EXACT_FMA) && NB == 32
+SI T FN(dfma)(T x, T y, T z) { return (T)((double)x * (double)y + (double)z); }
+SI VT FN(vdfma)(VT x, VT y, VT z) {
+    typedef double D4 __attribute__((vector_size(NL * 8)));
+    D4 r = __builtin_convertvector(x, D4) * __builtin_convertvector(y, D4) + __builtin_convertvector(z, D4);
+    return __builtin_convertvector(r, VT);
+}
+#define FFMA(x, y, z) _Generic((x), T: FN(dfma), VT: FN(vdfma))(x, y, z)
+#else
+#define FFMA(x, y, z) __builtin_elementwise_fma(x, y, z)
+#endif
+
+// The arithmetic itself, for scalars (KK = K) and vectors (KK = VK), with FMA the multiply-add to use. MADD: a + b*d
+// (a = addend). RECPS/RSQRTS get their first operand already negated (FPNeg happens before NaN processing).
+#define FCALC(op, a, b, d, KK, FMA)                                                                       \
     ((op) == FOP_ADD ? (a) + (b) : (op) == FOP_SUB ? (a) - (b)                                     \
    : (op) == FOP_MUL || (op) == FOP_MULX ? (a) * (b) : (op) == FOP_NMUL ? -((a) * (b))              \
    : (op) == FOP_DIV ? (a) / (b) : (op) == FOP_ABD ? __builtin_elementwise_abs((a) - (b))          \
    : (op) == FOP_SQRT ? __builtin_elementwise_sqrt(a)                                              \
-   : (op) == FOP_MADD ? __builtin_elementwise_fma(b, d, a)                                         \
-   : (op) == FOP_RECPS ? __builtin_elementwise_fma(a, b, KK(2))                                    \
-   : (op) == FOP_RSQRTS ? __builtin_elementwise_fma(a, b, KK(3)) * KK(0.5) : (a))
+   : (op) == FOP_MADD ? FMA(b, d, a)                                         \
+   : (op) == FOP_RECPS ? FMA(a, b, KK(2))                                    \
+   : (op) == FOP_RSQRTS ? FMA(a, b, KK(3)) * KK(0.5) : (a))
 
 // Lanes whose fast result needs fixing: NaN results (NaN operand or invalid op), RSQRTS overflow.
 #define FBAD(op, r) ((op) == FOP_RSQRTS ? ((r) != (r)) | (__builtin_elementwise_abs(r) == K(INFINITY)) : (r) != (r))
@@ -129,13 +150,13 @@ SN T FN(slow)(Cpu *c, int op, T a, T b, T d) {
     int old = simd_host_round();
     simd_set_host_round(simd_fe_mode(fpcr));
     volatile T va = a, vb = b, vd = d;
-    volatile T vr = op == FOP_RSQRTS ? FN(rsqrts)(va, vb) : FCALC(op, va, vb, vd, K);
+    volatile T vr = op == FOP_RSQRTS ? FN(rsqrts)(va, vb) : FCALC(op, va, vb, vd, K, __builtin_elementwise_fma);
     T r = vr;
     if (FBAD(op, r)) vr = FN(fix)(c, op, a, b, d), r = vr;
     if ((fpcr & FPCR_FZ) && (FN(fb)(r) & ~SGN) <= MINN && !FN(iszero)(FN(fb)(r))) {
         if ((FN(fb)(r) & ~SGN) == MINN) {
             simd_set_host_round(FE_TOWARDZERO);
-            volatile T vz = FCALC(op, va, vb, vd, K);
+            volatile T vz = FCALC(op, va, vb, vd, K, __builtin_elementwise_fma);
             if ((FN(fb)(vz) & ~SGN) < MINN) r = FN(fv)(FN(fb)(r) & SGN);
         } else {
             r = FN(fv)(FN(fb)(r) & SGN);
@@ -149,7 +170,7 @@ SN T FN(slow)(Cpu *c, int op, T a, T b, T d) {
 SI T FN(op)(Cpu *c, int op, T a, T b, T d) {
     if (__builtin_expect(c->fpcr & FPCR_SLOW, 0)) return FN(slow)(c, op, a, b, d);
     if (FMINMAX(op)) return FN(minmax)(c, op, a, b);
-    T r = FCALC(op, a, b, d, K);
+    T r = FCALC(op, a, b, d, K, FFMA);
     if (__builtin_expect(FBAD(op, r), 0)) r = FN(fix)(c, op, a, b, d);
     return r;
 }
@@ -175,7 +196,7 @@ SI VT FN(vop)(Cpu *c, int op, VT a, VT b, VT d) {
             r = (VT)FN(vsel)(a < b, x, FN(vsel)(a == b, x | y, y));
         return r;
     }
-    r = FCALC(op, a, b, d, VK);
+    r = FCALC(op, a, b, d, VK, FFMA);
     if (__builtin_expect(__builtin_reduce_or(FBAD(op, r)) != 0, 0)) return FN(vslow)(c, op, a, b, d);
     return r;
 }

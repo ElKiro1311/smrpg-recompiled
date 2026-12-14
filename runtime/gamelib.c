@@ -39,6 +39,7 @@ static bool exists(const char *p) {
 // tools/installer/game_builder.cpp: x86-64-v3 with AVX2, FMA and BMI2 if the CPU has them, otherwise x86-64-v2 or
 // x86-64); without it (`make`), x86-64-v3. A library for another CPU (the folder taken to another PC) is not loaded: it
 // is built again.
+static char g_cpu_level[32];  // (the loaded library's, for the log line below)
 static bool cpu_runs(const char *lib) {
     char path[1100], lv[32] = "x86-64-v3";
     snprintf(path, sizeof path, "%s.cpu", lib);
@@ -50,6 +51,7 @@ static bool cpu_runs(const char *lib) {
         while (n && (lv[n - 1] == '\n' || lv[n - 1] == '\r')) lv[--n] = 0;
     }
 #if defined(__x86_64__) || defined(_M_X64)
+    snprintf(g_cpu_level, sizeof g_cpu_level, "%s", lv);
     __builtin_cpu_init();
     if (!strcmp(lv, "x86-64-v3"))
         return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2");
@@ -128,8 +130,11 @@ bool gamelib_load(const char *game_dir, char *why, size_t why_size) {
                 continue;
             }
             g_tables = open_lib(c[i], want);
-            if (g_tables) LOG("[gamelib] %s (%llu + %llu functions)\n", c[i], (unsigned long long)*g_tables->main_count,
-                              (unsigned long long)*g_tables->sdk_count);
+            if (g_tables) LOG("[gamelib] %s (%llu + %llu functions%s%s%s)\n", c[i],
+                              (unsigned long long)*g_tables->main_count, (unsigned long long)*g_tables->sdk_count,
+                              g_cpu_level[0] ? ", built for " : "", g_cpu_level,  // (x86 only: the installer's level)
+                              g_cpu_level[0] && strcmp(g_cpu_level, "x86-64-v3")
+                                  ? ": this CPU has no AVX2/FMA" : "");
         }
     }
     if (!g_tables && why) snprintf(why, why_size, "%s", g_error);

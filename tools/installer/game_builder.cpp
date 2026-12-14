@@ -14,7 +14,8 @@
 // the game code includes, the MinGW-w64 CRT and libgcc for linking. From the installing user's PC, only Windows (64-bit
 // 10 or 11).
 // The CPU: the game code is compiled for x86-64-v3 (AVX2, FMA, BMI2..., like `make`) if the CPU has it; if not, for
-// x86-64-v2 or x86-64 (slower, but it works): lasgame.dll.cpu says so and smrpg-recomp.exe checks it.
+// x86-64-v2 or x86-64 (it works, a little slower; since 0.67.0 their float multiply-adds go in double precision
+// instead of Windows' fmaf: runtime/simd_fp.h): lasgame.dll.cpu says so and smrpg-recomp.exe checks it.
 // Resuming: the generated code is reused if the game and the generator are the same (gen.key), and each object if
 // neither its C (<chunk>.src) nor the way of compiling (base.txt) changed. Log: <folder>\build.log.
 #include <windows.h>
@@ -874,7 +875,10 @@ extern "C" __declspec(dllexport) int build_game_code(const wchar_t *dest, int jo
     Paths Pn = P;
     Pn.tools = SIG_TOOLS, Pn.res_inc = SIG_TOOLS L"\\clang\\include", Pn.mingw_inc = SIG_TOOLS L"\\mingw\\include";
     Pn.src = L"<gamelib-src>";
-    std::string sig = std::string(BUILDER_SIG) + "\n" + GAMELIB_ID + "\n" + cpu + "\n";
+    // (0.67.0: x86-64-v3's code did not change, so GAMELIB_ID kept 0.66.0's (Makefile GAMELIB_SAME) and those players
+    // build nothing again; " fma-in-double" makes the objects of the other levels, built with fmaf, invalid)
+    std::string sig = std::string(BUILDER_SIG) + "\n" + GAMELIB_ID + "\n" + cpu +
+                      (cpu == "x86-64-v3" ? "" : " fma-in-double") + "\n";
     for (auto &s : cc1_args(Pn, cpu)) sig += s + " ";
     sig += "\n" + std::to_string(file_bytes(P.tools + L"\\libclang-cpp.dll")) + " " +
            std::to_string(file_bytes(P.tools + L"\\libLLVM-23.dll")) + " " + dir_sha(P.res_inc) + " " + dir_sha(P.mingw_inc) + "\n";

@@ -494,7 +494,17 @@ static void log_to_file_without_console(void) {
 // (SMRPG) The program itself is plain x86-64 (its flags ask for no other CPU); what needs AVX2 is the game code
 // compiled with -march=x86-64-v3, and the installer compiles it for whatever CPU there is (x86-64-v3, -v2 or x86-64:
 // lasgame.dll.cpu): runtime/gamelib.c cpu_runs checks each library's when loading it (no .cpu, `make`: v3).
-static void require_cpu(void) {}
+// (SMRPG, tests) LARECOMP_CRT_FMA3=0: Windows' C library without the FMA instruction, as on a CPU without FMA (Sandy or
+// Ivy Bridge): with the game code built for x86-64-v2 (SMRPG_BUILD_CPU=x86-64-v2, or make GENARCH=-march=x86-64-v2)
+// and SIMD_EXACT_FMA, each multiply-add of the game is a software fmaf, as there (runtime/simd_fp.h FFMA).
+extern int __cdecl _set_FMA3_enable(int);
+static void require_cpu(void) {
+    const char *e = getenv("LARECOMP_CRT_FMA3");
+    if (e && !strcmp(e, "0")) {
+        _set_FMA3_enable(0);
+        fprintf(stderr, "[cpu] LARECOMP_CRT_FMA3=0: the C library's math without FMA (as on a CPU without it)\n");
+    }
+}
 
 // Fatal error (rt_fatal_trace): what happened in plain words (runtime/crash_explain.c) in a message box, when there is
 // no console; the technical lines stay in the log.
