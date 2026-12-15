@@ -163,6 +163,20 @@ Use it with `LARECOMP_INPUT` (to get into a save) and `LARECOMP_SAVE_DIR` (so th
 
 All of these write to the log (`lasrecomp.log` in the data folder, or the run's redirected output).
 
+### diagnostics.txt
+
+Players cannot easily set environment variables, so the data folder (the one with `lasrecomp.log`, normally the folder
+with `smrpg-recomp.exe`) can hold a `diagnostics.txt` that sets `LARECOMP_*` switches for them. It is read right after the data folder is
+chosen, before anything reads the switches.
+
+- One `NAME=VALUE` per line. Blank lines and lines starting with `#` are skipped; spaces, tabs, a CR and a UTF-8 BOM
+  are trimmed.
+- Only names that start with `LARECOMP_` count. A variable that is already set in the environment wins.
+- At most 64 lines of up to 1024 bytes; anything past that is ignored.
+- Each line applied is logged as `[diag] NAME=VALUE (diagnostics.txt)`; each skipped line says why.
+- Switches that `main()` reads before the data folder is known (`LARECOMP_NO_LAUNCHER`, `LARECOMP_INPUT`,
+  `LARECOMP_FORCE_LAUNCHER`, `LARECOMP_REEXEC`) cannot be set this way.
+
 | Variable | Values | What it does |
 |---|---|---|
 | `LARECOMP_FPS_INTERVAL` | seconds | How often the fps line is logged (default 2). |

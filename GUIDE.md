@@ -72,6 +72,12 @@ Testing the builder on its own: `tools/installer/test_builder.c`. Tests without 
 - Keys and buttons: Menu > **Controls** says what each one does (on the keyboard: W A S D move, K talk / confirm, J jump /
   cancel, L items, I specials, Enter game menu); "Configure controls" changes them.
 
+## If something looks wrong
+
+The developer may ask you to add a line such as `LARECOMP_SOMETHING=1` to a file called `diagnostics.txt` in the
+folder that has `lasrecomp.log`, normally the one with `smrpg-recomp.exe` (create the file with Notepad if it is not
+there). Save it and start the game again. `lasrecomp.log` is the log to attach to your report.
+
 ## Cheats
 
 Menu > **Cheats**. Every option is off by default, takes effect at once and is saved with the other settings. Turning an

@@ -262,6 +262,65 @@ static int build_game_cli(const char *game_dir) {
     return 0;
 }
 
+// diagnostics.txt in the data folder: test switches for a player who cannot set environment variables (the developer
+// asks for a line in an issue). One NAME=VALUE per line; blank lines and lines starting with # are skipped; only
+// names that start with LARECOMP_ count; spaces, tabs, CR and a UTF-8 BOM are trimmed; a variable that is already set
+// in the environment wins. At most 64 lines of up to 1024 bytes. Called right after rt_paths_init(), so the working
+// directory is the data folder, before anything reads the switches (the ones main() reads before that point -
+// LARECOMP_NO_LAUNCHER, LARECOMP_INPUT, LARECOMP_FORCE_LAUNCHER, LARECOMP_REEXEC - cannot be set from here; the
+// log starts earlier, so the lines below reach lasrecomp.log).
+static void apply_diagnostics_file(void) {
+    enum { MAX_LINES = 64, MAX_LINE = 1024 };
+    FILE *f = fopen("diagnostics.txt", "rb");
+    if (!f) return;
+    char line[MAX_LINE + 2];
+    int n = 0;
+    bool first = true;
+    while (true) {
+        if (!fgets(line, sizeof line, f)) break;
+        size_t len = strlen(line);
+        bool too_long = len > MAX_LINE && line[len - 1] != '\n';  // (no newline within the limit)
+        if (too_long) {  // the rest of this line is dropped
+            int ch;
+            while ((ch = fgetc(f)) != EOF && ch != '\n') {}
+        }
+        if (++n > MAX_LINES) { LOG("[diag] diagnostics.txt: more than %d lines, the rest is ignored\n", MAX_LINES); break; }
+        char *p = line;
+        if (first && (uint8_t)p[0] == 0xEF && (uint8_t)p[1] == 0xBB && (uint8_t)p[2] == 0xBF) p += 3;
+        first = false;
+        if (too_long) { LOG("[diag] line %d skipped: longer than %d bytes\n", n, MAX_LINE); continue; }
+        while (*p == ' ' || *p == '\t') p++;
+        char *e = p + strlen(p);
+        while (e > p && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r' || e[-1] == '\n')) *--e = 0;
+        if (!*p || *p == '#') continue;
+        char *eq = strchr(p, '=');
+        if (!eq) { LOG("[diag] line %d skipped: no '='\n", n); continue; }
+        char *ne = eq;
+        while (ne > p && (ne[-1] == ' ' || ne[-1] == '\t')) ne--;
+        *ne = 0;
+        char *val = eq + 1;
+        while (*val == ' ' || *val == '\t') val++;
+        if (strncmp(p, "LARECOMP_", 9) || !p[9]) { LOG("[diag] line %d skipped: the name does not start with LARECOMP_\n", n); continue; }
+        bool ok = true;
+        for (const char *c = p; *c; c++) ok &= (*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_';
+        if (!ok) { LOG("[diag] line %d skipped: the name has a character other than letters, digits and _\n", n); continue; }
+        const char *cur = getenv(p);
+        if (cur) {  // (a re-exec inherits the first start's lines: the same value, in effect)
+            if (!strcmp(cur, val)) LOG("[diag] %s=%s (diagnostics.txt, already in the environment)\n", p, val);
+            else LOG("[diag] %s skipped: the environment has %s=%s\n", p, p, cur);
+            continue;
+        }
+#ifdef _WIN32
+        bool set = _putenv_s(p, val) == 0;
+#else
+        bool set = setenv(p, val, 0) == 0;
+#endif
+        if (set) LOG("[diag] %s=%s (diagnostics.txt)\n", p, val);
+        else LOG("[diag] %s skipped: the system refused to set it\n", p);
+    }
+    fclose(f);
+}
+
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--prepare")) {  // (SMRPG: RecompLauncher's setup step, before anything of the game)
@@ -311,6 +370,7 @@ int main(int argc, char **argv) {
         else if (argv[i][0] != '-') root = arg_root;
     }
     rt_paths_init();  // the data root becomes the working directory (runtime/paths.h)
+    apply_diagnostics_file();  // (diagnostics.txt in it: test switches, before anything reads them)
     const char *fl = getenv("LARECOMP_FORCE_LAUNCHER");
     if (!g_game_las && !(fl && *fl && strcmp(fl, "0"))) {
         // (SMRPG) straight to the game, also without --play (a double click on smrpg-recomp.exe): the start screen is

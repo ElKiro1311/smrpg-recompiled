@@ -72,6 +72,12 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
 - Teclas y botones: Menú > **Controles** dice qué hace cada uno (con el teclado: W A S D moverse, K hablar / aceptar,
   J saltar / cancelar, L objetos, I especiales, Intro menú del juego); «Configurar controles» los cambia.
 
+## Si algo se ve mal
+
+Es posible que el desarrollador te pida añadir una línea como `LARECOMP_ALGO=1` a un archivo llamado `diagnostics.txt`
+en la carpeta donde está `lasrecomp.log`, normalmente la de `smrpg-recomp.exe` (crea el archivo con el Bloc de notas
+si no está). Guárdalo y vuelve a abrir el juego. `lasrecomp.log` es el registro que debes adjuntar a tu informe.
+
 ## Trucos
 
 Menú > **Trucos**. Todas las opciones vienen desactivadas, se aplican al instante y se guardan con los demás ajustes.
