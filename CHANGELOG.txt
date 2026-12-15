@@ -11,6 +11,39 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.68.1-beta (2026-12-15) - Black specks on AMD Polaris and Vega cards (issue #23)
+  1. Issue #23 (Windows 10, Radeon RX 580 2048SP, an AMD Polaris card, driver 31.0.21927.6001): black specks and short
+     thin black lines on some surfaces: the rocks at the Bowser's Keep entrance, Mario on the lava bridge, the bushes
+     outside Mario's Pad (in a regular dotted pattern), a roof edge and the mushroom on the dresser in Mario's house.
+     The "Modest PC" settings did not help, and our test PC (RX 9070 XT) does not show it.
+  2. The likely cause (an inference, not yet confirmed on that card): some of the game's fragment shaders (62 of the 761
+     in our test runs' cache) work out derivatives by hand: each pixel reads a value from the other pixels of its 2x2
+     quad (the Maxwell instruction SHFL, then FSWZADD), and we translated that read to subgroupShuffle. The pixels of a
+     quad that a triangle only partly covers, and the ones the shader killed, keep running as helper invocations for
+     exactly that, but Vulkan only promises that helpers take part in quad operations, not in a shuffle. On AMD GCN a
+     shuffle that reads a lane it treats as inactive gives 0: a black pixel along the edges.
+  3. The fix: on AMD GCN (Polaris, Vega: the AMD GPUs whose subgroups are only 64 wide), a SHFL inside a quad is now
+     translated to quad operations (subgroupQuadBroadcast, subgroupQuadSwap*), which read the same lanes with the
+     helper invocations included. LARECOMP_VK_QUAD_SHFL=1 turns it on for any GPU, =0 off
+     (docs/vulkan-gpu-defaults.md); the log's "[vk] quad shuffles" line says which and why.
+  4. A fragment KIL is now written as `demote` (GL_EXT_demote_to_helper_invocation, core in Vulkan 1.3): the lane stays
+     alive as a helper, the meaning KIL has on the Switch. The shaderc these builds use already compiled `discard` to
+     the same instruction, so nothing changes here; it keeps that meaning with other compiler versions.
+  5. The shader cache is keyed by the shader's text: the shaders with a KIL (and on GCN the ones with such a SHFL) are
+     built again once, the first time they are drawn. The game code is unchanged: no rebuild after the update.
+  6. New [vk] log lines: subgroup size, supported stages and operations, quad operations, size range, float controls,
+     shaderFloat16, demote / terminate invocation support, driver id and version, conformance version.
+  7. diagnostics.txt: a file in the data folder (the one with lasrecomp.log, normally the one with smrpg-recomp.exe)
+     with one LARECOMP_NAME=VALUE per line sets test switches without environment variables; the log ([diag] lines)
+     says what was applied or skipped. GUIDE.md and GUIDE.es.md explain it for players.
+  Tested: on a Radeon RX 9070 XT (RDNA4), which does not show the specks, with LARECOMP_VK_QUAD_SHFL=1 set from a
+     diagnostics.txt (the log shows its [diag] line and "[vk] quad shuffles ...: on"): the lava bridge in Bowser's Keep,
+     the keep's entrance bridge, outside Mario's Pad and inside Mario's house, each against the same runs of the old
+     translation. The 15 fragment shaders built in those runs read their quads with subgroupQuadBroadcast and none
+     with subgroupShuffle; no shader or pipeline errors, no crash, the same GPU time (about 1 ms per frame). Where
+     nothing moves the frames are identical pixel for pixel; the rest differs no more than two runs of the same build
+     do. Not yet tried on a GCN card.
+
 0.68.0-beta (2026-12-14) - Settings for a modest PC
   1. Video > Image has a new first row, "Modest PC" ("Equipo modesto" in Spanish): pressed twice (the first press asks
      for confirmation), it lowers at once the settings that cost the GPU and video memory the most: internal resolution
