@@ -26,6 +26,7 @@ uint64_t maxwell_gmem_base, maxwell_gmem_size;
 uint32_t maxwell_gmem_chunk_shift;  // 0: one buffer for the whole heap (GLSL; shader.h)
 bool maxwell_gmem_lazy;
 bool maxwell_gmem_fs_miss;
+bool maxwell_quad_shfl;  // (GLSL) SHFL within a quad as quad operations (shader.h; vulkan/exec.c decides)
 const uint8_t *maxwell_dbg_code;
 uint32_t maxwell_dbg_pc;
 int maxwell_dbg_reg;
@@ -116,6 +117,8 @@ typedef struct {
     int ipa_mode;  // interpolation mode of the IPA being translated (-1 for plain loads)
     int ipa_mul;   // its multiplier register (mode 1: the result is the "pass" value attr/w times this register)
     // GLSL (fields kept last: the MSL path's layout, including its out-of-range reg_used writes, is unchanged)
+    bool uses_demote;        // a fragment KIL emitted `demote;` (the shader needs GL_EXT_demote_to_helper_invocation)
+    bool uses_quad;          // a SHFL within a quad emitted quad operations (GL_KHR_shader_subgroup_quad)
     bool glsl;               // emit Vulkan GLSL: dialect-specific constructs here, the rest via glsl_rewrite()
     bool uses_gmem_store;    // STG present: the gmem buffer is not readonly
     uint32_t cbuf_need[18];  // highest constant vec4 index + 1 per cbuf (array size of the GLSL block)
@@ -1511,7 +1514,16 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         c->info->uses_discard = true;
         if (!cond || getenv("LARECOMP_NO_DISCARD")) {
         } else if (!c->glsl) sp(&c->body, "    if (%s) discard_fragment();\n", cond);
-        else if (c->stage == STAGE_FRAGMENT) sp(&c->body, "    if (%s) discard;\n", cond);
+        else if (c->stage == STAGE_FRAGMENT) {
+            // A killed pixel on Maxwell is only marked: its lane keeps running and keeps serving its quad for the
+            // derivatives (SHFL quad patterns, FSWZADD) and the implicit-LOD samples that come after the KIL.
+            // `demote` (GL_EXT_demote_to_helper_invocation, core in Vulkan 1.3) is that meaning: no more output, the
+            // lane stays as a helper. The shaderc we build with (glslang 16.3, Vulkan 1.3 target) already compiles
+            // `discard` to the same OpDemoteToHelperInvocation; spelled out, it no longer depends on the compiler's
+            // version. (A helper lane is only sure to take part in quad operations: see SHFL, issue #23.)
+            c->uses_demote = true;
+            sp(&c->body, "    if (%s) demote;\n", cond);
+        }
         else sp(&c->body, "    /* kil */\n");  // GLSL has discard in fragment shaders only
     } else if (OPM(0xe240000000000000ull, 0xfff0000000000020ull)) {  // BRA
         uint32_t target = norm_target((int64_t)pc + 8 + sbits(w, 20, 24));
@@ -2296,7 +2308,34 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
                 sp(&c->body, "      uint sj_ = sl_ ^ sb_; bool sok_ = sj_ <= smax_;\n");
             else
                 sp(&c->body, "      uint sj_ = smin_ | (sb_ & ~sg_ & 31u); bool sok_ = sj_ <= smax_;\n");
-            sp(&c->body, "      uint sv_ = subgroupShuffle(%s, (sid_ & ~31u) | (sok_ ? uint(sj_) : sl_));\n", R(a));
+            // (issue #23) Inside a quad (segment mask 0x1c: the derivatives) a fragment shader reads with quad
+            // operations when maxwell_quad_shfl is on. Helper invocations (the pixels past a triangle's edge that run
+            // for the derivatives, and the lanes a KIL demoted) are only sure to take part in quad operations, not in
+            // other subgroup operations (VK_KHR_shader_quad_control's proposal): a subgroupShuffle that reads one is
+            // undefined, and AMD GCN's bpermute gives 0 for a lane it treats as inactive - the black specks along
+            // edges on an RX 580 (an inference: not seen here). Same lanes (quad index = lane & 3, horizontal swap =
+            // xor 1, vertical = xor 2), so where both work the values are the same. UP, DOWN and IDX stay in the quad
+            // with that mask; BFLY only with a constant mask below 4.
+            uint32_t cimm = (uint32_t)bits(w, 34, 13), bimm = (uint32_t)bits(w, 20, 5);
+            bool cconst = bits(w, 29, 1), bconst = bits(w, 28, 1);
+            bool quad = maxwell_quad_shfl && c->stage == STAGE_FRAGMENT && cconst && ((cimm >> 8) & 31u) == 0x1cu &&
+                        (mode != 3 || (bconst && bimm < 4u));
+            if (!quad) {
+                sp(&c->body, "      uint sv_ = subgroupShuffle(%s, (sid_ & ~31u) | (sok_ ? uint(sj_) : sl_));\n", R(a));
+            } else if ((mode == 3 || (mode == 0 && bconst)) && (cimm & 3u) == 3u) {  // (always in range: one operation)
+                static const char *const qswap[] = {"", "subgroupQuadSwapHorizontal", "subgroupQuadSwapVertical",
+                                                    "subgroupQuadSwapDiagonal"};
+                c->uses_quad = true;
+                if (mode == 0) sp(&c->body, "      uint sv_ = subgroupQuadBroadcast(%s, %uu);\n", R(a), bimm & 3u);
+                else if (bimm) sp(&c->body, "      uint sv_ = %s(%s);\n", qswap[bimm], R(a));
+                else sp(&c->body, "      uint sv_ = %s;\n", R(a));
+            } else {
+                c->uses_quad = true;
+                sp(&c->body, "      uint sq_ = (sok_ ? uint(sj_) : sl_) & 3u, sx_ = %s;\n", R(a));
+                sp(&c->body, "      uint sq0_ = subgroupQuadBroadcast(sx_, 0u), sq1_ = subgroupQuadBroadcast(sx_, 1u), "
+                             "sq2_ = subgroupQuadBroadcast(sx_, 2u), sq3_ = subgroupQuadBroadcast(sx_, 3u);\n");
+                sp(&c->body, "      uint sv_ = sq_ < 2u ? (sq_ == 0u ? sq0_ : sq1_) : (sq_ == 2u ? sq2_ : sq3_);\n");
+            }
             if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      r%d = sv_;\n", d); }
             if (pd != PT) { c->pred_used[pd] = 1; sp(&c->body, "      p%d = sok_;\n", pd); }
             sp(&c->body, "    }\n");
@@ -2582,6 +2621,8 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     Str s = {0};
     sp(&s, "#version 460\n");  // (the prelude's first line; an extension directive has to follow it)
     if (info->uses_gmem && maxwell_gmem_chunk_shift && maxwell_gmem_lazy) sp(&s, "#extension GL_EXT_buffer_reference : require\n");
+    if (c->uses_demote) sp(&s, "#extension GL_EXT_demote_to_helper_invocation : require\n");
+    if (c->uses_quad) sp(&s, "#extension GL_KHR_shader_subgroup_quad : require\n");
     sp(&s, "%s", glsl_prelude + sizeof "#version 460\n" - 1);
     static int exact = -1;
     if (exact < 0) exact = getenv("LARECOMP_VK_EXACT_H2F") && atoi(getenv("LARECOMP_VK_EXACT_H2F")) != 0;

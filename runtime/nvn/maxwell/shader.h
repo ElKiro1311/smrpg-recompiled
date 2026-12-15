@@ -116,6 +116,10 @@ extern bool maxwell_gmem_lazy;
 // runtime imports the bound storage buffers' chunks before the draw. true (LARECOMP_VK_GMEM_FS_MISS=1): every shader
 // counts, none declares early tests.
 extern bool maxwell_gmem_fs_miss;
+// (GLSL, fragment) A SHFL inside a quad (the game's derivatives, with FSWZADD) as quad operations instead of
+// subgroupShuffle: helper invocations are only sure to take part in quad operations (translate.c SHFL, issue #23).
+// Decided per GPU in vulkan/exec.c (vk_exec_init, LARECOMP_VK_QUAD_SHFL).
+extern bool maxwell_quad_shfl;
 // Lazy mode, vertex / fragment: the chunks under the draw's storage buffers (where the heap reads are) come as push
 // constants, GDirect { uvec4 gd[GMEM_DIRECT_MAX]; } (x = first word, y = words, 0: unused, z, w = device address), and
 // as storage buffers GDir<k> at GMEM_DIRECT_BINDING + k of the chunk set: an access in one is a compare and a plain

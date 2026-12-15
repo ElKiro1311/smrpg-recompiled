@@ -1242,6 +1242,25 @@ static void st_defaults(void) {
 }
 
 static VkPipeline pipe_resolve(void *obj, bool wait);
+// (issue #23) A SHFL inside a quad (the game's derivatives) as quad operations (maxwell_quad_shfl, translate.c SHFL):
+// on by default on AMD GCN - an AMD GPU whose subgroups are only 64 wide (Polaris, Vega; RDNA also runs 32) - where an
+// RX 580 (Windows, driver 31.0.21927.6001) showed black specks along edges, and a subgroupShuffle that reads a helper
+// lane is undefined. Not measured on GCN: an RX 9070 XT gives the same picture with it on and off.
+// LARECOMP_VK_QUAD_SHFL=1 on any GPU with quad operations in fragment shaders, =0 off.
+static void quad_shfl_default(void) {
+    VkPhysicalDeviceVulkan13Properties p13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
+    VkPhysicalDeviceVulkan11Properties p11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES, .pNext = &p13};
+    VkPhysicalDeviceProperties2 pr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &p11};
+    vkGetPhysicalDeviceProperties2(g_vk.phys, &pr);
+    bool can = (p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT) &&
+               (p11.subgroupSupportedStages & VK_SHADER_STAGE_FRAGMENT_BIT);
+    bool gcn = g_vk.props.vendorID == 0x1002 && p13.minSubgroupSize == 64 && p13.maxSubgroupSize == 64;
+    const char *e = getenv("LARECOMP_VK_QUAD_SHFL");
+    maxwell_quad_shfl = can && (e && *e ? atoi(e) != 0 : gcn);
+    LOG("[vk] quad shuffles (SHFL inside a quad as quad operations): %s (%s)\n", maxwell_quad_shfl ? "on" : "off",
+        !can ? "no quad operations in fragment shaders" : e && *e ? "LARECOMP_VK_QUAD_SHFL" : "default for this GPU");
+}
+
 void vk_exec_init(void) {
     prof = getenv("LARECOMP_VK_PROF") != NULL;
     if (prof) prof_up_ns = 0;
@@ -1257,6 +1276,7 @@ void vk_exec_init(void) {
     // The heap's chunk / lazy decision now, on this thread, before the render thread and the build workers exist:
     // they read gc_shift / gc_lazy directly (a buffer copy can come before any shader was translated)
     gmem_chunk_shift();
+    quad_shfl_default();  // (also before the build workers translate a shader)
     // The command buffers of every slot, from the pool, before the recorder thread exists: from then on the pool and
     // the buffers are the recorder's (begun, recorded, ended and submitted in packet order)
     for (int i = 0; i < SUBS; i++) {
