@@ -11,6 +11,34 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.68.2-beta (2026-12-16) - Soft lock above 60 FPS when you first talk to the Chancellor (issue #24)
+  1. Issue #24: at 240 FPS the game could soft lock in the throne room, the first time you talk to the Chancellor: the
+     second time Mario turns into Peach, the figure stood still and the scene never went on. At 120 FPS it didn't.
+  2. The cause: the figure Mario turns into runs a loop of poses until the scene stops it. The scene waits for each pose
+     until the first frame after its animation ends, so above 60 FPS a pass of the loop takes a little less time and the
+     loop fits one more pass before the scene hides the figure. A hidden figure's animation doesn't advance, so the wait
+     of that extra pass stayed open until the figure came back for the second transformation. Then the old loop and the
+     new one drove the same figure: the old one's idle could cut short the new one's blend into Peach's pose, and the
+     new one waited for that pose forever. In our tests it locked about one run in two at 240 FPS; the extra pass also
+     happens at 120 FPS, where the reporter saw no lock.
+  3. The fix: a field script's wait for a character's motion now also ends when that character's animation is hidden
+     or disabled, instead of waiting until the character is shown again. The old loop now ends when the figure is
+     hidden, as it does at 60 FPS. It is in the program, not in the game code (runtime/hle/field_motion.c): the game
+     only reaches that wait's step through a pointer, so the program runs the game's own step first and then checks
+     the character's animation. LARECOMP_ANIM_WAIT_HIDDEN=0 brings back the game's wait (docs/debug-hooks.md); the
+     log's "[field] the wait for motion ... ended" lines say when it happens (the first 8 times).
+  4. The game code doesn't change: updating builds nothing again, on Windows or Linux. The 1.0.1 address table gained
+     the three addresses the fix uses, which the game code doesn't, so its id stays 0.68.1's (GAMELIB_SAME in the
+     Makefile).
+  Tested: the scene from a save in the throne room. At 240 FPS before the fix it locked in 4 of 7 runs (the figure
+     standing still for over a minute), and so did this build's control run with LARECOMP_ANIM_WAIT_HIDDEN=0; with the
+     fix it reached the equipment tutorial in all 3 runs, the waits of the extra pass (motions 52 and 54) ending where
+     the figure is hidden. At 120 FPS it reached the tutorial too (the extra pass doesn't happen in every run, and it
+     didn't in this one); at 60 FPS the fix never comes into play (no "[field]" line). On Linux, the tarball unpacked
+     over a 0.68.1 install with the 1.0.1 copy: "Already built", and the game starts and plays. The Windows zip as
+     RecompLauncher installs it, over 0.68.1 with the 1.0.1 copy: updating took 2 seconds (nothing built again), and
+     at 240 FPS the scene reached the tutorial, the same two waits ending.
+
 0.68.1-beta (2026-12-15) - Black specks on AMD Polaris and Vega cards (issue #23)
   1. Issue #23 (Windows 10, Radeon RX 580 2048SP, an AMD Polaris card, driver 31.0.21927.6001): black specks and short
      thin black lines on some surfaces: the rocks at the Bowser's Keep entrance, Mario on the lava bridge, the bushes
