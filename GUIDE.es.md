@@ -65,7 +65,8 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
 - Instalado: el acceso directo «SMRPG Recomp». Desde el repositorio: `play.cmd` (con los controles explicados dentro del
   archivo, en inglés).
 - Menú: **Esc** o **F1** (también Home o Back + Start en el mando). Pestañas: Controles, Vídeo, Audio, Trucos, Salir. Sale en
-  español si el idioma del juego es el español (Vídeo > Idioma del juego), y en inglés si no.
+  español si el idioma del juego es el español (de España o de Latinoamérica: Vídeo > Idioma del juego), y en
+  inglés si no.
 - Menú > **Vídeo**, recuadro de la derecha: arriba, lo que gasta el juego ahora (CPU, GPU, RAM, SSD, VRAM);
   encima de los botones, el impacto del ajuste elegido en cada uno (verde, amarillo, rojo, con cifras);
   abajo, Guardar, Deshacer, Restablecer y Reiniciar (con mando: Abajo desde la última fila).
@@ -164,6 +165,11 @@ mods\
   tiene se añade. No se copia nada y tu copia del juego no se toca: borrar la carpeta del mod lo deshace.
 - Van por orden alfabético: si dos mods cambian el mismo archivo, se usa el del primero. `lasrecomp.log` dice qué hizo
   cada uno (sus líneas `[mods]`).
+- Una traducción sustituye el texto de uno de los idiomas del juego (sus tablas en
+  `Data\StreamingAssets\data_tbl\lang\`), y el juego muestra solo el idioma que tiene elegido: elige ese en **Vídeo >
+  Idioma del juego**. El port tiene los idiomas del juego como la consola, entre ellos Inglés (Reino Unido), Español
+  (Latinoamérica) y Francés (Canadá). Si el texto de un mod es de otro idioma que el que muestra el juego, su línea
+  `[mods]` dice cuál elegir.
 - La carpeta `romfs` del mod se busca hasta tres carpetas más abajo (`<mod>\romfs`, `<mod>\0100BC0018138000\romfs`,
   `<mod>\atmosphere\contents\0100BC0018138000\romfs`); una carpeta con el ID de título de otro juego se salta.
 - Solo mods de los archivos del juego: los que parchean el programa del juego (`exefs`, trucos) no sirven para el código

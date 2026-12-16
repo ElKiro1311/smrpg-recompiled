@@ -65,7 +65,7 @@ Testing the builder on its own: `tools/installer/test_builder.c`. Tests without 
 
 - Installed: the "SMRPG Recomp" shortcut. From the repository: `play.cmd` (with the controls explained inside the file).
 - Menu: **Esc** or **F1** (also Home or Back + Start on a controller). Tabs: Controls, Video, Audio, Cheats, Quit. It is in
-  Spanish when the game's language is Spanish (Video > Game language) and in English otherwise.
+  Spanish when the game's language is Spanish (Spain or Latin America: Video > Game language) and in English otherwise.
 - Menu > **Video**, the box on the right: at the top, what the game is using now (CPU, GPU, RAM, SSD, VRAM); above the
   buttons, the impact of the selected setting on each of them (green, yellow, red, with figures); at the bottom, Save,
   Undo, Reset and Restart (with a controller: Down from the last row).
@@ -165,6 +165,10 @@ mods\
   it.
 - They go in alphabetical order: when two mods change the same file, the first one's is used. `lasrecomp.log` says what
   each one did (its `[mods]` lines).
+- A translation replaces the text of one of the game's languages (its tables in `Data\StreamingAssets\data_tbl\lang\`),
+  and the game shows only the language it is set to: pick that one in **Video > Game language**. The port has the
+  game's languages as the console has them, English (UK), Spanish (Latin America) and French (Canada) among them. When
+  a mod's text is for another language than the one the game shows, its `[mods]` line says which one to pick.
 - The mod's `romfs` folder is looked for up to three folders down (`<mod>\romfs`, `<mod>\0100BC0018138000\romfs`,
   `<mod>\atmosphere\contents\0100BC0018138000\romfs`); a folder named for another game's title ID is skipped.
 - Only mods of the game's files: mods that patch the game's program (`exefs`, cheats) don't apply to the recompiled

@@ -183,7 +183,7 @@ chosen, before anything reads the switches.
 | `LARECOMP_LOG_HITCH_MS` | ms | Log every gap between presents longer than this. |
 | `LARECOMP_SLOW_FRAME_MS` | ms | Log a `[slow]` line for frames slower than this, with what the renderer did (default 50, 0 off). |
 | `LARECOMP_HANG_DUMP` | seconds | Write a `[hang]` dump when the game or renderer is stuck this long (default 30, 0 off). |
-| `LARECOMP_LOG_FILES` | 1 | Log each game file read. |
+| `LARECOMP_LOG_FILES` | 1 | Log each game file read: every file a read covers (the game reads in aligned blocks, so the file before or after the one it wants can show up too). |
 | `LARECOMP_LOG_LEVELREQ` | 1 | Log each level change request (level and spawn point). |
 | `LARECOMP_LOG_LINK` | frames | Log Link's position every N frames. |
 | `LARECOMP_LOG_FLAGS` | 1 | Log event flag changes in the loaded save. |

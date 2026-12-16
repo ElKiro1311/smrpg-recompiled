@@ -1079,9 +1079,10 @@ static void tab_display_smrpg(void) {
     opt_begin("##video", scale);
     opt_section("Game");
     {   // (the language of the game's text: runtime/services/am.c GetDesiredLanguage; Automatic = Windows's)
-        static const char *langs[N_LANGUAGES] = {"Automatic (Windows')", "Japanese", "English", "Spanish", "French",
-                                                 "German", "Italian", "Dutch", "Russian", "Korean", "Chinese (Simplified)",
-                                                 "Chinese (Traditional)"};
+        static const char *langs[N_LANGUAGES] = {"Automatic (Windows')", "Japanese", "English (US)", "English (UK)",
+                                                 "Spanish (Spain)", "Spanish (Latin America)", "French (France)",
+                                                 "French (Canada)", "German", "Italian", "Dutch", "Russian", "Korean",
+                                                 "Chinese (Simplified)", "Chinese (Traditional)"};
         bool pending = g_settings.language != g_settings_boot.language;
         opt_choice("Game language", &g_settings.language, langs, N_LANGUAGES, LANG_AUTO,
                    pending ? "The language of the game's text (menus, dialogue) and of this menu. The game's own text "

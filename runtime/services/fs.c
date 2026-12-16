@@ -237,6 +237,69 @@ void fs_romfs_host_path(const char *rel, char *out, size_t cap) {
     else snprintf(out, cap, "%s/%s", g_romfs_dir, rel ? rel : "");
 }
 
+// (SMRPG) The game's text languages: the suffix of their tables in Data/StreamingAssets/data_tbl/lang/
+// (message_<suffix>.tbl, menu_text_<suffix>.tbl) and the code the game is told for each (runtime/settings.c).
+static const struct { const char *suffix, *code; } k_text_langs[] = {
+    {"jpn", "ja"}, {"eng_us", "en-US"}, {"eng", "en-GB"}, {"esp", "es"}, {"esp_us", "es-419"}, {"fra", "fr"},
+    {"fra_us", "fr-CA"}, {"deu", "de"}, {"ita", "it"}, {"nld", "nl"}, {"kor", "ko"}, {"chn", "zh-Hans"},
+    {"twn", "zh-Hant"}};
+#define N_TEXT_LANGS (int)(sizeof k_text_langs / sizeof *k_text_langs)
+
+static bool ascii_prefix(const char *s, const char *prefix) {  // (letters without case)
+    for (; *prefix; s++, prefix++) {
+        char x = *s >= 'A' && *s <= 'Z' ? (char)(*s + 32) : *s, y = *prefix >= 'A' && *prefix <= 'Z' ? (char)(*prefix + 32) : *prefix;
+        if (x != y) return false;
+    }
+    return true;
+}
+// Which of the game's text languages the RomFS path rel is a table of (an index into k_text_langs), or -1.
+static int text_lang_of(const char *rel) {
+    static const char dir[] = "Data/StreamingAssets/data_tbl/lang/";
+    if (!ascii_prefix(rel, dir)) return -1;
+    const char *n = rel + sizeof dir - 1;
+    if (ascii_prefix(n, "message_")) n += 8;
+    else if (ascii_prefix(n, "menu_text_")) n += 10;
+    else return -1;
+    size_t l = strlen(n);
+    char sfx[16];
+    if (l < 5 || l - 4 >= sizeof sfx || !ascii_ieq(n + l - 4, ".tbl")) return -1;
+    memcpy(sfx, n, l - 4), sfx[l - 4] = 0;
+    for (int k = 0; k < N_TEXT_LANGS; k++)
+        if (ascii_ieq(sfx, k_text_langs[k].suffix)) return k;
+    return -1;
+}
+// (SMRPG) A mod that changes the game's text, but not that of the language the game shows: the log says so, and what to
+// pick to see it. A translation replaces one language's text (British English, say), and the game shows only the one
+// it is set to (the port's English used to be only the US one: issue #25, a translation that "did nothing").
+static void mods_text_hint(int m, const char *name, const char *root) {
+    extern const char *settings_language(void);
+    extern const char *settings_language_name_of(const char *code);
+    const char *set = settings_language(), *shown = "en-US";  // (told a language it has no text for: US English)
+    for (int k = 0; k < N_TEXT_LANGS; k++)
+        if (!strcmp(set, k_text_langs[k].code)) shown = set;
+    char langs[256] = "";
+    size_t rl = strlen(root);
+    unsigned seen = 0;
+    int n = 0;
+    for (int i = 0; i < g_base.nfiles; i++) {
+        const RomfsLayoutFile *f = &g_base.files[i];
+        if (f->mod != m || strncmp(f->path, root, rl) || f->path[rl] != '/') continue;
+        int k = text_lang_of(f->path + rl + 1);
+        if (k < 0 || (seen >> k & 1)) continue;
+        seen |= 1u << k;
+        if (!strcmp(k_text_langs[k].code, shown)) return;  // (it changes the text the game shows)
+        size_t u = strlen(langs);
+        snprintf(langs + u, sizeof langs - u, "%s%s", n ? ", " : "", settings_language_name_of(k_text_langs[k].code));
+        n++;
+    }
+    if (!n) return;
+    char why[128] = "";
+    if (strcmp(set, shown)) snprintf(why, sizeof why, " (Game language: %s, which it has no text for)",
+                                     settings_language_name_of(set));
+    LOG("[mods] %s: its text is for %s, but the game shows %s%s: pick %s in Video > Game language to see it\n", name,
+        langs, settings_language_name_of(shown), why, n == 1 ? langs : "one of those");
+}
+
 static void base_open(void) {
     if (g_base_open) return;
     char path[1100], why[256] = "";
@@ -258,6 +321,7 @@ static void base_open(void) {
             if (!st[i].read) LOG("[mods] %s: %s can't be read, left out\n", names[i], mods[i]);
             else LOG("[mods] %s: %d of the game's files replaced, %d added%s (%s)\n", names[i], st[i].replaced,
                      st[i].added, st[i].kept ? ", some left to a mod before it" : "", mods[i]);
+            if (st[i].read) mods_text_hint(i, names[i], mods[i]);
             rt_mods_on += st[i].read;
         }
         if (rt_mods_on) LOG("[mods] %d mod%s on\n", rt_mods_on, rt_mods_on == 1 ? "" : "s");
@@ -356,9 +420,12 @@ RT_ON_RESET(fs_reset) {
     g_save_dir = "save";
 }
 
+// By offset, and an empty file before the one that starts where it does: then the files' ends rise in order too, which
+// the searches by offset count on (romfs_file_from, romfs_file_at; qsort may put equal offsets either way round).
 static int rom_cmp(const void *a, const void *b) {
     const RomFile *x = a, *y = b;
-    return x->off < y->off ? -1 : x->off > y->off;
+    if (x->off != y->off) return x->off < y->off ? -1 : 1;
+    return x->size < y->size ? -1 : x->size > y->size;
 }
 
 static void rom_dir_path(const uint8_t *dmeta, uint32_t dsize, uint32_t dir, char *out, size_t cap) {
@@ -671,6 +738,18 @@ static ssize_t romfs_read(uint8_t *dst, uint64_t size, uint64_t off) {
     return (ssize_t)done;
 }
 
+// The first RomFS file (an index into rom_files, which is sorted by offset) that ends past image offset off; rom_nfiles
+// when none does.
+static int romfs_file_from(uint64_t off) {
+    int lo = 0, hi = rom_nfiles;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (rom_files[mid].off + rom_files[mid].size <= off) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
 // Path of the RomFS file containing image offset `off` (NULL if none).
 const char *romfs_file_at(uint64_t off) {
     int lo = 0, hi = rom_nfiles - 1;
@@ -698,12 +777,17 @@ static void storage(Service *s, IpcReq *req, IpcResp *resp) {
         if (size > b->size) size = b->size;
         ssize_t n = romfs_read((uint8_t *)(uintptr_t)b->addr, size, off);
         if (n < 0) LOG("[fs] storage read failed at %llx: %s\n", off, strerror(errno));
-        {
-            const char *path = romfs_file_at(off);
+        {   // every file the read covers: the game reads in aligned blocks, so a read can start in the file before the
+            // one it wants (naming only the file at its start named that one: Russian / English looked like they read
+            // the same tables, German the Chinese ones)
             static const char *last;
-            if (path && path != last) {
+            static int log_files = -1;
+            if (log_files < 0) log_files = getenv("LARECOMP_LOG_FILES") != NULL;
+            for (int i = romfs_file_from(off); i < rom_nfiles && rom_files[i].off < off + size; i++) {
+                const char *path = rom_files[i].path;
+                if (!rom_files[i].size || path == last) continue;
                 last = path;
-                if (getenv("LARECOMP_LOG_FILES")) LOG("[fs] read %s\n", path);
+                if (log_files) LOG("[fs] read %s\n", path);
                 romfs_file_read_hook(path);
             }
         }

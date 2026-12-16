@@ -88,15 +88,19 @@ Settings g_settings = {
 #endif
 };
 
-// The game's own text languages: its RomFS carries these per region (regionUS/USen|USes|USfr, regionEU/EUen|EUes|...,
-// regionJP/JPja, regionKR/KRkr, regionTW/TWch, regionCN/CNch), and the game picks one from the system language it
-// reads back (runtime/services/am.c), exactly as it does on the console. Codes as the Switch reports them, except for
-// the Chinese ones: the game only recognizes zh-Hans / zh-Hant and falls back to Japanese when told zh-CN / zh-TW.
-const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "es", "fr", "de", "it", "nl", "ru", "ko",
-                                                   "zh-Hans", "zh-Hant"};
-const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English", "Spanish", "French", "German",
-                                                   "Italian", "Dutch", "Russian", "Korean", "Chinese (Simplified)",
-                                                   "Chinese (Traditional)"};
+// The game's own text languages: (SMRPG) a set of tables each in Data/StreamingAssets/data_tbl/lang/ (message_<x>.tbl,
+// menu_text_<x>.tbl): jpn, eng_us (en-US), eng (en-GB), esp (es: Spain), esp_us (es-419: Latin America), fra (fr:
+// France), fra_us (fr-CA: Canada), deu, ita, nld, kor, chn (zh-Hans), twn (zh-Hant). The game picks one from the
+// system language it reads back (runtime/services/am.c), exactly as it does on the console; told one it has no text
+// for (ru), it shows US English. Codes as the Switch reports them, except for the Chinese ones: the game only
+// recognizes zh-Hans / zh-Hant and falls back to Japanese when told zh-CN / zh-TW. (A translation mod replaces one of
+// these sets: runtime/services/fs.c says which, when it isn't the one the game shows - issue #25.)
+const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "en-GB", "es", "es-419", "fr", "fr-CA",
+                                                   "de", "it", "nl", "ru", "ko", "zh-Hans", "zh-Hant"};
+const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English (US)", "English (UK)",
+                                                   "Spanish (Spain)", "Spanish (Latin America)", "French (France)",
+                                                   "French (Canada)", "German", "Italian", "Dutch", "Russian", "Korean",
+                                                   "Chinese (Simplified)", "Chinese (Traditional)"};
 
 // LANG_AUTO: the host's own language (LANG=es_ES.UTF-8 -> es), en-US when it is none of the game's. Linux only:
 // macOS / Windows apps get no locale variables from the system, so Auto is English there (pick one in settings).
@@ -152,12 +156,13 @@ const char *settings_language(void) {
     return i > LANG_AUTO && i < N_LANGUAGES ? g_language_codes[i] : host_language();
 }
 
-const char *settings_language_name(void) {
-    const char *c = settings_language();
+const char *settings_language_name_of(const char *c) {
     for (int i = 0; i < N_LANGUAGES; i++)
-        if (!strcmp(c, g_language_codes[i])) return g_language_names[i];
-    return "English";
+        if (c && !strcmp(c, g_language_codes[i])) return g_language_names[i];
+    return "English (US)";
 }
+
+const char *settings_language_name(void) { return settings_language_name_of(settings_language()); }
 
 int settings_aniso(void) { return g_settings.aniso; }  // (SMRPG: the renderer, textures.c vk_sampler)
 int settings_shadows(void) { return g_settings.shadows; }  // (SMRPG: tools/game_overrides.c shadow_tick)
