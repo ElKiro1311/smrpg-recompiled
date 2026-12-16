@@ -132,11 +132,14 @@ GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | (shasum -a 256
 # 0.60.2: smrpg_v1_0_1.h gained the rows of runtime/hle/il2cpp_catch.c, which the game code doesn't use: 1.0.1's
 # game_overrides.c is byte for byte the same. 0.67.0: runtime/simd_fp.h's multiply-adds in double precision only
 # change code built without FMA, which the Windows builder builds again by itself (" fma-in-double" in its base.txt);
-# x86-64-v3's, every Linux build's, is byte for byte 0.66.0's. Each system has its own id, the flags are in it: Windows
-# first, then Linux x86_64.)
+# x86-64-v3's, every Linux build's, is byte for byte 0.66.0's. 0.68.2: smrpg_v1_0_1.h gained the rows of
+# runtime/hle/field_motion.c, which the game code doesn't use either: game_overrides.c and the SMRPG patches are byte
+# for byte 0.68.1's, for both versions. Each system has its own id, the flags are in it: Windows first, then Linux
+# x86_64.)
 GAMELIB_SAME := 69cfa69b6a55a9b9:6a7518295c844a25 5c7cb8136c4e3fba:dbd343898903f5dd \
                 c760a9b43de779c9:6a7518295c844a25 4507c27484eba775:dbd343898903f5dd \
-                ba36618e9a47751a:6792ec6eda6be86b fb95e92dca0ea157:14436331fcc29a73
+                ba36618e9a47751a:6792ec6eda6be86b fb95e92dca0ea157:14436331fcc29a73 \
+                9b09110d77e199d2:6792ec6eda6be86b b861e7c41c1b73e9:14436331fcc29a73
 GAMELIB_ID := $(or $(patsubst $(GAMELIB_ID):%,%,$(filter $(GAMELIB_ID):%,$(GAMELIB_SAME))),$(GAMELIB_ID))
 # The library's own id adds the game's main build ID (what `make gen` generated from: $(GEN)/main/main_build_id.txt),
 # so game code for another game version is never loaded (runtime/gamelib.h gamelib_full_id)
