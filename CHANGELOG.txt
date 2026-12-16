@@ -11,6 +11,40 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.69.0-beta (2026-12-16) - All the game's languages (English UK, Spanish Latin America, French Canada) and translation
+mods (issue #25)
+  1. Issue #25: a Russian translation, put in mods\ the right way, changed nothing: the game kept its English text.
+  2. The cause, found with test mods: the game has two sets of text tables each for English, Spanish and French
+     (Data/StreamingAssets/data_tbl/lang/: eng_us and eng, esp and esp_us, fra and fra_us) and shows the set of the
+     console's language: English (US) or English (UK), Spanish (Spain) or Spanish (Latin America), French (France) or
+     French (Canada). The port only offered English (US), Spanish (Spain) and French (France), so the British English,
+     Latin American Spanish and Canadian French sets were never shown, and neither was a mod that replaces one of
+     them: with German text in the British English tables, the port served the mod's files ("[mods] ... 2 of the
+     game's files replaced") and the screen stayed in English. Russian doesn't help: the game has no Russian text, and
+     told Russian it shows US English.
+  3. Video > Game language now has all the game's languages, as the console does: English (US), English (UK), Spanish
+     (Spain), Spanish (Latin America), French (France) and French (Canada), and the rest as before. "English",
+     "Spanish" and "French" are now called "English (US)", "Spanish (Spain)" and "French (France)", with the same text
+     as before; a saved setting keeps its language, and Automatic picks the same one as before. English (UK) has the
+     same text as English (US) (the game's two tables are the same, in 1.0.0 and 1.0.1) and writes dates day first;
+     Latin American Spanish and Canadian French have text of their own.
+  4. When a mod changes the game's text, but not that of the language the game shows, the log says so and what to
+     pick: "[mods] <mod>: its text is for English (UK), but the game shows English (US): pick English (UK) in Video >
+     Game language to see it". The Mods section of GUIDE.md (and of GUIDE.es.md) says it too.
+  5. LARECOMP_LOG_FILES=1 named the wrong file at times: the game reads its data in aligned blocks, so a read can start
+     in the file before the one it wants, and only the file at the start of the read was named (English and Russian
+     seemed to read the British English tables, German the Chinese ones). It now names every file a read covers.
+  6. The game code doesn't change: updating builds nothing again, on Windows or Linux.
+  Tested on the load screen with test mods that change a word in a language's tables ("New Game" and the like), with
+     the 1.0.0 copy: English (UK) shows the British English one (and dates day first), Spanish (Latin America) the
+     Latin American one, French (Canada) the Canadian one; English (US) and Russian show the US English one, as
+     before. With the German mod above, English (US) and Russian stay in English and the log says to pick English
+     (UK); with English (UK) the load screen is in German ("Neues Spiel", "Pilz-Palast", "Laden"). On Linux, the
+     tarball unpacked over a 0.68.2 install with the 1.0.1 copy: "Already built", and the game starts and plays. The
+     Windows zip as RecompLauncher installs it, over 0.68.2 with the 1.0.1 copy: updating took 3 seconds (nothing
+     built again), and with the German mod the load screen is in German with English (UK) and in English with
+     English (US), the log saying to pick English (UK).
+
 0.68.2-beta (2026-12-16) - Soft lock above 60 FPS when you first talk to the Chancellor (issue #24)
   1. Issue #24: at 240 FPS the game could soft lock in the throne room, the first time you talk to the Chancellor: the
      second time Mario turns into Peach, the figure stood still and the scene never went on. At 120 FPS it didn't.
