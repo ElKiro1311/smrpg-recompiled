@@ -170,21 +170,28 @@ int rt_cheat_signal_ring(int level, int hidden_boxes) {
     return 2;
 }
 
-// CommandPush.is_button_down (0x7001ce8b40): the action command Super Jump
-// (and every other timed-press skill) really uses. Its fields: _start_frame
-// +0x10, _succeed_start_frame +0x14, _succeed_end_frame +0x18. On: count as
-// pressed exactly when the frame is in the succeed window, so the chain
-// continues with no button at all. Super Jump lands as successive PUSH
-// commands (set_up_push re-arms each jump), not CommandRepeatHits.
+// CommandPush.is_button_down (0x7001ce8b40): the timed press of every PUSH action command: a normal attack's hit and
+// each landing of Super Jump (set_up_push re-arms one per jump; not CommandRepeatHits). Its fields: _start_frame +0x10,
+// the success window _succeed_start_frame +0x14 .. _succeed_end_frame +0x18, and inside it the perfect one,
+// _sweetspot_start_frame +0x1c .. _sweetspot_end_frame +0x20 (is_sweetspot_frame: start <= frame <= end).
+// On: count as pressed when the frame is in the perfect window, so the press is graded perfect and the chain continues
+// with no button at all. Pressing on the success window's first frame (0.65.0 to 0.69.0) made a normal attack a good
+// hit, not a perfect one: no sweetspot counted (BattleActionCommand.get_sweetspot_num), so the game's spread of a
+// perfect hit to the other enemies (BattleAnimExcel.is_very_just_hit) never ran (issue #26). A command without a
+// perfect window inside its success one: the success window, as before.
 int rt_cheat_push_button(Cpu *c) {
     if (!g_settings.cheat_action_perfect) return 0;
     uint64_t obj = c->x[0];
-    uint32_t frame = (uint32_t)c->x[1];
-    int start = (int)LD32(obj + 0x14);
-    int end = (int)LD32(obj + 0x18);
-    if ((int)frame >= start && (int)frame < end) {
+    int frame = (int)(uint32_t)c->x[1];
+    int start = (int)LD32(obj + 0x14), end = (int)LD32(obj + 0x18);
+    int sweet_start = (int)LD32(obj + 0x1c), sweet_end = (int)LD32(obj + 0x20);
+    if (sweet_start <= sweet_end && sweet_start >= start && sweet_end <= end) {
+        start = sweet_start;
+        end = sweet_end + 1;
+    }
+    if (frame >= start && frame < end) {
         static uint64_t last;
-        note(&last, "Super Jump: forced perfect press in succeed window");
+        note(&last, "timed press: forced perfect press");
         c->x[0] = 1;
         return 1;
     }

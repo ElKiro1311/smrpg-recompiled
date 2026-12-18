@@ -11,6 +11,27 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.69.1-beta (2026-12-18) - "Action commands always perfect" makes a normal attack perfect again, so it spreads to the
+other enemies (issue #26)
+  1. Issue #26: with "Action commands always perfect" on (Cheats tab), a perfect normal attack no longer damaged the
+     other enemies, as a perfect hit does in this version of the game; pressing in time by hand, with the option off,
+     still did. It worked until 0.64.x.
+  2. The cause: since 0.65.0 (issue #22, Super Jump chaining by itself) the option presses the button of every timed
+     press (CommandPush) itself, on the first frame of its success window. For a normal attack that is a good hit, not
+     a perfect one: the perfect window is a later part of it (CommandPush._sweetspot_start_frame/_end_frame), so the
+     game counted no perfect press (BattleActionCommand.get_sweetspot_num) and skipped the spread
+     (BattleAnimExcel.is_very_just_hit, which also needs a melee hit: Geno's shot, for one, never spreads), and the hit
+     did less damage than a perfect one.
+  3. The option now presses inside the perfect window, as the game's own is_sweetspot_frame counts it (both ends
+     included). A command whose perfect window is not inside its success window (every landing of Super Jump) is
+     pressed in the success window, as before, so Super Jump still chains by itself.
+  4. Only the program changes (runtime/hle/cheats_smrpg.c); the game code doesn't: updating builds nothing again, on
+     Windows or Linux.
+  Tested in the game, in the same battle (three Goombas, the same scripted inputs, the option on): with 0.69.0, Mario's
+     attack hit its Goomba for 36 and the other one kept its HP; with 0.69.1, the hit is graded perfect (the yellow
+     stars) for 78, the other Goomba takes 36 from the spread, and the battle is won. Super Jump with the option on:
+     77 jumps in a row without a press, as in 0.65.0.
+
 0.69.0-beta (2026-12-16) - All the game's languages (English UK, Spanish Latin America, French Canada) and translation
 mods (issue #25)
   1. Issue #25: a Russian translation, put in mods\ the right way, changed nothing: the game kept its English text.
