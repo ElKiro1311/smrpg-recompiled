@@ -535,6 +535,29 @@ static const char *builtin_src(const char *name, int *stage) {
                "  o = vec4(clamp((c.rgb - m) / (vec3(1.0) - m), 0.0, 1.0), c.a);\n"
                "}\n";
     }
+    // (SMRPG) stereoscopic 3D (exec.c stereo_depth_grab): a coarse grid of the scene's depth buffer for the
+    // auto-convergence. a.xy: the size of the contents in texels; a.zw: the grid's size. One texel per cell, its centre.
+    if (!strcmp(name, "stereo_depth.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D t;\n"
+               "layout(push_constant) uniform P { vec4 a; vec4 b; } pc;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() {\n"
+               "  ivec2 s = ivec2(gl_FragCoord.xy / pc.a.zw * pc.a.xy);\n"
+               "  o = vec4(texelFetch(t, clamp(s, ivec2(0), ivec2(pc.a.xy) - 1), 0).r);\n"
+               "}\n";
+    }
+    // (SMRPG) stereoscopic 3D (exec.c vk_blit_draw, with present.vert): an image as it is, alpha included - the runtime's
+    // menu over each eye's picture, the woven image into the window
+    if (!strcmp(name, "blit.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D t;\n"
+               "layout(location = 0) in vec2 uv;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() { o = texture(t, uv); }\n";
+    }
     if (!strcmp(name, "clear.vert")) {
         *stage = STAGE_VERTEX;
         return "#version 450\n"

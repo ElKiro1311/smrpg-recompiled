@@ -595,6 +595,28 @@ void vk_texpack_unreplace(NvnTexture *t) {
     create_image(t, b);
 }
 
+// ---------------------------------------------------------------- (SMRPG) stereoscopic 3D (runtime/nvn/stereo.h)
+// With 3D on, every command list runs once per eye (exec.c backend_execute), and what the GPU draws for one eye must
+// not be what it draws for the other: a texture the right eye's run writes (a render target, a copy's destination)
+// gets a second backend, forked from the first at that write (vk_stereo_fork). t->backend is the backend of the eye
+// being run; the other one waits here, and the two are exchanged when the eye changes (vk_stereo_swap). Everything that
+// goes through t->backend (views, uploads, per-frame clears, the present) then works per eye without knowing about it.
+// Textures the game fills from memory are never forked: both eyes read the one image.
+extern uint32_t vk_view_gen;
+typedef struct { NvnTexture *t; TexBackend *other; } StereoPair;
+static StereoPair *g_sp;
+static int g_nsp, g_cap_sp;
+static int sp_find(const NvnTexture *t) {
+    for (int i = 0; i < g_nsp; i++) if (g_sp[i].t == t) return i;
+    return -1;
+}
+static TexBackend *stereo_other(const NvnTexture *t) {
+    if (!g_nsp) return NULL;
+    int i = sp_find(t);
+    return i < 0 ? NULL : g_sp[i].other;
+}
+int vk_stereo_pairs(void) { return g_nsp; }
+
 // Live game textures: an in-place reboot (vk_textures_reset) destroys them all.
 static NvnTexture **g_live;
 static int g_nlive, g_cap_live;
@@ -608,6 +630,10 @@ static void live_remove(TexBackend *b) {
     NvnTexture *last = g_live[--g_nlive];
     g_live[b->reg - 1] = last;
     if (last->backend) ((TexBackend *)last->backend)->reg = b->reg;
+    {   // (stereoscopic 3D: the other eye's backend of that texture has the same slot)
+        TexBackend *o = stereo_other(last);
+        if (o) o->reg = b->reg;
+    }
     b->reg = 0;
 }
 
@@ -645,8 +671,13 @@ static TexBackend *tex_backend(NvnTexture *t) {
         return b;
     }
     bool resized = screen_follow(t);
+    if (resized) {  // (stereoscopic 3D: the other eye's image is the old size too; made again at its next use)
+        TexBackend *o = stereo_other(t);
+        if (o) o->stale = true;
+    }
     if (b) {
-        if (resized || (b->scalable && (b->ax != g_al_x || b->ay != g_al_y))) {  // output resolution changed: reallocate
+        if (resized || b->stale || (b->scalable && (b->ax != g_al_x || b->ay != g_al_y))) {  // output resolution changed: reallocate
+            b->stale = false;
             destroy_image(b);
             create_image(t, b);
         }
@@ -666,6 +697,16 @@ void backend_texture_destroyed(NvnTexture *t) {
     if (b) {
         extern void vk_alias_texture_destroyed(NvnTexture *t);  // (exec.c copy aliases: a source's contents handed over)
         vk_alias_texture_destroyed(t);
+        extern void vk_stereo_texture_destroyed(NvnTexture *t);  // (exec.c: the depth the auto-convergence reads)
+        vk_stereo_texture_destroyed(t);
+        int si = g_nsp ? sp_find(t) : -1;
+        if (si >= 0) {  // (stereoscopic 3D: the other eye's image)
+            TexBackend *o = g_sp[si].other;
+            g_sp[si] = g_sp[--g_nsp];
+            destroy_image(o);
+            free(o->pending_rgba);
+            free(o);
+        }
         live_remove(b);
         destroy_image(b);
         free(b->pending_rgba);
@@ -673,6 +714,64 @@ void backend_texture_destroyed(NvnTexture *t) {
     }
     t->backend = NULL;
 }
+
+// (stereoscopic 3D) The right eye's run is about to write t: from here on it has an image of its own for that eye,
+// which starts as a copy of the left eye's (a pass may load it). t->backend becomes the new one until the eye changes.
+// Not inside a render pass (the copy is recorded now). false: already forked, or nothing to fork.
+bool vk_stereo_fork(NvnTexture *t) {
+    if (!t || t->dead || sp_find(t) >= 0) return false;
+    TexBackend *b0 = tex_backend(t);
+    if (!b0->image || b0->evicted || b0->replaced) return false;
+    TexBackend *b1 = calloc(1, sizeof *b1);
+    *b1 = *b0;
+    b1->image = VK_NULL_HANDLE, b1->mem = VK_NULL_HANDLE, b1->pending_rgba = NULL, b1->stale = false;
+    create_image(t, b1);
+    b1->gpu_owned = true;
+    if (b1->width == b0->width && b1->height == b0->height && b1->format == b0->format && b1->levels == b0->levels &&
+        b1->layers == b0->layers && b1->depth == b0->depth && b1->samples == b0->samples) {
+        b1->sx = b0->sx, b1->sy = b0->sy;  // (the contents come at the scale they were drawn at)
+        VkCommandBuffer cb = vk_cmd();
+        vk_full_barrier(cb);
+        for (uint32_t lv = 0; lv < b0->levels; lv++) {
+            uint32_t d = b0->depth >> lv;
+            VkImageCopy c = {.srcSubresource = {b0->aspect, lv, 0, b0->layers}, .dstSubresource = {b0->aspect, lv, 0, b0->layers},
+                             .extent = {level_w(b0, lv), level_h(b0, lv), d ? d : 1}};
+            rec_CmdCopyImage(cb, b0->image, VK_IMAGE_LAYOUT_GENERAL, b1->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        }
+        vk_full_barrier(cb);
+    }
+    if (g_nsp == g_cap_sp) { g_cap_sp = g_cap_sp ? g_cap_sp * 2 : 64; g_sp = realloc(g_sp, (size_t)g_cap_sp * sizeof *g_sp); }
+    g_sp[g_nsp++] = (StereoPair){t, b0};
+    t->backend = b1;
+    vk_view_gen++;
+    return true;
+}
+
+// (stereoscopic 3D) The eye changes: each forked texture takes its other backend.
+void vk_stereo_swap(void) {
+    for (int i = 0; i < g_nsp; i++) {
+        TexBackend *cur = g_sp[i].t->backend;
+        g_sp[i].t->backend = g_sp[i].other;
+        g_sp[i].other = cur;
+    }
+    vk_view_gen++;  // (exec.c's per-frame view memo and its kept descriptor sets name the other eye's views)
+}
+
+// (stereoscopic 3D) 3D was turned off (the left eye is the current one): the right eye's images go.
+void vk_stereo_release(void) {
+    for (int i = 0; i < g_nsp; i++) {
+        TexBackend *o = g_sp[i].other;
+        destroy_image(o);
+        free(o->pending_rgba);
+        free(o);
+    }
+    if (g_nsp) LOG("[stereo] 3D off: %d right-eye images released\n", g_nsp);
+    g_nsp = 0;
+}
+
+// (stereoscopic 3D) the backend of the eye that is not being run now (the present reads both); NULL: not forked, both
+// eyes see t->backend
+TexBackend *vk_stereo_other(NvnTexture *t) { return t ? stereo_other(t) : NULL; }
 
 // (SMRPG) The video memory of the game's textures by class, for the menu's meter (runtime/ui/perf_meter.c): [0] the
 // render targets at the internal resolution (scalable: they grow with it and with supersampling), [1] the HD textures
@@ -686,6 +785,13 @@ void vk_vram_by_kind(uint64_t out[3]) {
         VmaAllocationInfo ai;
         vmaGetAllocationInfo(g_vk.vma, b->mem, &ai);
         out[b->replaced ? 1 : b->scalable ? 0 : 2] += ai.size;
+    }
+    for (int i = 0; i < g_nsp; i++) {  // (stereoscopic 3D: the other eye's)
+        TexBackend *b = g_sp[i].other;
+        if (!b || !b->mem) continue;
+        VmaAllocationInfo ai;
+        vmaGetAllocationInfo(g_vk.vma, b->mem, &ai);
+        out[b->scalable ? 0 : 2] += ai.size;
     }
 }
 

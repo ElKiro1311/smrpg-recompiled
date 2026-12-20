@@ -11,6 +11,103 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.70.0-beta (2026-12-19) - Stereoscopic 3D: side by side, over-under and LeiaSR displays
+  1. Video > Display > "3D" (also in the start screen's Settings: the same tab): Off, Side by side, Over-under or LeiaSR
+     display, with "3D depth", "Auto-convergence", "Convergence" (auto off), "Solid battle boxes" and "Swap eyes" under
+     it. larecomp.ini: stereo_mode, stereo_depth, stereo_conv, stereo_auto, stereo_solid, stereo_swap. "Reset" and
+     "Modest PC" turn it off.
+  2. How: the game is drawn from two cameras. With 3D on, the Vulkan backend runs each of the game's command lists
+     twice, once per eye (vulkan/exec.c backend_execute); every texture the right eye's run writes gets an image of its
+     own for that eye (vulkan/textures.c vk_stereo_fork), and what a list writes to the game's memory is put back
+     between the two runs. The two runs differ in the camera only: the copy of a constant buffer a draw binds gets the
+     camera matrices in it replaced by the eye's (runtime/nvn/stereo.c: projections and view-projections, and their
+     inverses, found by their shape and remembered per program). The eye's camera is the game's moved sideways with its
+     frustum sheared back (parallel axes).
+  3. Shadows and shaders: the sun's shadow map and the other maps are not a camera of the screen's shape, so they are
+     drawn the same for both eyes and the lighting reads them with world positions, as in 2D. What a shader rebuilds
+     from the depth buffer needs the eye's inverse matrices: the characters' shadow decals did (seen by leaving them out,
+     LARECOMP_STEREO_NO_INV=1: the shadow slid off Mario's feet, to the left in one eye and to the right in the other).
+     A camera matrix is told by three things: a w row of length 1, x and y rows perpendicular and in the screen's
+     proportion, and a z row along the w row. The last was added after wrong highlights on the hexagonal tiles of the
+     bridge to Bowser's Keep, different in each eye and from frame to frame (seen in recordings of the side by side
+     picture): 16 floats astride an object's two matrices (the last column of object-to-world, then three of
+     world-to-object) passed the first two for objects turned the right way, and the eye's "camera" bent their normals.
+     Checked at that frame of the intro: the two eyes' tiles are the 2D ones again, and every matrix still replaced
+     has the camera's own w row (LARECOMP_STEREO_LOG=1 with a debug frame prints it).
+     Two more of the kind, seen in a battle in Bowser's Keep (the Item / Special / Attack / Other labels had a depth of
+     their own, behind the character they are drawn over): the interface's orthographic projection read the other
+     way round, and floats astride the matrices of its flat quads. Neither passes now (a matrix affine in either
+     layout; a w row that is exactly one axis without being a projection alone): the labels are at the screen's
+     depth like the rest of the interface, and only the scene's camera is replaced in that frame.
+     The eyes also look a little closer than the game's camera (rows x and y of the eye's matrix times 1 + the
+     separation, what the eye would otherwise see of infinity past the picture's edge): the game leaves out what its
+     own camera does not see, and there a statue's base came and went at the left edge of both eyes for a frame or
+     two. It first went by how far the picture reached in the depth grid; in a player's LeiaSR recording of a battle
+     the far wall then jumped for two frames, six times a second: one grid in ten came back different and pumped the
+     picture in and out. Against that kind of grid: the amount no longer depends on the grid, the convergence and the
+     spread follow the middle of the last three grids' answers (the first of a shot as it is), and a camera found in
+     a pass with another depth target than the scene's of the last frames is not taken for the frame's camera (it
+     would be a cut, there and back). None of this was reproduced in test runs (a scripted walk into the same
+     battle, hidden and full screen on the display, side by side and LeiaSR: steady before and after), so it is by
+     reasoning from the recordings.
+     Water reflections (Tadpole Pond): the game first draws what the water mirrors into a 1024 x 1024 image, with its
+     camera mirrored in the water's level, and the water looks it up by place on the screen. That pass was left alone
+     (not the screen's shape), so both eyes had the same reflection: flat at the screen's depth, in front of the water
+     around it. Now the mirrored camera gets the eye's shift too. It is told by its near plane, laid on the water (the
+     difference of its z and w rows is a level plane); nothing else in a pass of another shape is touched, and it is
+     never taken for the frame's camera (auto-convergence). Seen at the pond: the characters' reflection 0.2 to 0.5%
+     of the width apart, the plants' and trees' 0.7 to 1.6%, the clouds' 2% (0 before).
+  4. Interface: the game's own (orthographic) lands at the screen's depth in both eyes. The runtime's menu, the FPS
+     counter and the panels are drawn by ImGui once into an image of their own and laid over each eye's picture
+     (vulkan/device.c stereo_present); with the menu open in a split mode ImGui draws the pointer too.
+  5. Auto-convergence: a 48 x 27 grid of the scene's depth is read back each frame (no wait: it arrives a frame or two
+     later). The screen's plane follows the depth below which an eighth of the picture lies, smoothed, and the cameras
+     are spread until the scene's bulk has the parallax "3D depth" asks for (this game looks at small scenes from far
+     away: a fixed pair gave a room a tenth of the depth), up to 6 times and never past 5% of the width at the default
+     depth for what is infinitely far. At a camera cut (position, direction or lens jump from one frame to the next)
+     the picture is flat from the cut's own frame until the new shot's depth is back, then comes back in: without that,
+     a room 45 away after a movie plane 1000 away would have jumped out of the screen. A picture all at one depth (a
+     movie) sits at the screen.
+  6. Output: side by side and over-under draw each eye into its half of the window. LeiaSR displays (Acer SpatialLabs,
+     Samsung Odyssey 3D) are woven by the display's own runtime, loaded from its installation (LeiaSR, Acer SpatialLabs
+     or Samsung Odyssey 3D Hub: nothing of it is in the repository or the releases). It weaves with Direct3D, so both
+     eyes are drawn into an image shared with a Direct3D 11 device (VK_KHR_external_memory_win32), woven there and
+     copied back into the window pixel for pixel (vulkan/vk_leia.c). The weaver is made on a thread of its own: with the
+     runtime installed and no such display, its constructor waits for one for good. Until it is there, with HDR on or
+     without the runtime, the picture is side by side and the option says why.
+  7. Not together with AMD FSR / NVIDIA DLSS (one history, of one camera: SMAA is used instead) or any frame generation
+     (AMD, DLSS, Lossless Scaling), which are off while 3D is on. Copy aliases are real copies in 3D.
+  8. Tests: LARECOMP_STEREO, LARECOMP_STEREO_DEPTH, LARECOMP_STEREO_CONV, LARECOMP_STEREO_LOG, LARECOMP_STEREO_NO_INV,
+     LARECOMP_LEIA_DIR, LARECOMP_LEIA_TEST (docs/debug-hooks.md); LARECOMP_SET takes stereo, stereo_depth, stereo_conv,
+     stereo_auto, stereo_solid, stereo_swap and show_fps; LARECOMP_SHOT_AT also saves the right eye's image.
+  9. 3D is Vulkan only (Windows; Linux builds it, with the LeiaSR part as "not available").
+  10. 3D, objects black for a frame in one eye now and then (a palm tree's leaves at Tadpole Pond): a camera matrix is
+      looked for only where the shader reads all of it (maxwell/translate.c cbuf_read, stereo.c stereo_scan). The rest
+      of a buffer is whatever the memory held: three columns of an old camera followed by the object's ambient light
+      passed for one, and the eye's shear made that light negative. A patched copy is now shared only by draws that look
+      at the same places in the buffer.
+  11. "Solid battle boxes" (on by default, 3D only): the HP and FP boxes let a quarter of the scene through, which was
+      seen inside them at another depth than theirs; their backgrounds are drawn three times (exec.c
+      stereo_solid_draws).
+  12. The flicker recorder: LARECOMP_FLICKER, play-flicker.cmd, F8 (vulkan/vk_flicker.c, docs/debug-hooks.md).
+  Tested in the game (Windows 11, RTX 5090, Ryzen 9 9950X3D, hidden window): the opening, the title, the first
+     cutscene, Bowser's Keep's first room and a Mushroom Way battle, side by side and over-under, switching modes while
+     playing; 0 skipped draws, no crash. The two eyes' images compared block by block: the interface at 0, the room from
+     -5 to +19 pixels of 1280 at "3D depth" 100, the cutscene from -0.5% to +2.6% of the width. Cost, same scene: twice
+     the draws and passes exactly; the render thread 1.0 -> 2.0 ms per frame (1.9 times); GPU at 4320p with the limit at
+     240 FPS, 2.1 -> 4.7 ms per frame (2.2 times; 240 -> 214 FPS). At 60 FPS the GPU's own figure says nothing (it
+     changes its clock with the load).
+  LeiaSR, on a Samsung Odyssey 3D (G90XF, 3840x2160, SR Platform 1.34.10), borderless: the weaver is made in a frame
+     or two (again after the window went from 1280x720 to the display's size), 60 FPS, 0 skipped draws; the captured
+     window is interleaved per subpixel along the lens's slant, the far statues doubled and Mario, the game's panel
+     and the FPS counter whole; with nobody in front of the display's camera, a plain picture. Seen in captures, not
+     by eye on the display: whether left and right are the right way round is for "Swap eyes". With the runtime
+     installed and no display, the weaver waits and the picture is side by side; LARECOMP_LEIA_TEST=1 runs the detour
+     with a Direct3D copy in place of the weave.
+  Khronos validation layer 1.4.363, 2D and every 3D mode: one warning, the same in 2D and before 3D is on (a fragment
+     output with no color attachment).
+  Not tested: Linux, AMD and Intel GPUs, and the rest of the game beyond those places.
+
 0.69.1-beta (2026-12-18) - "Action commands always perfect" makes a normal attack perfect again, so it spreads to the
 other enemies (issue #26)
   1. Issue #26: with "Action commands always perfect" on (Cheats tab), a perfect normal attack no longer damaged the

@@ -1,0 +1,513 @@
+// (SMRPG) Stereoscopic 3D on LeiaSR displays (Acer SpatialLabs, Samsung Odyssey 3D, Dimenco / Leia "Simulated
+// Reality" panels): Menu > Video > Display > "3D" > "LeiaSR display". See runtime/nvn/stereo.h for the 3D itself.
+//
+// Such a display shows each eye its own picture without glasses: a lens sheet over the panel sends alternate
+// subpixels to the left and to the right eye, and a camera on the display follows the viewer's eyes. Which subpixel
+// goes to which eye depends on where the eyes are and on where on the panel the picture is, so the two pictures are
+// interleaved ("woven") for every frame by the display's own runtime, the SR Platform that its software installs
+// (LeiaSR, Acer SpatialLabs or Samsung Odyssey 3D Hub). None of it is in this repository or in the releases: its DLLs
+// are loaded from that installation, and without it (or without such a display) the mode falls back to side by side.
+//
+// The runtime weaves with Direct3D or OpenGL, not Vulkan, so the frame makes a detour:
+//   1. Vulkan draws both eyes side by side, at full size each, into an image A (2w x h) that is a Direct3D 11 texture
+//      shared with Vulkan (VK_KHR_external_memory_win32);
+//   2. that work is submitted and waited for; a Direct3D 11 device on the same GPU runs the runtime's weaver from A
+//      into a second shared texture B (w x h) and is waited for too;
+//   3. Vulkan copies B into the window, pixel for pixel (the weave is per subpixel: no scaling, no filtering, no HDR
+//      encoding after it), and presents as always.
+// The weaver is told the window, so it knows where on the panel those pixels land.
+//
+// The runtime's interface is C++ (MSVC): classes exported by name from SimulatedRealityCore.dll and
+// SimulatedRealityDirectX.dll. Their public classes hold one pointer to the implementation, and the functions used
+// here are plain exported member functions (not virtual): called as C functions with the object first, as the x64
+// calling convention has it. The objects are created by the DLLs' own functions (SRContext::create) or, for the
+// weaver, constructed by its exported constructor in memory of ours. Checked against SR Platform 1.34.10; a runtime
+// without one of the names is reported as not usable. The runtime reports errors by throwing C++ exceptions, which
+// this C code can't catch as such: sr_guard runs a call with a net under it and turns an exception nobody handled
+// into "false".
+//
+// Tested on a Samsung Odyssey 3D (G90XF, 3840x2160, SR Platform 1.34.10), borderless at its resolution: the weaver
+// is made in a frame or two, made again when the window changes size, and the window's image comes out interleaved
+// per subpixel along the lens's slant, with what is at the screen's depth (the interface) left whole; with nobody in
+// front of the display's camera the runtime gives a plain picture. Checked from captures of the window: which eye
+// gets which picture has to be seen on the display ("Swap eyes" exchanges them).
+#include "vk_leia.h"
+
+#ifdef _WIN32
+#define COBJMACROS
+#define VK_USE_PLATFORM_WIN32_KHR
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <vulkan/vulkan_win32.h>
+
+#include <stdarg.h>
+#include <stdio.h>
+
+#include "vk.h"
+#include "record.h"
+#include "../../platform.h"
+#include "../../rt.h"
+
+static struct {
+    // 0 not tried yet, 1 ready, 2 starting (the worker thread is making the weaver), -1 failed (status says why): not
+    // tried again until the mode is chosen again
+    int state;
+    char status[200];
+    HMODULE core, dx;
+    // the runtime's functions (see the header comment)
+    void *(*ctx_create)(int mode);
+    void (*ctx_initialize)(void *ctx);
+    void (*ctx_delete)(void *ctx);
+    void *(*weaver_ctor)(void *self, void *ctx, ID3D11Device *dev, ID3D11DeviceContext *dc, unsigned w, unsigned h, HWND hwnd);
+    void (*weaver_dtor)(void *self);
+    void (*weaver_set_input)(void *self, ID3D11ShaderResourceView *srv);
+    void (*weaver_weave)(void *self, unsigned w, unsigned h);
+    void (*weaver_set_latency)(void *self, unsigned long long frames);
+    void *ctx;
+    void *weaver;        // (the object: weaver_mem)
+    uint64_t weaver_mem[32];
+    // Direct3D 11, on the GPU Vulkan uses
+    ID3D11Device *dev;
+    ID3D11DeviceContext *dc;
+    ID3D11Query *done;
+    ID3D11Texture2D *ta, *tb;
+    ID3D11ShaderResourceView *sa;
+    ID3D11RenderTargetView *rb;
+    HANDLE ha, hb;
+    // ... and the same two textures as Vulkan images
+    VkImage ia, ib;
+    VkDeviceMemory ma, mb;
+    VkImageView va, vb;
+    uint32_t w, h;
+    VkFormat fmt;
+    HWND hwnd;
+} L;
+
+// (tests) LARECOMP_LEIA_TEST=1: everything but the display's runtime - the shared images, the wait, Direct3D and the
+// way back - with a stand-in for the weaver: the left half of the window from the left eye's picture and the right
+// half from the right eye's. On a PC without a LeiaSR display this is what can be checked.
+static bool leia_test(void) {
+    static int v = -1;
+    if (v < 0) v = getenv("LARECOMP_LEIA_TEST") && atoi(getenv("LARECOMP_LEIA_TEST")) != 0;
+    return v > 0;
+}
+
+static void fail(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(L.status, sizeof L.status, fmt, ap);
+    va_end(ap);
+    L.state = -1;
+    LOG("[leia] off: %s\n", L.status);
+}
+
+// ---- the net under the runtime's calls
+// An exception nobody handled reaches the process's unhandled-exception filter; ours, in place while a guarded call
+// runs, jumps back to the guard on the thread that armed it (other threads' crashes go on to the usual filter). The
+// call's stack is abandoned as it is: after a false the runtime is not called again.
+static __thread void *sr_jb[5];
+static __thread volatile bool sr_armed;
+static volatile DWORD sr_code;
+static LPTOP_LEVEL_EXCEPTION_FILTER sr_prev;
+static LONG WINAPI sr_filter(EXCEPTION_POINTERS *ep) {
+    if (sr_armed) {
+        sr_armed = false;
+        sr_code = ep->ExceptionRecord->ExceptionCode;
+        __builtin_longjmp(sr_jb, 1);
+    }
+    return sr_prev ? sr_prev(ep) : EXCEPTION_CONTINUE_SEARCH;
+}
+typedef void (*SrCall)(void *arg);
+static __attribute__((noinline)) bool sr_guard(SrCall fn, void *arg) {
+    volatile bool ok = true;
+    static LONG installed;  // (once, for good: the render thread and the worker both guard calls)
+    if (!InterlockedExchange(&installed, 1)) sr_prev = SetUnhandledExceptionFilter(sr_filter);
+    if (__builtin_setjmp(sr_jb) == 0) {
+        sr_armed = true;
+        fn(arg);
+        sr_armed = false;
+    } else {
+        ok = false;
+    }
+    return ok;
+}
+
+// ---- the runtime
+// Where its DLLs are: LARECOMP_LEIA_DIR (tests), the folders its installers use, then wherever Windows finds them (its
+// installers also add the folder to PATH).
+static bool sr_path(const char *name, char *path, size_t cap) {
+    static const char *const dirs[] = {"%LARECOMP_LEIA_DIR%", "%ProgramFiles%\\LeiaSR\\Platform\\bin",
+                                       "%ProgramFiles%\\Acer\\SpatialLabs\\Platform\\bin",
+                                       "%ProgramFiles%\\Simulated Reality\\bin", "%ProgramFiles%\\Dimenco\\Simulated Reality\\bin"};
+    for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) {
+        char dir[MAX_PATH];
+        DWORD n = ExpandEnvironmentStringsA(dirs[i], dir, sizeof dir);
+        if (!n || n > sizeof dir || dir[0] == '%') continue;
+        snprintf(path, cap, "%s\\%s", dir, name);
+        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return true;
+    }
+    return false;
+}
+static HMODULE load_sr(const char *name) {
+    char path[MAX_PATH];
+    if (sr_path(name, path, sizeof path)) {
+        // (its own folder first for what it loads in turn: the runtime's other DLLs and its C++ runtime)
+        HMODULE m = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (m) { LOG("[leia] %s\n", path); return m; }
+    }
+    return LoadLibraryA(name);
+}
+
+bool vk_leia_installed(void) {
+    static int found = -1;
+    if (found < 0) {
+        char path[MAX_PATH];
+        found = sr_path("SimulatedRealityDirectX.dll", path, sizeof path) ||
+                SearchPathA(NULL, "SimulatedRealityDirectX.dll", NULL, sizeof path, path, NULL) != 0;
+    }
+    return found > 0;
+}
+
+const char *vk_leia_status(void) {
+    if (L.state == 2) return "waiting for the display to answer (is a LeiaSR display connected?)";
+    if (L.state > 0) return "";
+    if (L.state < 0) return L.status;
+    return vk_leia_installed() ? "" : "the display's software (LeiaSR, Acer SpatialLabs or Samsung Odyssey 3D Hub) is not installed";
+}
+
+#define SR_FN(lib, field, name) \
+    do { \
+        *(FARPROC *)&L.field = GetProcAddress(lib, name); \
+        if (!L.field) { fail("this version of the display's software lacks %s", #field); return false; } \
+    } while (0)
+static bool sr_load(void) {
+    if (!L.core) L.core = load_sr("SimulatedRealityCore.dll");
+    if (!L.dx) L.dx = load_sr("SimulatedRealityDirectX.dll");
+    if (!L.core || !L.dx) {
+        fail("the display's software (LeiaSR, Acer SpatialLabs or Samsung Odyssey 3D Hub) is not installed");
+        return false;
+    }
+    SR_FN(L.core, ctx_create, "?create@SRContext@SR@@SAPEAV12@W4NetworkMode@12@@Z");
+    SR_FN(L.core, ctx_initialize, "?initialize@SRContext@SR@@QEAAXXZ");
+    SR_FN(L.core, ctx_delete, "?deleteSRContext@SRContext@SR@@SAXPEAV12@@Z");
+    SR_FN(L.dx, weaver_ctor, "??0PredictingDX11Weaver@SR@@QEAA@AEAVSRContext@1@PEAUID3D11Device@@PEAUID3D11DeviceContext@@IIPEAUHWND__@@@Z");
+    SR_FN(L.dx, weaver_dtor, "??1PredictingDX11Weaver@SR@@QEAA@XZ");
+    SR_FN(L.dx, weaver_set_input, "?setInputFrameBuffer@DX11WeaverBase@SR@@QEAAXPEAUID3D11ShaderResourceView@@@Z");
+    SR_FN(L.dx, weaver_weave, "?weave@DX11WeaverBase@SR@@QEAAXII@Z");
+    SR_FN(L.dx, weaver_set_latency, "?setLatencyInFrames@PredictingDX11Weaver@SR@@QEAAX_K@Z");
+    return true;
+}
+
+static void call_ctx_create(void *arg) {
+    (void)arg;
+    L.ctx = L.ctx_create(5);  // (SRContext's default network mode: what its default constructor passes)
+}
+static void call_weaver_create(void *arg) {
+    (void)arg;
+    memset(L.weaver_mem, 0, sizeof L.weaver_mem);
+    // the picture it weaves from: both eyes side by side, 2w x h
+    L.weaver_ctor(L.weaver_mem, L.ctx, L.dev, L.dc, L.w * 2, L.h, L.hwnd);
+    L.weaver = L.weaver_mem;
+    L.weaver_set_input(L.weaver, L.sa);
+    // (the frame is shown two frames after the eyes were measured: the detour through Direct3D and back)
+    L.weaver_set_latency(L.weaver, 2);
+    L.ctx_initialize(L.ctx);
+}
+// Making the weaver waits for the display: with the runtime installed and no LeiaSR display connected, its
+// constructor asks the display's service for the display again and again, for as long as it takes. So it is made on a
+// thread of its own while the game goes on side by side (vk_leia_images answers false until it is there), and a
+// display connected later is picked up when it answers. work: 0 none, 1 running, 2 made, 3 failed.
+static volatile LONG work;
+static DWORD WINAPI worker_main(LPVOID arg) {
+    (void)arg;
+    bool ok = L.ctx || (sr_guard(call_ctx_create, NULL) && L.ctx);
+    if (ok) ok = sr_guard(call_weaver_create, NULL);
+    InterlockedExchange(&work, ok ? 2 : 3);
+    return 0;
+}
+
+static void call_weave(void *arg) {
+    (void)arg;
+    L.weaver_weave(L.weaver, L.w, L.h);
+}
+static void call_weaver_destroy(void *arg) {
+    (void)arg;
+    L.weaver_dtor(L.weaver);
+}
+static void call_ctx_delete(void *arg) {
+    (void)arg;
+    L.ctx_delete(L.ctx);
+}
+
+// ---- Direct3D 11 on Vulkan's GPU
+// (loaded when the mode is first used, like the display's runtime: the program itself does not depend on Direct3D)
+static const GUID iid_factory1 = {0x770aae78, 0xf26f, 0x4dba, {0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}};
+static const GUID iid_resource1 = {0x30961379, 0x4609, 0x4a41, {0x99, 0x8e, 0x54, 0xfe, 0x56, 0x7e, 0xe0, 0xc1}};
+static HRESULT (WINAPI *p_CreateDXGIFactory1)(REFIID, void **);
+static HRESULT (WINAPI *p_D3D11CreateDevice)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL *, UINT, UINT,
+                                             ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
+static bool d3d_create(void) {
+    if (!p_D3D11CreateDevice) {
+        HMODULE dxgi = LoadLibraryA("dxgi.dll"), d3d = LoadLibraryA("d3d11.dll");
+        if (dxgi) *(FARPROC *)&p_CreateDXGIFactory1 = GetProcAddress(dxgi, "CreateDXGIFactory1");
+        if (d3d) *(FARPROC *)&p_D3D11CreateDevice = GetProcAddress(d3d, "D3D11CreateDevice");
+        if (!p_CreateDXGIFactory1 || !p_D3D11CreateDevice) { p_D3D11CreateDevice = NULL; fail("Direct3D 11 is not available"); return false; }
+    }
+    VkPhysicalDeviceIDProperties idp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+    VkPhysicalDeviceProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &idp};
+    vkGetPhysicalDeviceProperties2(g_vk.phys, &p2);
+    IDXGIFactory1 *fac = NULL;
+    if (FAILED(p_CreateDXGIFactory1(&iid_factory1, (void **)&fac))) { fail("Direct3D is not available (no DXGI)"); return false; }
+    IDXGIAdapter1 *ad = NULL, *pick = NULL;
+    for (UINT i = 0; !pick && IDXGIFactory1_EnumAdapters1(fac, i, &ad) == S_OK; i++) {
+        DXGI_ADAPTER_DESC1 d;
+        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &d)) && idp.deviceLUIDValid && !memcmp(&d.AdapterLuid, idp.deviceLUID, sizeof d.AdapterLuid))
+            pick = ad;
+        else
+            IDXGIAdapter1_Release(ad);
+    }
+    IDXGIFactory1_Release(fac);
+    if (!pick) { fail("the graphics card Vulkan uses was not found by Direct3D"); return false; }
+    static const D3D_FEATURE_LEVEL lv[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    HRESULT hr = p_D3D11CreateDevice((IDXGIAdapter *)pick, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, lv, 2,
+                                   D3D11_SDK_VERSION, &L.dev, NULL, &L.dc);
+    if (hr == E_INVALIDARG)  // (Windows without the 11.1 level in its list)
+        hr = p_D3D11CreateDevice((IDXGIAdapter *)pick, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, lv + 1, 1,
+                               D3D11_SDK_VERSION, &L.dev, NULL, &L.dc);
+    IDXGIAdapter1_Release(pick);
+    if (FAILED(hr)) { fail("a Direct3D 11 device could not be made (%08lx)", (unsigned long)hr); return false; }
+    D3D11_QUERY_DESC qd = {D3D11_QUERY_EVENT, 0};
+    if (FAILED(ID3D11Device_CreateQuery(L.dev, &qd, &L.done))) L.done = NULL;
+    return true;
+}
+
+// A Direct3D 11 texture (w x h, a render target that can be sampled) and the same memory as a Vulkan image
+static bool shared_image(uint32_t w, uint32_t h, DXGI_FORMAT df, ID3D11Texture2D **tex, HANDLE *handle, VkImage *img, VkDeviceMemory *mem,
+                         VkImageView *view) {
+    D3D11_TEXTURE2D_DESC td = {.Width = w, .Height = h, .MipLevels = 1, .ArraySize = 1, .Format = df, .SampleDesc = {1, 0},
+                               .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
+                               .MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE};
+    HRESULT hr = ID3D11Device_CreateTexture2D(L.dev, &td, NULL, tex);
+    if (FAILED(hr)) { fail("a Direct3D texture of %ux%u could not be made (%08lx)", w, h, (unsigned long)hr); return false; }
+    IDXGIResource1 *res = NULL;
+    if (FAILED(ID3D11Texture2D_QueryInterface(*tex, &iid_resource1, (void **)&res)) ||
+        FAILED(hr = IDXGIResource1_CreateSharedHandle(res, NULL, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, NULL, handle))) {
+        if (res) IDXGIResource1_Release(res);
+        fail("the Direct3D texture can't be shared (%08lx)", (unsigned long)hr);
+        return false;
+    }
+    IDXGIResource1_Release(res);
+    const VkExternalMemoryHandleTypeFlagBits ht = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
+    VkExternalMemoryImageCreateInfo emi = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, .handleTypes = ht};
+    VkImageCreateInfo ic = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = &emi, .imageType = VK_IMAGE_TYPE_2D, .format = L.fmt,
+                            .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                            .tiling = VK_IMAGE_TILING_OPTIMAL,
+                            .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
+    VkResult r = vkCreateImage(g_vk.dev, &ic, NULL, img);
+    if (r != VK_SUCCESS) { fail("the graphics driver did not take the shared image (%d)", r); return false; }
+    VkMemoryRequirements mr;
+    vkGetImageMemoryRequirements(g_vk.dev, *img, &mr);
+    PFN_vkGetMemoryWin32HandlePropertiesKHR props =
+        (PFN_vkGetMemoryWin32HandlePropertiesKHR)vkGetDeviceProcAddr(g_vk.dev, "vkGetMemoryWin32HandlePropertiesKHR");
+    VkMemoryWin32HandlePropertiesKHR hp = {.sType = VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR};
+    uint32_t types = mr.memoryTypeBits;
+    if (props && props(g_vk.dev, ht, *handle, &hp) == VK_SUCCESS && (types & hp.memoryTypeBits)) types &= hp.memoryTypeBits;
+    uint32_t ti = 0;
+    while (ti < 32 && !(types & (1u << ti))) ti++;
+    VkMemoryDedicatedAllocateInfo da = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .image = *img};
+    VkImportMemoryWin32HandleInfoKHR ii = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR, .pNext = &da,
+                                           .handleType = ht, .handle = *handle};
+    VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &ii, .allocationSize = mr.size,
+                               .memoryTypeIndex = ti};
+    if (ti >= 32 || (r = vkAllocateMemory(g_vk.dev, &ai, NULL, mem)) != VK_SUCCESS || (r = vkBindImageMemory(g_vk.dev, *img, *mem, 0)) != VK_SUCCESS) {
+        fail("the graphics driver did not take the shared image's memory (%d)", r);
+        return false;
+    }
+    VkImageViewCreateInfo vc = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = *img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                .format = L.fmt, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    if ((r = vkCreateImageView(g_vk.dev, &vc, NULL, view)) != VK_SUCCESS) { fail("no view of the shared image (%d)", r); return false; }
+    vk_image_init_layout(vk_cmd(), *img, VK_IMAGE_ASPECT_COLOR_BIT);
+    return true;
+}
+
+// Vulkan's side of a shared image goes once the GPU is done with the submissions that may use it
+static struct { VkImage img; VkImageView view; VkDeviceMemory mem; uint64_t seq; } grave[8];
+static void grave_collect(bool all) {
+    for (size_t i = 0; i < sizeof grave / sizeof *grave; i++) {
+        if (!grave[i].img && !grave[i].view && !grave[i].mem) continue;
+        if (!all && grave[i].seq > vk_completed_seq()) continue;
+        if (all) vk_wait_seq(grave[i].seq);
+        if (grave[i].view) vkDestroyImageView(g_vk.dev, grave[i].view, NULL);
+        if (grave[i].img) vkDestroyImage(g_vk.dev, grave[i].img, NULL);
+        if (grave[i].mem) vkFreeMemory(g_vk.dev, grave[i].mem, NULL);
+        memset(&grave[i], 0, sizeof grave[i]);
+    }
+}
+static void grave_add(VkImage img, VkImageView view, VkDeviceMemory mem) {
+    if (!img && !view && !mem) return;
+    grave_collect(false);
+    size_t i = 0;
+    while (i < sizeof grave / sizeof *grave && (grave[i].img || grave[i].view || grave[i].mem)) i++;
+    if (i == sizeof grave / sizeof *grave) { grave_collect(true); i = 0; }
+    grave[i].img = img, grave[i].view = view, grave[i].mem = mem, grave[i].seq = vk_pending_seq();
+}
+
+// The weaver and the two images go (a new size, the mode left, a failure).
+static void images_free(void) {
+    if (L.weaver) { sr_guard(call_weaver_destroy, NULL); L.weaver = NULL; }
+    grave_add(L.ia, L.va, L.ma);
+    grave_add(L.ib, L.vb, L.mb);
+    L.va = L.vb = VK_NULL_HANDLE, L.ia = L.ib = VK_NULL_HANDLE, L.ma = L.mb = VK_NULL_HANDLE;
+    if (L.sa) ID3D11ShaderResourceView_Release(L.sa);
+    if (L.rb) ID3D11RenderTargetView_Release(L.rb);
+    if (L.ta) ID3D11Texture2D_Release(L.ta);
+    if (L.tb) ID3D11Texture2D_Release(L.tb);
+    if (L.ha) CloseHandle(L.ha);
+    if (L.hb) CloseHandle(L.hb);
+    L.sa = NULL, L.rb = NULL, L.ta = L.tb = NULL, L.ha = L.hb = NULL;
+    L.w = L.h = 0;
+}
+
+void vk_leia_idle(void) {
+    if (work == 1) return;  // (the worker is still waiting for the display: what it uses stays until it answers)
+    if (!L.ctx && !L.dev && L.state >= 0) { L.state = 0; return; }
+    if (work == 3) L.weaver = NULL;  // (half made: not destroyed)
+    work = 0;
+    images_free();
+    if (L.ctx) { sr_guard(call_ctx_delete, NULL); L.ctx = NULL; }
+    if (L.done) { ID3D11Query_Release(L.done); L.done = NULL; }
+    if (L.dc) { ID3D11DeviceContext_Release(L.dc); L.dc = NULL; }
+    if (L.dev) { ID3D11Device_Release(L.dev); L.dev = NULL; }
+    if (L.state > 0) LOG("[leia] released\n");
+    L.state = 0;  // (the mode chosen again: tried again)
+}
+
+bool vk_leia_same(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd) {
+    if (L.state == 2) return work == 1 || (work == 2 && L.w == w && L.h == h && L.fmt == fmt && L.hwnd == (HWND)hwnd);
+    return L.state < 0 || (L.state == 1 && L.w == w && L.h == h && L.fmt == fmt && L.hwnd == (HWND)hwnd);
+}
+
+bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a, VkImageView *av, VkImage *b, VkImageView *bv) {
+    grave_collect(false);
+    if (L.state < 0) return false;
+    if (L.state == 2) {  // the worker's answer
+        LONG ws = work;
+        if (ws == 1) return false;
+        work = 0;
+        if (ws != 2) {
+            DWORD code = sr_code;
+            L.weaver = NULL;  // (half made: not destroyed)
+            vk_leia_idle();
+            fail("the display's weaver could not be made (exception %08lx: no LeiaSR display connected?)", (unsigned long)code);
+            return false;
+        }
+        L.state = 1;
+        L.status[0] = 0;
+        LOG("[leia] weaving %ux%u (two eyes of that size) for the display\n", L.w, L.h);
+    }
+    if (L.state == 1 && L.w == w && L.h == h && L.fmt == fmt && L.hwnd == (HWND)hwnd) {
+        *a = L.ia, *av = L.va, *b = L.ib, *bv = L.vb;
+        return true;
+    }
+    DXGI_FORMAT df = fmt == VK_FORMAT_B8G8R8A8_UNORM ? DXGI_FORMAT_B8G8R8A8_UNORM
+                   : fmt == VK_FORMAT_R8G8B8A8_UNORM ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_UNKNOWN;
+    if (!g_vk.d3d_share) { fail("the graphics driver can't share images with Direct3D (no VK_KHR_external_memory_win32)"); return false; }
+    if (df == DXGI_FORMAT_UNKNOWN) { fail("the window's image format (%d) is not one the weaver takes", fmt); return false; }
+    if (!L.dev) {
+        if (!leia_test() && !sr_load()) return false;
+        if (!d3d_create()) {
+            char why[sizeof L.status];
+            snprintf(why, sizeof why, "%s", L.status);
+            vk_leia_idle();
+            fail("%s", why);
+            return false;
+        }
+    }
+    images_free();
+    L.w = w, L.h = h, L.fmt = fmt, L.hwnd = (HWND)hwnd;
+    if (!shared_image(2 * w, h, df, &L.ta, &L.ha, &L.ia, &L.ma, &L.va) || !shared_image(w, h, df, &L.tb, &L.hb, &L.ib, &L.mb, &L.vb)) {
+        char why[sizeof L.status];
+        snprintf(why, sizeof why, "%s", L.status);
+        vk_leia_idle();
+        fail("%s", why);
+        return false;
+    }
+    HRESULT hr;
+    if (FAILED(hr = ID3D11Device_CreateShaderResourceView(L.dev, (ID3D11Resource *)L.ta, NULL, &L.sa)) ||
+        FAILED(hr = ID3D11Device_CreateRenderTargetView(L.dev, (ID3D11Resource *)L.tb, NULL, &L.rb))) {
+        vk_leia_idle();
+        fail("no Direct3D views of the shared textures (%08lx)", (unsigned long)hr);
+        return false;
+    }
+    if (leia_test()) {
+        L.state = 1;
+        L.status[0] = 0;
+        LOG("[leia] test: %ux%u through Direct3D without the display's weaver\n", w, h);
+        *a = L.ia, *av = L.va, *b = L.ib, *bv = L.vb;
+        return true;
+    }
+    // the weaver: on the worker (see worker_main), side by side until it is there
+    work = 1;
+    L.state = 2;
+    HANDLE th = CreateThread(NULL, 0, worker_main, NULL, 0, NULL);
+    if (!th) {
+        work = 0;
+        vk_leia_idle();
+        fail("no thread for the display's weaver");
+        return false;
+    }
+    CloseHandle(th);
+    LOG("[leia] looking for the display (%ux%u)...\n", w, h);
+    return false;
+}
+
+bool vk_leia_weave(void) {
+    if (L.state != 1 || (!L.weaver && !leia_test())) return false;
+    D3D11_VIEWPORT vp = {0, 0, (FLOAT)L.w, (FLOAT)L.h, 0, 1};
+    if (leia_test()) {
+        D3D11_BOX left = {0, 0, 0, L.w / 2, L.h, 1}, right = {L.w + L.w / 2, 0, 0, 2 * L.w, L.h, 1};
+        ID3D11DeviceContext_CopySubresourceRegion(L.dc, (ID3D11Resource *)L.tb, 0, 0, 0, 0, (ID3D11Resource *)L.ta, 0, &left);
+        ID3D11DeviceContext_CopySubresourceRegion(L.dc, (ID3D11Resource *)L.tb, 0, L.w / 2, 0, 0, (ID3D11Resource *)L.ta, 0, &right);
+    } else {
+        ID3D11DeviceContext_OMSetRenderTargets(L.dc, 1, &L.rb, NULL);
+        ID3D11DeviceContext_RSSetViewports(L.dc, 1, &vp);
+    }
+    if (!leia_test() && !sr_guard(call_weave, NULL)) {
+        DWORD code = sr_code;
+        L.weaver = NULL;  // (its call was abandoned halfway: not touched again)
+        vk_leia_idle();
+        fail("the display's weaver failed (exception %08lx)", (unsigned long)code);
+        return false;
+    }
+    // Direct3D done with B before Vulkan reads it
+    if (L.done) {
+        ID3D11DeviceContext_End(L.dc, (ID3D11Asynchronous *)L.done);
+        ID3D11DeviceContext_Flush(L.dc);
+        BOOL done = FALSE;
+        uint64_t t0 = plat_now_ns();
+        while (ID3D11DeviceContext_GetData(L.dc, (ID3D11Asynchronous *)L.done, &done, sizeof done, 0) != S_OK || !done) {
+            if (plat_now_ns() - t0 > 200000000ull) break;  // (0.2 s: a frame is shown late rather than never)
+            SwitchToThread();
+        }
+    } else {
+        ID3D11DeviceContext_Flush(L.dc);
+    }
+    ID3D11RenderTargetView *none = NULL;
+    ID3D11DeviceContext_OMSetRenderTargets(L.dc, 1, &none, NULL);
+    return true;
+}
+
+#else  // not Windows: the display's runtime is Windows software
+
+bool vk_leia_installed(void) { return false; }
+const char *vk_leia_status(void) { return "only on Windows"; }
+bool vk_leia_same(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd) { (void)w; (void)h; (void)fmt; (void)hwnd; return true; }
+void vk_leia_idle(void) {}
+bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a, VkImageView *av, VkImage *b, VkImageView *bv) {
+    (void)w; (void)h; (void)fmt; (void)hwnd; (void)a; (void)av; (void)b; (void)bv;
+    return false;
+}
+bool vk_leia_weave(void) { return false; }
+
+#endif

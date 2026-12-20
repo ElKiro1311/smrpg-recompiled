@@ -72,6 +72,7 @@ typedef struct {
     bool sc_lsfg;        // (SMRPG) the swapchain was made for Lossless Scaling generation (FIFO, more images)
     uint32_t sc_lsfg_extra;  // (SMRPG) how many extra images
     bool sc_vsync;       // (SMRPG) the V-sync setting the swapchain was made with (vk_frame_begin recreates on a change)
+    bool d3d_share;      // (SMRPG) VK_KHR_external_memory_win32 enabled: images shared with Direct3D (vk_leia.c)
     bool budget_ext;     // (SMRPG) VK_EXT_memory_budget enabled: what the process uses, according to the driver (vk_lsfg.c)
     VkImage hdr_img;
     VmaAllocation hdr_mem;
@@ -143,7 +144,15 @@ typedef struct TexBackend {
     // pressure (textures.c vk_textures_evict: made and filled again at its next use)
     uint64_t used_frame;
     bool evicted;
+    bool stale;  // (SMRPG, stereoscopic 3D) the texture changed size while this was the other eye's: made again at its next use
 } TexBackend;
+
+// (SMRPG) stereoscopic 3D (textures.c): the right eye's own images of what the GPU draws
+bool vk_stereo_fork(NvnTexture *t);
+void vk_stereo_swap(void);
+void vk_stereo_release(void);
+int vk_stereo_pairs(void);
+TexBackend *vk_stereo_other(NvnTexture *t);
 
 // (SMRPG) vulkan/texpack.c
 uint64_t texpack_key(const uint8_t *data, uint32_t row_bytes, uint32_t nrows, uint64_t pitch, uint32_t w, uint32_t h, uint32_t fmt);

@@ -132,6 +132,28 @@ generation)").
 copy of Lossless Scaling from Steam (a paid program; it is looked for in the registry and in your Steam libraries). Neither
 the repository nor the installer includes or downloads it; without it, the option stays off.
 
+## Stereoscopic 3D
+
+Video > Display > **3D** draws the game twice, from two cameras a little apart, one for each eye:
+
+- **Side by side** and **Over-under**: both pictures in one frame, each squeezed to half, for a 3D television or
+  projector set to that mode.
+- **LeiaSR display**: for glasses-free 3D displays that come with the LeiaSR software (Acer SpatialLabs, Samsung
+  Odyssey 3D). It needs that software installed (LeiaSR, Acer SpatialLabs or Samsung Odyssey 3D Hub: its own files are
+  used, none come with this program), the game in full screen on that display at its own resolution, and HDR off.
+  Without it, or without such a display, the picture is side by side and the option's description says why. Tested on
+  a Samsung Odyssey 3D; if the scene looks inside out, turn on "Swap eyes".
+
+**3D depth** is how deep the picture is. **Auto-convergence** (on by default) keeps the nearest part of the scene at the
+screen and the rest behind it, also when the camera moves or a cutscene changes shot, and spreads the cameras to fit small
+scenes; off, the cameras are fixed and **Convergence** sets the distance that lands at the screen. **Swap eyes** is for a
+display that shows the scene inside out. The game's own interface and this menu are at the screen's depth; the game's
+movies are flat pictures.
+
+In 3D everything is drawn twice: about twice the GPU time and twice the work of the thread that draws (measured on an
+RTX 5090: 2.1 to 2.2 times and 1.9 times), and the render targets take twice the video memory. AMD FSR and NVIDIA DLSS
+(SMAA is used instead) and frame generation do not work together with it.
+
 ## HD textures
 
 For now, only from the repository (the installer does not include `hd-textures.cmd`). Dumped textures belong to the game:

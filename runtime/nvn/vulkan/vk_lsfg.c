@@ -24,6 +24,7 @@
 #include "record.h"
 #include "vk_sl.h"
 #include "../../settings.h"
+#include "../stereo.h"
 #include "../../ui/tr.h"
 #include "../../../tools/lsfg/lsfg_smrpg.h"
 #include <SDL3/SDL.h>
@@ -239,6 +240,7 @@ bool vk_lsfg_wanted(void) {
     int m = g_settings.lsfg;
     if (m < 2 || m > 4) { status("off"); return false; }  // (the status, for the menu: why it isn't running)
     if (g_settings.hdr) { status("does not work with HDR (turn HDR off to use it)"); return false; }
+    if (stereo_on()) { status("does not work with 3D (turn 3D off to use it)"); return false; }
     if (vk_fg_active()) { status("does not work together with AMD frame generation"); return false; }
     extern bool vk_sl_fg_wanted(void);  // (device.c)
     if (vk_sl_fg_wanted()) { status("does not work together with DLSS frame generation"); return false; }
