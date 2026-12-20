@@ -1068,6 +1068,14 @@ CHEAT_YOSHI_ACT = 0x70018b2850   # ... set_act's: stp x29, x30, [sp, #-0x30]!
 CHEAT_YOSHI_NEXT = 0x70018b2c2c
 
 
+# "Jump with the talk button" (Controls tab, runtime/hle/field_jump.c): FieldInput's Button.get_Jump, after
+# the field's own input locks, asks NpadState.GetButtonDown for B: mov w1, #2 (NpadButton.B). The hook gives the buttons
+# to ask for: B, or A and B. Only the field's characters ask here: menus, messages and battles read the pad themselves.
+# (Found in 1.0.1. 1.0.0's is taken to be at the same address: every address in the tables from 0x7001afc430 to
+# 0x7001c2dc60, on both sides of it, is the same in both. The word below is checked when 1.0.0's code is generated.)
+FIELD_JUMP_SITE = 0x7001b253f0
+
+
 def _cheat_code(gen, a):
     """C for the instruction at a: its code ('op'), or, when the lifter hands floating-point and SIMD to the assembler
     (--simd asm: the aarch64 hosts), the one-instruction batch gen.render_single makes of it (gen.py flushes the batch
@@ -1133,6 +1141,13 @@ def _cheat_lucky(gen, a):
                          'always Lucky: _is_lucky_chance')
 
 
+def _field_jump(gen, a):
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == 0x52800041, hex(w)  # mov w1, #2
+    return ('{ extern int rt_field_jump_buttons(void); c->x[1] = (uint32_t)rt_field_jump_buttons(); }'
+            '  /* %#x: mov w1, #2 (the buttons that jump on the field) */' % a)
+
+
 def _cheat_yoshi_note(gen, a):
     return _cheat_before(gen, a, 0xa9bb7bfd, 'extern void rt_cheat_yoshi_note(uint64_t); rt_cheat_yoshi_note(c->x[0]);',
                          'easy Yoshi race: this controller is the player\'s')
@@ -1161,6 +1176,7 @@ SMRPG_PATCHES[CHEAT_YOSHI_NOTE] = _cheat_yoshi_note
 SMRPG_PATCHES[CHEAT_YOSHI_ACT] = _cheat_yoshi_act
 SMRPG_PATCHES[CHEAT_YOSHI_NEXT] = _cheat_yoshi_next
 SMRPG_PATCHES[CHEAT_RING_SITE] = _cheat_ring
+SMRPG_PATCHES[FIELD_JUMP_SITE] = _field_jump
 SMRPG_PATCHES[CHEAT_TOUCH_STORE_SITE] = _cheat_touch_store
 SMRPG_PATCHES[CHEAT_TOUCH_START_SITE] = _ft.partial(_cheat_touch_start, target=CHEAT_TOUCH_START_TARGET)
 
@@ -1349,6 +1365,7 @@ def smrpg_patches(version):
     out[at(CHEAT_YOSHI_ACT)] = _cheat_yoshi_act
     out[at(CHEAT_YOSHI_NEXT)] = _cheat_yoshi_next
     out[at(CHEAT_RING_SITE)] = _cheat_ring
+    out[at(FIELD_JUMP_SITE)] = _field_jump
     out[at(CHEAT_TOUCH_STORE_SITE)] = _cheat_touch_store
     out[at(CHEAT_TOUCH_START_SITE)] = functools.partial(_cheat_touch_start, target=at(CHEAT_TOUCH_START_TARGET))
     # (#20) the world map's timed counters, the fraction added after their scvtf and the timing log: the same patch

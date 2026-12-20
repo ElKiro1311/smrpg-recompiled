@@ -72,6 +72,7 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
   abajo, Guardar, Deshacer, Restablecer y Reiniciar (con mando: Abajo desde la última fila).
 - Teclas y botones: Menú > **Controles** dice qué hace cada uno (con el teclado: W A S D moverse, K hablar / aceptar,
   J saltar / cancelar, L objetos, I especiales, Intro menú del juego); «Configurar controles» los cambia.
+  «Saltar con el botón de hablar» hace que A también salte cuando no hay nadie con quien hablar ni nada que usar.
 
 ## Si algo se ve mal
 

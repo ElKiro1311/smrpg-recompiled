@@ -97,6 +97,7 @@ typedef struct {
     bool world_map_above_60;
     int battle_fps_limit;   // (SMRPG) with battles_above_60: the vsync in battle, 120, 180 or 240 (a multiple of 60)
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick
+    bool jump_with_talk; // (SMRPG) on the field, A (talk) also jumps when it has nothing else to do: runtime/hle/field_jump.c
     bool rumble;         // controller vibration from the game (runtime/hle/input.c)
     int rumble_strength; // its intensity, percent (25 / 50 / 75 / 100)
     bool controller_light; // the controller's light bar shows Link's health (runtime/led.h, hle/input.c)
