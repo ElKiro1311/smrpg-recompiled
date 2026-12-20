@@ -11,6 +11,8 @@ rem   Esc or F1: the runtime's menu (its Controls tab changes them); F11 or Alt+
 cd /d "%~dp0"
 if not defined MSYS2_ROOT set "MSYS2_ROOT=C:\msys64"
 set "PATH=%MSYS2_ROOT%\ucrt64\bin;%PATH%"
+rem (built with MSYS2 CLANG64 instead: its DLLs)
+if not exist "%MSYS2_ROOT%\ucrt64\bin\SDL3.dll" set "PATH=%MSYS2_ROOT%\clang64\bin;%PATH%"
 set LARECOMP_INPUT=
 set LARECOMP_NO_AUDIO=
 build\smrpg-recomp.exe --play extracted
