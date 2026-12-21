@@ -1270,16 +1270,26 @@ static void tab_display_smrpg(void) {
     {   // (SMRPG) stereoscopic 3D: the game drawn once per eye (runtime/nvn/stereo.h; LeiaSR: vulkan/vk_leia.c)
         static const char *sm[] = {"Off", "Side by side", "Over-under", "LeiaSR display"};
         char d[900];
-        int k = snprintf(d, sizeof d, "%s", tr("The game in stereoscopic 3D: the scene is drawn twice, from two cameras a "
+        // (the reason first, when LeiaSR is not going to happen: at the end of the long description it fell
+        // below the fold of the description pane and nobody read it)
+        const char *st = "";
+        if (g_settings.stereo_mode == STEREO_LEIA)
+            st = g_settings.hdr ? "does not work with HDR (turn HDR off to use it)" : vk_leia_status();
+        int k = *st ? snprintf(d, sizeof d, tr("Now side by side instead: %s."), tr(st)) : 0;
+        if (k > 0 && k < (int)sizeof d)
+            snprintf(d + k, sizeof d - k, "\n\n%s", tr("The game in stereoscopic 3D: the scene is drawn twice, from two cameras a "
                          "little apart, one for each eye. Side by side and Over-under: both pictures in one frame, "
                          "squeezed to half, for a 3D television or projector set to that mode. LeiaSR display: for "
                          "glasses-free 3D displays with the LeiaSR software (Acer SpatialLabs, Samsung Odyssey 3D), "
                          "in full screen at the display's own resolution. Not together with AMD FSR, NVIDIA DLSS (SMAA "
                          "is used instead) or frame generation."));
-        if (g_settings.stereo_mode == STEREO_LEIA && k > 0 && k < (int)sizeof d) {
-            const char *st = g_settings.hdr ? "does not work with HDR (turn HDR off to use it)" : vk_leia_status();
-            if (*st) snprintf(d + k, sizeof d - k, tr("\n\nNow side by side instead: %s."), tr(st));
-        }
+        else
+            snprintf(d, sizeof d, "%s", tr("The game in stereoscopic 3D: the scene is drawn twice, from two cameras a "
+                         "little apart, one for each eye. Side by side and Over-under: both pictures in one frame, "
+                         "squeezed to half, for a 3D television or projector set to that mode. LeiaSR display: for "
+                         "glasses-free 3D displays with the LeiaSR software (Acer SpatialLabs, Samsung Odyssey 3D), "
+                         "in full screen at the display's own resolution. Not together with AMD FSR, NVIDIA DLSS (SMAA "
+                         "is used instead) or frame generation."));
         opt_choice("3D", &g_settings.stereo_mode, sm, 4, STEREO_OFF, with_impact(IM_STEREO, d), false);
         if (g_settings.stereo_mode != STEREO_OFF) {
             opt_indent(1);

@@ -72,6 +72,8 @@ typedef struct {
     bool sc_lsfg;        // (SMRPG) the swapchain was made for Lossless Scaling generation (FIFO, more images)
     uint32_t sc_lsfg_extra;  // (SMRPG) how many extra images
     bool sc_vsync;       // (SMRPG) the V-sync setting the swapchain was made with (vk_frame_begin recreates on a change)
+    bool d3d_wanted;     // (SMRPG) LeiaSR display was the saved (or LARECOMP_STEREO=3 forced) mode at startup: the
+                         // two extensions below were asked for (device.c create_device)
     bool d3d_share;      // (SMRPG) VK_KHR_external_memory_win32 enabled: images shared with Direct3D (vk_leia.c)
     bool d3d_fence;      // (SMRPG) VK_KHR_external_semaphore_win32 enabled too: a Direct3D fence as a timeline semaphore
     bool budget_ext;     // (SMRPG) VK_EXT_memory_budget enabled: what the process uses, according to the driver (vk_lsfg.c)

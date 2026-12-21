@@ -20,7 +20,8 @@ bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a
 // returns with Direct3D done with b.
 bool vk_leia_weave(void);
 // (Windows) Vulkan and Direct3D take turns through a shared fence: the value the frame's Vulkan work signals before
-// vk_leia_weave (false: no such fence, the CPU waits), and the one the weave signalled, for the copy to wait for
+// vk_leia_weave (false: no such fence, the CPU waits; the value is spent when given out, so a failed weave never
+// hands it out again), and the one the weave signalled, for the copy to wait for
 bool vk_leia_fence_value(VkSemaphore *sem, uint64_t *value);
 uint64_t vk_leia_woven_value(void);
 // Another 3D mode, or none: everything above is released (the display goes back to 2D)

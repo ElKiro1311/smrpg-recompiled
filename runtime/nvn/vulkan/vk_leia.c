@@ -42,11 +42,13 @@
 #define COBJMACROS
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <windows.h>
+#include <shlobj.h>
 #include <d3d11.h>
 #include <d3d11_4.h>
 #include <dxgi1_2.h>
 #include <vulkan/vulkan_win32.h>
 
+#include <stdalign.h>
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -54,6 +56,8 @@
 #include "record.h"
 #include "../../platform.h"
 #include "../../rt.h"
+
+#define LEIA_WEAVER_CANARY 0x4c45494157565221ull  // ("LEIAWVR!" in the weaver_mem block's last 8 bytes)
 
 static struct {
     // 0 not tried yet, 1 ready, 2 starting (the worker thread is making the weaver), -1 failed (status says why): not
@@ -72,7 +76,12 @@ static struct {
     void (*weaver_set_latency)(void *self, unsigned long long frames);
     void *ctx;
     void *weaver;        // (the object: weaver_mem)
-    uint64_t weaver_mem[32];
+    // The weaver object lives in memory of ours (its constructor is exported, its size is not): 4096 bytes aligned
+    // to 16, with a canary in the last 8 (LEIA_WEAVER_CANARY). If a runtime's weaver is bigger and overwrites the
+    // canary, construction is refused and LeiaSR stays off (call_weaver_create): the bytes after this block are
+    // ours, and a bigger object would corrupt them silently.
+    alignas(16) uint64_t weaver_mem[512];
+    volatile bool weaver_overflow;
     // Direct3D 11, on the GPU Vulkan uses
     ID3D11Device *dev;
     ID3D11DeviceContext *dc;
@@ -81,7 +90,9 @@ static struct {
     ID3D11DeviceContext4 *dc4;
     ID3D11Fence *fence;
     VkSemaphore sem;     // ... the same fence for Vulkan
-    uint64_t fval;       // its last value given out
+    uint64_t fval;       // the last fence value spent (given out by vk_leia_fence_value, or signalled by the weave)
+    uint64_t pending;    // the value given out for the frame whose weave is next (== fval when it was given)
+    uint64_t woven;      // the value the last weave signalled (vk_leia_woven_value)
     ID3D11Texture2D *ta, *tb;
     ID3D11ShaderResourceView *sa;
     ID3D11RenderTargetView *rb;
@@ -145,37 +156,53 @@ static __attribute__((noinline)) bool sr_guard(SrCall fn, void *arg) {
 }
 
 // ---- the runtime
-// Where its DLLs are: LARECOMP_LEIA_DIR (tests), the folders its installers use, then wherever Windows finds them (its
-// installers also add the folder to PATH).
+// Where its DLLs are, and only there: these DLLs come from another company and run with the game's privileges, so a
+// name-only load (the game folder, the PATH) must never be how they are found. The folders its installers use,
+// under the Program Files folder Windows itself reports (SHGetKnownFolderPath, never an environment variable a
+// stray program could bend), with the full path spelled out; for tests, LARECOMP_LEIA_DIR, but only when it is an
+// absolute path. What the DLLs load in turn comes from their own folder (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) or the
+// system folders (LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) - not from the folder the game happens to run in.
+static bool path_absolute(const char *p) {
+    if (!p || !*p) return false;
+    if (p[0] == '\\' && p[1] == '\\') return true;  // (UNC)
+    if (p[0] == '\\' || p[0] == '/') return true;   // (rooted on the current drive)
+    return (p[0] >= 'A' && p[0] <= 'Z' || p[0] >= 'a' && p[0] <= 'z') && p[1] == ':' && (p[2] == '\\' || p[2] == '/');
+}
 static bool sr_path(const char *name, char *path, size_t cap) {
-    static const char *const dirs[] = {"%LARECOMP_LEIA_DIR%", "%ProgramFiles%\\LeiaSR\\Platform\\bin",
-                                       "%ProgramFiles%\\Acer\\SpatialLabs\\Platform\\bin",
-                                       "%ProgramFiles%\\Simulated Reality\\bin", "%ProgramFiles%\\Dimenco\\Simulated Reality\\bin"};
-    for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) {
-        char dir[MAX_PATH];
-        DWORD n = ExpandEnvironmentStringsA(dirs[i], dir, sizeof dir);
-        if (!n || n > sizeof dir || dir[0] == '%') continue;
-        snprintf(path, cap, "%s\\%s", dir, name);
+    const char *env_dir = getenv("LARECOMP_LEIA_DIR");
+    if (env_dir && path_absolute(env_dir)) {
+        snprintf(path, cap, "%s\\%s", env_dir, name);
+        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return true;
+    }
+    PWSTR pf = NULL;
+    if (FAILED(SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, NULL, &pf)) || !pf) return false;
+    char base[MAX_PATH];
+    int n = WideCharToMultiByte(CP_ACP, 0, pf, -1, base, sizeof base, NULL, NULL);
+    CoTaskMemFree(pf);
+    if (!n) return false;
+    static const char *const sub[] = {"LeiaSR\\Platform\\bin", "Acer\\SpatialLabs\\Platform\\bin",
+                                      "Simulated Reality\\bin", "Dimenco\\Simulated Reality\\bin"};
+    for (size_t i = 0; i < sizeof sub / sizeof *sub; i++) {
+        snprintf(path, cap, "%s\\%s\\%s", base, sub[i], name);
         if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return true;
     }
     return false;
 }
 static HMODULE load_sr(const char *name) {
     char path[MAX_PATH];
-    if (sr_path(name, path, sizeof path)) {
-        // (its own folder first for what it loads in turn: the runtime's other DLLs and its C++ runtime)
-        HMODULE m = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-        if (m) { LOG("[leia] %s\n", path); return m; }
-    }
-    return LoadLibraryA(name);
+    if (!sr_path(name, path, sizeof path)) return NULL;
+    // (its own folder first for what it loads in turn: the runtime's other DLLs and its C++ runtime)
+    HMODULE m = LoadLibraryExA(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!m) LOG("[leia] %s could not be loaded (%08lx)\n", path, (unsigned long)GetLastError());
+    else LOG("[leia] %s\n", path);
+    return m;
 }
 
 bool vk_leia_installed(void) {
     static int found = -1;
     if (found < 0) {
         char path[MAX_PATH];
-        found = sr_path("SimulatedRealityDirectX.dll", path, sizeof path) ||
-                SearchPathA(NULL, "SimulatedRealityDirectX.dll", NULL, sizeof path, path, NULL) != 0;
+        found = sr_path("SimulatedRealityDirectX.dll", path, sizeof path);
     }
     return found > 0;
 }
@@ -184,7 +211,14 @@ const char *vk_leia_status(void) {
     if (L.state == 2) return "waiting for the display to answer (is a LeiaSR display connected?)";
     if (L.state > 0) return "";
     if (L.state < 0) return L.status;
-    return vk_leia_installed() ? "" : "the display's software (LeiaSR, Acer SpatialLabs or Samsung Odyssey 3D Hub) is not installed";
+    // (not installed comes first: whoever has no such display must not be told to restart, which would not help.
+    // Then device.c's extensions: they were asked for only when LeiaSR was the mode at startup, so chosen now
+    // this run cannot share images with Direct3D and the game must be restarted for the mode - side by side
+    // until then. The test stand-in needs no runtime, so it reaches the restart reason.)
+    if (!leia_test() && !vk_leia_installed()) return "the display's software (LeiaSR, Acer SpatialLabs or Samsung Odyssey 3D Hub) is not installed";
+    if (!g_vk.d3d_wanted) return "restart the game to use the LeiaSR display: it was not the mode when the game started";
+    if (!g_vk.d3d_share) return "the graphics driver can't share images with Direct3D (no VK_KHR_external_memory_win32)";
+    return "";
 }
 
 #define SR_FN(lib, field, name) \
@@ -217,8 +251,13 @@ static void call_ctx_create(void *arg) {
 static void call_weaver_create(void *arg) {
     (void)arg;
     memset(L.weaver_mem, 0, sizeof L.weaver_mem);
+    *(uint64_t *)((char *)L.weaver_mem + sizeof L.weaver_mem - sizeof LEIA_WEAVER_CANARY) = LEIA_WEAVER_CANARY;
     // the picture it weaves from: both eyes side by side, 2w x h
     L.weaver_ctor(L.weaver_mem, L.ctx, L.dev, L.dc, L.w * 2, L.h, L.hwnd);
+    if (*(uint64_t *)((char *)L.weaver_mem + sizeof L.weaver_mem - sizeof LEIA_WEAVER_CANARY) != LEIA_WEAVER_CANARY) {
+        L.weaver_overflow = true;  // (the weaver outgrew the block: it is not used, and not destroyed either)
+        return;
+    }
     L.weaver = L.weaver_mem;
     L.weaver_set_input(L.weaver, L.sa);
     // (the frame is shown two frames after the eyes were measured: the detour through Direct3D and back)
@@ -233,7 +272,7 @@ static volatile LONG work;
 static DWORD WINAPI worker_main(LPVOID arg) {
     (void)arg;
     bool ok = L.ctx || (sr_guard(call_ctx_create, NULL) && L.ctx);
-    if (ok) ok = sr_guard(call_weaver_create, NULL);
+    if (ok) ok = sr_guard(call_weaver_create, NULL) && !L.weaver_overflow;
     InterlockedExchange(&work, ok ? 2 : 3);
     return 0;
 }
@@ -299,22 +338,30 @@ static void leia_fence(void) {
         return;
     }
     L.fval = 0;
+    L.pending = 0;
+    L.woven = 0;
     LOG("[leia] Vulkan and Direct3D take turns through a shared fence (no CPU waits)\n");
 }
 
-// (device.c leia_present) The value the frame's Vulkan work is to signal for the weave; false: the CPU waits instead
+// (device.c leia_present) The value the frame's Vulkan work is to signal for the weave; false: the CPU waits instead.
+// The value is spent when it is given out (++L.fval here, not at the end of vk_leia_weave): a weave that fails
+// halfway must never hand the same value out again next frame - signalling a timeline value twice is forbidden
+// (VUID-VkSubmitInfo2-semaphore-03882), and only the spent counter keeps the values increasing whatever happens.
 bool vk_leia_fence_value(VkSemaphore *sem, uint64_t *value) {
     if (!L.sem || L.state != 1) return false;
     *sem = L.sem;
-    *value = L.fval + 1;
+    *value = ++L.fval;
+    L.pending = L.fval;
     return true;
 }
-uint64_t vk_leia_woven_value(void) { return L.sem ? L.fval : 0; }  // (after vk_leia_weave: what the copy waits for)
+uint64_t vk_leia_woven_value(void) { return L.sem ? L.woven : 0; }  // (after vk_leia_weave: what the copy waits for)
 static HRESULT (WINAPI *p_D3D11CreateDevice)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL *, UINT, UINT,
                                              ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
 static bool d3d_create(void) {
     if (!p_D3D11CreateDevice) {
-        HMODULE dxgi = LoadLibraryA("dxgi.dll"), d3d = LoadLibraryA("d3d11.dll");
+        // (only System32: a dxgi.dll / d3d11.dll left in the game's folder must never be the one loaded)
+        HMODULE dxgi = LoadLibraryExA("dxgi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32),
+                d3d = LoadLibraryExA("d3d11.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (dxgi) *(FARPROC *)&p_CreateDXGIFactory1 = GetProcAddress(dxgi, "CreateDXGIFactory1");
         if (d3d) *(FARPROC *)&p_D3D11CreateDevice = GetProcAddress(d3d, "D3D11CreateDevice");
         if (!p_CreateDXGIFactory1 || !p_D3D11CreateDevice) { p_D3D11CreateDevice = NULL; fail("Direct3D 11 is not available"); return false; }
@@ -440,6 +487,7 @@ void vk_leia_idle(void) {
     if (!L.ctx && !L.dev && L.state >= 0) { L.state = 0; return; }
     if (work == 3) L.weaver = NULL;  // (half made: not destroyed)
     work = 0;
+    L.weaver_overflow = false;
     images_free();
     if (L.ctx) { sr_guard(call_ctx_delete, NULL); L.ctx = NULL; }
     if (L.done) { ID3D11Query_Release(L.done); L.done = NULL; }
@@ -470,9 +518,13 @@ bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a
         work = 0;
         if (ws != 2) {
             DWORD code = sr_code;
+            bool overflow = L.weaver_overflow;
             L.weaver = NULL;  // (half made: not destroyed)
             vk_leia_idle();
-            fail("the display's weaver could not be made (exception %08lx: no LeiaSR display connected?)", (unsigned long)code);
+            if (overflow)
+                fail("the display's weaver is bigger than the 4096 bytes reserved for it");
+            else
+                fail("the display's weaver could not be made (exception %08lx: no LeiaSR display connected?)", (unsigned long)code);
             return false;
         }
         L.state = 1;
@@ -485,7 +537,16 @@ bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a
     }
     DXGI_FORMAT df = fmt == VK_FORMAT_B8G8R8A8_UNORM ? DXGI_FORMAT_B8G8R8A8_UNORM
                    : fmt == VK_FORMAT_R8G8B8A8_UNORM ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_UNKNOWN;
-    if (!g_vk.d3d_share) { fail("the graphics driver can't share images with Direct3D (no VK_KHR_external_memory_win32)"); return false; }
+    // (the same order as vk_leia_status: not installed first, then the restart - and only then the driver)
+    if (!leia_test() && !vk_leia_installed()) {
+        fail("the display's software (LeiaSR, Acer SpatialLabs or Samsung Odyssey 3D Hub) is not installed");
+        return false;
+    }
+    if (!g_vk.d3d_share) {
+        fail(g_vk.d3d_wanted ? "the graphics driver can't share images with Direct3D (no VK_KHR_external_memory_win32)"
+                             : "restart the game to use the LeiaSR display: it was not the mode when the game started");
+        return false;
+    }
     if (df == DXGI_FORMAT_UNKNOWN) { fail("the window's image format (%d) is not one the weaver takes", fmt); return false; }
     if (!L.dev) {
         if (!leia_test() && !sr_load()) return false;
@@ -521,6 +582,7 @@ bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a
         return true;
     }
     // the weaver: on the worker (see worker_main), side by side until it is there
+    L.weaver_overflow = false;
     work = 1;
     L.state = 2;
     HANDLE th = CreateThread(NULL, 0, worker_main, NULL, 0, NULL);
@@ -537,8 +599,22 @@ bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a
 
 bool vk_leia_weave(void) {
     if (L.state != 1 || (!L.weaver && !leia_test())) return false;
+    // (tests) LARECOMP_LEIA_FAIL_AT=<woven frame from 0>: fail that weave halfway - the frame goes out side by
+    // side (device.c leia_present), the mode stays on, and the fence value already given out for it is spent, so
+    // the next frame signals a fresh one (see vk_leia_fence_value)
+    static long long fail_at = -2;
+    static uint64_t weave_no;
+    if (fail_at == -2) {
+        const char *e = getenv("LARECOMP_LEIA_FAIL_AT");
+        fail_at = e && *e ? atoll(e) : -1;
+    }
+    uint64_t no = weave_no++;
+    if (fail_at >= 0 && no == (uint64_t)fail_at) {
+        LOG("[leia] test: the weave failed at woven frame %llu (LARECOMP_LEIA_FAIL_AT)\n", (unsigned long long)no);
+        return false;
+    }
     D3D11_VIEWPORT vp = {0, 0, (FLOAT)L.w, (FLOAT)L.h, 0, 1};
-    if (L.sem) ID3D11DeviceContext4_Wait(L.dc4, L.fence, L.fval + 1);  // (Vulkan's frame in A: vk_leia_fence_value)
+    if (L.sem) ID3D11DeviceContext4_Wait(L.dc4, L.fence, L.pending);  // (Vulkan's frame in A: vk_leia_fence_value)
     if (leia_test()) {
         D3D11_BOX left = {0, 0, 0, L.w / 2, L.h, 1}, right = {L.w + L.w / 2, 0, 0, 2 * L.w, L.h, 1};
         ID3D11DeviceContext_CopySubresourceRegion(L.dc, (ID3D11Resource *)L.tb, 0, 0, 0, 0, (ID3D11Resource *)L.ta, 0, &left);
@@ -555,9 +631,10 @@ bool vk_leia_weave(void) {
         return false;
     }
     // Direct3D done with B before Vulkan reads it
-    if (L.sem) {  // (on the GPU: Vulkan's copy waits for this value)
-        L.fval += 2;
-        ID3D11DeviceContext4_Signal(L.dc4, L.fence, L.fval);
+    if (L.sem) {  // (on the GPU: Vulkan's copy waits for this value; it is spent now, like the pending one was)
+        L.woven = L.pending + 1;
+        L.fval = L.woven;
+        ID3D11DeviceContext4_Signal(L.dc4, L.fence, L.woven);
         ID3D11DeviceContext_Flush(L.dc);
     } else if (L.done) {
         ID3D11DeviceContext_End(L.dc, (ID3D11Asynchronous *)L.done);

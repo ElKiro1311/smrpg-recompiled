@@ -405,12 +405,21 @@ static void create_device(void) {
     g_vk.budget_ext = budget;  // (SMRPG: what the process uses, for the LSFG generation's impact panel)
 #ifdef _WIN32
     // (SMRPG) stereoscopic 3D on LeiaSR displays (vk_leia.c): images shared with the Direct3D 11 device their weaver
-    // runs on
-    g_vk.d3d_share = has_ext(ep, ne, "VK_KHR_external_memory_win32");
+    // runs on. Asked for only when LeiaSR display was the mode at startup - the saved setting (settings_load has
+    // run by now) or LARECOMP_STEREO=3 forcing it: with the mode off or another 3D mode the device keeps exactly
+    // main's extensions, and choosing LeiaSR in the menu once running falls back (vk_leia_status says to restart
+    // the game) instead of having the extensions fetched here for everybody.
+    const char *stereo_env = getenv("LARECOMP_STEREO");
+    g_vk.d3d_wanted = g_settings.stereo_mode == STEREO_LEIA || (stereo_env && atoi(stereo_env) == STEREO_LEIA);
+    g_vk.d3d_share = g_vk.d3d_wanted && has_ext(ep, ne, "VK_KHR_external_memory_win32");
     if (g_vk.d3d_share) ext[n_ext++] = "VK_KHR_external_memory_win32";
     // ... and its fence, so the weave waits for the frame on the GPU, not the CPU (vk_leia.c leia_fence)
     g_vk.d3d_fence = g_vk.d3d_share && has_ext(ep, ne, "VK_KHR_external_semaphore_win32");
     if (g_vk.d3d_fence) ext[n_ext++] = "VK_KHR_external_semaphore_win32";
+    if (g_vk.d3d_wanted)  // (only when LeiaSR was asked for at startup: the line is not everybody's log noise)
+        LOG("[leia] Direct3D sharing at startup: LeiaSR mode the saved/forced mode; VK_KHR_external_memory_win32 %s, "
+            "VK_KHR_external_semaphore_win32 %s\n",
+            g_vk.d3d_share ? "enabled" : "not enabled", g_vk.d3d_fence ? "enabled" : "not enabled");
 #endif
     // pipeline-building features: logged below (issue #92); dynamic vertex input used, the library one only measured
     bool vids_ext = has_ext(ep, ne, VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME);

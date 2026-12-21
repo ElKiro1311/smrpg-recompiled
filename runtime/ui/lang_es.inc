@@ -1385,8 +1385,8 @@
  "televisor o proyector 3D puesto en ese modo. Pantalla LeiaSR: para pantallas 3D sin gafas con el software LeiaSR "
  "(Acer SpatialLabs, Samsung Odyssey 3D), a pantalla completa y a la resolución propia de la pantalla. No funciona "
  "junto con AMD FSR, NVIDIA DLSS (se usa SMAA en su lugar) ni con la generación de fotogramas."},
-{"\n\nNow side by side instead: %s.",
- "\n\nAhora lado a lado en su lugar: %s."},
+{"Now side by side instead: %s.",
+ "Ahora lado a lado en su lugar: %s."},
 {"3D depth",
  "Profundidad 3D"},
 {"How deep the picture is: how far apart the two cameras are. 0 is flat; higher puts the scene "
@@ -1439,3 +1439,9 @@
  "el software de la pantalla (LeiaSR, Acer SpatialLabs o Samsung Odyssey 3D Hub) no está instalado"},
 {"only on Windows",
  "solo en Windows"},
+{"restart the game to use the LeiaSR display: it was not the mode when the game started",
+ "reinicia el juego para usar la pantalla LeiaSR: no era el modo al arrancar el juego"},
+{"the graphics driver can't share images with Direct3D (no VK_KHR_external_memory_win32)",
+ "el controlador gráfico no puede compartir imágenes con Direct3D (sin VK_KHR_external_memory_win32)"},
+{"the display's weaver is bigger than the 4096 bytes reserved for it",
+ "el tejido de la pantalla necesita más de los 4096 bytes reservados para él"},
