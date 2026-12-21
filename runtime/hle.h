@@ -43,5 +43,15 @@ typedef void (*ResetFn)(void);
         HLE_CAT(reset_entry_, __LINE__) = fn;                                               \
     static void fn(void)
 
+// (SMRPG, issue #28) Which menu the game is in now (runtime/hle/game_menu.c): read once per presented
+// frame by rt_game_menu_poll (called from fill_state, runtime/hle/input.c), cached for rt_game_menu_current.
+enum {
+    GAME_MENU_NONE = 0, GAME_MENU_PAUSE, GAME_MENU_SHOP, GAME_MENU_SAVE, GAME_MENU_LOAD,
+    GAME_MENU_DIALOG, GAME_MENU_TITLE, GAME_MENU_WORLD_MAP
+};
+void rt_game_menu_poll(void);
+int rt_game_menu_current(void);
+const char *rt_game_menu_name(int menu);
+
 #define RES_OK 0u
 #define MAKE_RESULT(module, desc) ((uint32_t)(module) | ((uint32_t)(desc) << 9))
