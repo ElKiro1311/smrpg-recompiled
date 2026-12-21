@@ -1179,17 +1179,31 @@ int plat_prepare(void) {
 static struct { uint64_t rip; uint32_t tid, n; } smp_tab[SMP_TAB];
 static struct { DWORD tid; HANDLE h; uint64_t n; } smp_thr[SMP_THREADS];
 static int smp_nthr;
+static int smp_opened, smp_ended, smp_closed;  // (stop's line: opened handles, closed as their thread ended, closed at stop)
 // (exit: the sampler stops before the process ends its threads - ended while it holds one paused, the exiting thread
 // itself, that one would never go on. atexit for a quit; _exit and TerminateProcess skip it, so those paths call
 // plat_sampler_stop themselves)
-static volatile LONG smp_on, smp_stop, smp_stopped;
+static volatile LONG smp_on, smp_stop;
+static HANDLE smp_thread;  // (the sampler thread: kept so stopping it joins it and closes it)
+static DWORD smp_tid;
 void plat_sampler_stop(void) {
-    if (!smp_on) return;
+    if (smp_tid && GetCurrentThreadId() == smp_tid) { InterlockedExchange(&smp_stop, 1); return; }  // (from the sampler itself: it closes up on its way out)
+    if (!InterlockedExchange(&smp_on, 0)) return;  // (never started: no thread was created; or a caller is already stopping it)
     InterlockedExchange(&smp_stop, 1);
-    for (int i = 0; i < 2000 && !smp_stopped; i++) Sleep(1);
+    if (smp_thread) {  // (the sampler closes every thread handle it opened, then ends; the wait is bounded:
+        if (WaitForSingleObject(smp_thread, 2000) == WAIT_OBJECT_0) {  // also called while the process is going down)
+            CloseHandle(smp_thread);
+            smp_thread = NULL;
+        }
+    }
 }
 static void smp_atexit(void) { plat_sampler_stop(); }
-static void smp_threads(DWORD self) {  // (new threads: their handles)
+static void smp_threads(DWORD self) {  // (threads that ended: their slots and handles go; new threads: their handles)
+    for (int i = 0; i < smp_nthr;)
+        if (WaitForSingleObject(smp_thr[i].h, 0) == WAIT_OBJECT_0) {  // (signaled: the thread has ended; SYNCHRONIZE lets this wait)
+            CloseHandle(smp_thr[i].h), smp_ended++;
+            smp_thr[i] = smp_thr[--smp_nthr];
+        } else i++;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snap == INVALID_HANDLE_VALUE) return;
     THREADENTRY32 te = {.dwSize = sizeof te};
@@ -1199,8 +1213,8 @@ static void smp_threads(DWORD self) {  // (new threads: their handles)
         int i = 0;
         while (i < smp_nthr && smp_thr[i].tid != te.th32ThreadID) i++;
         if (i < smp_nthr || smp_nthr == SMP_THREADS) continue;
-        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID);
-        if (h) smp_thr[smp_nthr].tid = te.th32ThreadID, smp_thr[smp_nthr].h = h, smp_thr[smp_nthr++].n = 0;
+        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION | SYNCHRONIZE, FALSE, te.th32ThreadID);
+        if (h) smp_thr[smp_nthr].tid = te.th32ThreadID, smp_thr[smp_nthr].h = h, smp_thr[smp_nthr++].n = 0, smp_opened++;
     }
     CloseHandle(snap);
 }
@@ -1256,13 +1270,21 @@ static DWORD WINAPI smp_main(void *arg) {
                do QueryPerformanceCounter(&b); while ((b.QuadPart - a.QuadPart) * 1000000 / fq.QuadPart < us); }
     }
     smp_write(path);
-    InterlockedExchange(&smp_stopped, 1);
+    for (int t = 0; t < smp_nthr; t++) {
+        if (WaitForSingleObject(smp_thr[t].h, 0) == WAIT_OBJECT_0) smp_ended++;  // (ended before this last look)
+        else smp_closed++;  // (still running: closed at stop)
+        CloseHandle(smp_thr[t].h), smp_thr[t].h = NULL;
+    }
+    smp_nthr = 0;
+    fprintf(stderr, "[sampler] threads %d opened, %d ended, %d closed at stop\n", smp_opened, smp_ended, smp_closed);
     return 0;
 }
 void plat_sampler_start(void) {
     static char path[1024];
-    if (!GetEnvironmentVariableA("LARECOMP_SAMPLE", path, sizeof path) || !path[0]) return;
-    smp_on = 1;
+    if (!GetEnvironmentVariableA("LARECOMP_SAMPLE", path, sizeof path) || !path[0]) return;  // (off unless asked: no thread created, nothing opened)
+    smp_thread = CreateThread(NULL, 0, smp_main, path, 0, NULL);
+    if (!smp_thread) return;
+    smp_tid = GetThreadId(smp_thread);
+    InterlockedExchange(&smp_on, 1);
     atexit(smp_atexit);
-    CloseHandle(CreateThread(NULL, 0, smp_main, path, 0, NULL));
 }

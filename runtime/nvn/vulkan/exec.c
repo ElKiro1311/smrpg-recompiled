@@ -19,6 +19,7 @@
 #include "../../kernel.h"
 #include "shaders.h"
 #include "vk.h"
+#include "code_consts.h"
 #include "record.h"
 #include "../renderer.h"
 #include "../pace.h"
@@ -874,7 +875,11 @@ static bool gc_scan_needed(void);
 static uint64_t prof_scan_calls, prof_scan_bytes, prof_scan_skipped;  // (VK_PROF, lazy chunks) pointer scans
 static uint64_t prof_eye_shared;  // (VK_PROF, stereoscopic 3D) copies the right eye's run took from the left eye's
 static uint64_t prof_cc_hits, prof_cc_new;  // (VK_PROF) code constants kept / copied in (code_const_span)
-static int cc_used;
+static CcEntry cc_tab[CC_TAB];  // (kept code constants: code_consts.h, code_const_span below)
+static CcBlock cc_blks[CC_MAX_BLOCKS];
+static VkBuffer cc_buf[CC_MAX_BLOCKS];
+static VmaAllocation cc_mem[CC_MAX_BLOCKS];
+static CcState cc_st = {.tab = cc_tab, .tab_size = CC_TAB, .blocks = cc_blks, .max_blocks = CC_MAX_BLOCKS, .block_size = CC_BLOCK};
 static VkSpan guest_copy_ex(uint64_t addr, uint64_t size, bool scan) {
     uint64_t seq = vk_pending_seq() + (gcopy_gen << 40), h = (addr * 0x9E3779B97F4A7C15ull) ^ (size * 0xC2B2AE3D27D4EB4Full);
     uint32_t slot = (uint32_t)(h ^ (h >> 32)) & (GCOPY_TAB - 1);
@@ -1219,8 +1224,8 @@ const char *renderer_stats(void) {
             prof_scan_calls = prof_scan_bytes = prof_scan_skipped = 0;
         }
         if (prof_cc_hits || prof_cc_new) {
-            snprintf(stats_text + n, sizeof stats_text - n, " | code constants kept %llu new %llu (%d programs)",
-                     (unsigned long long)prof_cc_hits, (unsigned long long)prof_cc_new, cc_used);
+            snprintf(stats_text + n, sizeof stats_text - n, " | code constants kept %llu new %llu (%d programs, %d blocks)",
+                     (unsigned long long)prof_cc_hits, (unsigned long long)prof_cc_new, cc_st.used_count, cc_st.nblocks);
             n = strlen(stats_text);
             prof_cc_hits = prof_cc_new = 0;
         }
@@ -4445,66 +4450,55 @@ static VkSpan drv_dedupe(int stage, uint64_t size) {
 // (SMRPG) The compiler constants stored after a shader's code (hardware constant buffer 1) belong to the code: they
 // were copied for every submission (in this game ~110 programs a frame, 38 KB each on average: 4 MB a frame, as much
 // as all its uniform buffers) although they never change while the code stays. Kept instead in device memory, once
-// per content: the key is the program's fingerprint of its code and constants (shader_prep.h ShaderFp.hash, taken
-// when the program was first used; the draw's program was checked against the code at its address just before),
-// with the bytes copied. The game loading other code at that address gets another program, so another entry.
+// per content: the key is a hash of the bytes kept (see below), recomputed on every use, with the bytes copied.
+// Code loaded later at the same address is another program; a constant changed under the same program gets
+// another entry (the fingerprint, taken once and sampled at four words, could miss it and serve the old bytes).
+// The table and the block packing are code_consts.h (cc_tab/cc_st above; tested by tools/test_code_consts.sh).
 // Copied in on first use by the submission's upload commands (before its draws). LARECOMP_VK_CODE_CONST_COPY=1:
 // copied per submission as before.
 static Prog *cc_prog;  // the program whose sets are being written (stage_set)
-#define CC_TAB 8192
-#define CC_BLOCK (16ull << 20)
-static struct { uint64_t hash, size; uint32_t len; VkSpan span; } cc_tab[CC_TAB];
-static struct { VkBuffer buf; VmaAllocation mem; uint64_t used; } cc_blocks[64];
-static int cc_nblocks;
 static bool code_const_span(int stage, uint64_t addr, uint64_t off_in_code, uint64_t size, VkSpan *out) {
     static int off = -1;
     if (off < 0) off = getenv("LARECOMP_VK_CODE_CONST_COPY") && atoi(getenv("LARECOMP_VK_CODE_CONST_COPY"));
     if (off || !cc_prog || stage > 1 || size > CC_BLOCK) return false;  // (graphics only: compute has no cc_prog)
     const ShaderFp *fp = &cc_prog->fp[stage == 1 ? 1 : 0];
-    if ((fp->state != 1 && fp->state != 3) || !fp->hash) return false;  // (no fingerprint: no key)
-    // The key covers the code and its constants (fp->len bytes). The buffer bound is often larger (at least 256 bytes:
-    // the shader's declared size, against 4-92 bytes of constants seen here); the rest of the copy took whatever followed
-    // the constants in memory (the next shader's code), which no shader reads as constants. Kept: the constants, then
-    // zeros, so what is kept depends on the key alone.
+    if ((fp->state != 1 && fp->state != 3) || !fp->hash) return false;  // (no fingerprint: the kept bytes are unbounded)
+    // The buffer bound is often larger (at least 256 bytes: the shader's declared size, against 4-92 bytes of
+    // constants seen here); the rest of the copy took whatever followed the constants in memory (the next shader's
+    // code), which no shader reads as constants. Kept: the constants (have bytes), then zeros.
     if (off_in_code >= fp->len) return false;
     uint64_t have = fp->len - off_in_code;
     if (have > size) have = size;
-    uint64_t h = fp->hash ^ (size * 0x9E3779B97F4A7C15ull) ^ fp->len;
-    uint32_t slot = (uint32_t)(h ^ (h >> 29)) & (CC_TAB - 1);
-    for (int probe = 0; probe < 16; probe++, slot = (slot + 1) & (CC_TAB - 1)) {
-        if (cc_tab[slot].size && cc_tab[slot].hash == fp->hash && cc_tab[slot].size == size && cc_tab[slot].len == fp->len) {
-            prof_cc_hits++;
-            *out = cc_tab[slot].span;
-            return true;
-        }
-        if (!cc_tab[slot].size) break;
-    }
-    if (cc_tab[slot].size || cc_used >= CC_TAB * 3 / 4) return false;  // (full: copied per submission)
     uint64_t need = (size + 255) & ~255ull;
-    if (!cc_nblocks || cc_blocks[cc_nblocks - 1].used + need > CC_BLOCK) {
-        if (cc_nblocks == (int)(sizeof cc_blocks / sizeof cc_blocks[0])) return false;
+    CcEntry *e;
+    bool fresh = false;
+    int r = cc_reserve(&cc_st, cc_content_hash((const void *)(uintptr_t)addr, have, size), have, size, need, &e, &fresh);
+    if (r == CC_FALLBACK) return false;  // (table full or no block space: copied per submission)
+    if (r == CC_HIT) {
+        prof_cc_hits++;
+        *out = (VkSpan){cc_buf[e->block], e->off, NULL};
+        return true;
+    }
+    if (fresh) {
         VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = CC_BLOCK,
                                  .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
         VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
-        if (vmaCreateBuffer(g_vk.vma, &bi, &ai, &cc_blocks[cc_nblocks].buf, &cc_blocks[cc_nblocks].mem, NULL) != VK_SUCCESS) {
+        if (vmaCreateBuffer(g_vk.vma, &bi, &ai, &cc_buf[e->block], &cc_mem[e->block], NULL) != VK_SUCCESS) {
             static bool logged;
             if (!logged) logged = true, LOG("[vk] code constants: no memory for another block (copied per submission)\n");
+            int blk = (int)e->block;
+            cc_cancel(&cc_st, e, need);
+            if (blk == cc_st.nblocks - 1) cc_st.nblocks--;  // (the fresh block was never created: hand its slot back)
             return false;
         }
-        cc_blocks[cc_nblocks++].used = 0;
     }
     VkSpan src = vk_transient(need, 16);
     memcpy(src.ptr, (const void *)(uintptr_t)addr, have);
     memset((uint8_t *)src.ptr + have, 0, need - have);
-    uint64_t at = cc_blocks[cc_nblocks - 1].used;
-    VkBufferCopy cp = {src.off, at, need};
-    rec_CmdCopyBuffer(vk_upload_cmd(), src.buf, cc_blocks[cc_nblocks - 1].buf, 1, &cp);
-    cc_blocks[cc_nblocks - 1].used = at + need;
-    cc_tab[slot].hash = fp->hash, cc_tab[slot].size = size, cc_tab[slot].len = fp->len;
-    cc_tab[slot].span = (VkSpan){cc_blocks[cc_nblocks - 1].buf, at, NULL};
-    cc_used++;
+    VkBufferCopy cp = {src.off, e->off, need};
+    rec_CmdCopyBuffer(vk_upload_cmd(), src.buf, cc_buf[e->block], 1, &cp);
     prof_cc_new++;
-    *out = cc_tab[slot].span;
+    *out = (VkSpan){cc_buf[e->block], e->off, NULL};
     return true;
 }
 
@@ -5881,9 +5875,7 @@ static int g_cs_n;  // (compute program table below)
 // address (the old Prog / Pipe objects are leaked, so pipeline keys holding their pointers can't collide), compute
 // programs, shared copies - and the heap import: its pages are replaced (re-imported on first use).
 void vk_exec_reset(void) {
-    memset(cc_tab, 0, sizeof cc_tab);  // (code constants: the blocks stay, filled again from the start)
-    cc_used = 0;
-    for (int i = 0; i < cc_nblocks; i++) cc_blocks[i].used = 0;
+    cc_reset(&cc_st);  // (code constants: the blocks stay, filled again from the first one)
     memset(prog_tab, 0, sizeof prog_tab);
     memset(pipe_tab, 0, sizeof pipe_tab);
     key_gen++;  // (the key memo: the tables' answers are gone)
