@@ -138,7 +138,7 @@ uint64_t plat_now_ns(void) {
     if (!qpf.QuadPart) QueryPerformanceFrequency(&qpf);
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
-    return (uint64_t)((unsigned __int128)t.QuadPart * 1000000000u / (uint64_t)qpf.QuadPart);
+    return plat_muldiv((uint64_t)t.QuadPart, 1000000000u, (uint64_t)qpf.QuadPart);
 }
 
 // The calling thread's CPU time. GetThreadTimes only advances in whole scheduler ticks (15.6 ms): per frame that reads
@@ -588,6 +588,7 @@ void plat_system_info(PlatSysInfo *si) {
 }
 
 void plat_init(void) {
+    { extern void plat_sampler_start(void); plat_sampler_start(); }  // (debug: LARECOMP_SAMPLE, at the end of this file)
     {   // (SMRPG: "Restart the game", plat_spawn_self) the previous copy ends first: its caches and settings, written
         char pid[24];
         if (GetEnvironmentVariableA("LARECOMP_WAIT_PID", pid, sizeof pid) && pid[0]) {
@@ -1057,7 +1058,8 @@ bool plat_onedrive_synced(const char *dir) {
 }
 
 // End the process at once, skipping DLL teardown (from an atexit handler, after flushing). Exit status 0.
-void plat_terminate(void) { publish_log(); TerminateProcess(GetCurrentProcess(), 0); }
+void plat_sampler_stop(void);  // (debug: LARECOMP_SAMPLE, at the end of this file)
+void plat_terminate(void) { plat_sampler_stop(); publish_log(); TerminateProcess(GetCurrentProcess(), 0); }
 
 // (SMRPG) the update's installer (runtime/ui/update_notice.mm): its own window, outside any job of this process's (a
 // launcher that started the game in one with "kill on close" would end it with the game: breakaway when allowed)
@@ -1164,4 +1166,125 @@ int plat_prepare(void) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return (int)code;  // (the job's handle closes with this process)
+}
+
+// ---------------------------------------------------------------- (SMRPG, debug) sampling profiler
+// LARECOMP_SAMPLE=<file>: every millisecond each thread of the process is paused and the instruction it was at noted;
+// every 5 s <file> is written again: per thread, how many samples, and each place as "<thread> <module> <offset> <count>",
+// the offset from the module's start (llvm-symbolizer --obj=<module> takes it added to the file's ImageBase). To find where the render
+// thread and the game's threads spend their time without a profiler installed. LARECOMP_SAMPLE_US: the interval.
+#include <tlhelp32.h>
+#define SMP_TAB (1 << 18)
+#define SMP_THREADS 256
+static struct { uint64_t rip; uint32_t tid, n; } smp_tab[SMP_TAB];
+static struct { DWORD tid; HANDLE h; uint64_t n; } smp_thr[SMP_THREADS];
+static int smp_nthr;
+static int smp_opened, smp_ended, smp_closed;  // (stop's line: opened handles, closed as their thread ended, closed at stop)
+// (exit: the sampler stops before the process ends its threads - ended while it holds one paused, the exiting thread
+// itself, that one would never go on. atexit for a quit; _exit and TerminateProcess skip it, so those paths call
+// plat_sampler_stop themselves)
+static volatile LONG smp_on, smp_stop;
+static HANDLE smp_thread;  // (the sampler thread: kept so stopping it joins it and closes it)
+static DWORD smp_tid;
+void plat_sampler_stop(void) {
+    if (smp_tid && GetCurrentThreadId() == smp_tid) { InterlockedExchange(&smp_stop, 1); return; }  // (from the sampler itself: it closes up on its way out)
+    if (!InterlockedExchange(&smp_on, 0)) return;  // (never started: no thread was created; or a caller is already stopping it)
+    InterlockedExchange(&smp_stop, 1);
+    if (smp_thread) {  // (the sampler closes every thread handle it opened, then ends; the wait is bounded:
+        if (WaitForSingleObject(smp_thread, 2000) == WAIT_OBJECT_0) {  // also called while the process is going down)
+            CloseHandle(smp_thread);
+            smp_thread = NULL;
+        }
+    }
+}
+static void smp_atexit(void) { plat_sampler_stop(); }
+static void smp_threads(DWORD self) {  // (threads that ended: their slots and handles go; new threads: their handles)
+    for (int i = 0; i < smp_nthr;)
+        if (WaitForSingleObject(smp_thr[i].h, 0) == WAIT_OBJECT_0) {  // (signaled: the thread has ended; SYNCHRONIZE lets this wait)
+            CloseHandle(smp_thr[i].h), smp_ended++;
+            smp_thr[i] = smp_thr[--smp_nthr];
+        } else i++;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    THREADENTRY32 te = {.dwSize = sizeof te};
+    DWORD pid = GetCurrentProcessId();
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid || te.th32ThreadID == self) continue;
+        int i = 0;
+        while (i < smp_nthr && smp_thr[i].tid != te.th32ThreadID) i++;
+        if (i < smp_nthr || smp_nthr == SMP_THREADS) continue;
+        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION | SYNCHRONIZE, FALSE, te.th32ThreadID);
+        if (h) smp_thr[smp_nthr].tid = te.th32ThreadID, smp_thr[smp_nthr].h = h, smp_thr[smp_nthr++].n = 0, smp_opened++;
+    }
+    CloseHandle(snap);
+}
+static void smp_write(const char *path) {
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    for (int t = 0; t < smp_nthr; t++)
+        if (smp_thr[t].n) fprintf(f, "thread %lu %llu\n", (unsigned long)smp_thr[t].tid, (unsigned long long)smp_thr[t].n);
+    for (int i = 0; i < SMP_TAB; i++) {
+        if (!smp_tab[i].n) continue;
+        HMODULE m = NULL;
+        char name[MAX_PATH] = "?";
+        uint64_t va = smp_tab[i].rip;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCSTR)(uintptr_t)va, &m) && m) {
+            GetModuleFileNameA(m, name, sizeof name);
+            va -= (uint64_t)(uintptr_t)m;  // (the loader rewrites ImageBase in the loaded header: the file's is read later)
+        }
+        for (char *c = name; *c; c++) if (*c == ' ') *c = '?';  // (one field)
+        fprintf(f, "%lu %s 0x%llx %u\n", (unsigned long)smp_tab[i].tid, name, (unsigned long long)va, smp_tab[i].n);
+    }
+    fclose(f);
+}
+static DWORD WINAPI smp_main(void *arg) {
+    const char *path = arg;
+    DWORD self = GetCurrentThreadId();
+    char us_s[16] = "";
+    GetEnvironmentVariableA("LARECOMP_SAMPLE_US", us_s, sizeof us_s);
+    int us = atoi(us_s) > 0 ? atoi(us_s) : 1000;
+    timeBeginPeriod(1);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    uint64_t round = 0, last_write = GetTickCount64();
+    while (!smp_stop) {
+        if (round++ % 1000 == 0) smp_threads(self);
+        for (int t = 0; t < smp_nthr; t++) {
+            if (SuspendThread(smp_thr[t].h) == (DWORD)-1) continue;
+            CONTEXT c = {.ContextFlags = CONTEXT_CONTROL};
+            if (GetThreadContext(smp_thr[t].h, &c)) {
+                uint64_t rip = c.Rip, h = (rip * 0x9E3779B97F4A7C15ull) ^ smp_thr[t].tid;
+                uint32_t s = (uint32_t)(h >> 40) & (SMP_TAB - 1);
+                for (int p = 0; p < 64; p++, s = (s + 1) & (SMP_TAB - 1))
+                    if (!smp_tab[s].n || (smp_tab[s].rip == rip && smp_tab[s].tid == smp_thr[t].tid)) {
+                        smp_tab[s].rip = rip, smp_tab[s].tid = smp_thr[t].tid, smp_tab[s].n++;
+                        break;
+                    }
+                smp_thr[t].n++;
+            }
+            ResumeThread(smp_thr[t].h);
+        }
+        if (GetTickCount64() - last_write > 5000) smp_write(path), last_write = GetTickCount64();
+        if (us >= 1000) Sleep(us / 1000);
+        else { LARGE_INTEGER a, b, fq; QueryPerformanceFrequency(&fq); QueryPerformanceCounter(&a);
+               do QueryPerformanceCounter(&b); while ((b.QuadPart - a.QuadPart) * 1000000 / fq.QuadPart < us); }
+    }
+    smp_write(path);
+    for (int t = 0; t < smp_nthr; t++) {
+        if (WaitForSingleObject(smp_thr[t].h, 0) == WAIT_OBJECT_0) smp_ended++;  // (ended before this last look)
+        else smp_closed++;  // (still running: closed at stop)
+        CloseHandle(smp_thr[t].h), smp_thr[t].h = NULL;
+    }
+    smp_nthr = 0;
+    fprintf(stderr, "[sampler] threads %d opened, %d ended, %d closed at stop\n", smp_opened, smp_ended, smp_closed);
+    return 0;
+}
+void plat_sampler_start(void) {
+    static char path[1024];
+    if (!GetEnvironmentVariableA("LARECOMP_SAMPLE", path, sizeof path) || !path[0]) return;  // (off unless asked: no thread created, nothing opened)
+    smp_thread = CreateThread(NULL, 0, smp_main, path, 0, NULL);
+    if (!smp_thread) return;
+    smp_tid = GetThreadId(smp_thread);
+    InterlockedExchange(&smp_on, 1);
+    atexit(smp_atexit);
 }

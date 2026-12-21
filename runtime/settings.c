@@ -80,6 +80,11 @@ Settings g_settings = {
     .hdr_boost = 5,
     .true_black = true,
     .movie_fit = 1,
+    .stereo_mode = STEREO_OFF,
+    .stereo_depth = 50,
+    .stereo_conv = 50,
+    .stereo_auto = true,
+    .stereo_solid = true,
     .reflex = 1,  // (SMRPG: NVIDIA Reflex on, as NVIDIA's checklist asks; only with Streamline, vulkan/vk_sl.cpp)
     .lsfg_flow = 75,  // (SMRPG: Lossless Scaling's default; lsfg_perf, quality mode on PC)
     .livesplit_host = "localhost:16834",
@@ -244,6 +249,7 @@ void settings_apply_modest(bool res_light) {
     if (s->aniso > 4) s->aniso = 4;
     s->supersample = 1, s->sharpness = 0, s->shadows = 0, s->tex_detail = 0;
     s->tex_pack = false, s->framegen = false, s->lsfg = 0;
+    s->stereo_mode = STEREO_OFF;  // (3D draws everything twice)
     if (s->fps_limit > 60) s->fps_limit = 60;
     s->battles_above_60 = false, s->world_map_above_60 = false;
 }
@@ -252,6 +258,7 @@ bool settings_is_modest(bool res_light) {
     return res_light && (s->upscaler == g_default_upscaler || s->upscaler == UPSCALE_BILINEAR) &&
            (s->antialias == AA_OFF || s->antialias == AA_SMAA) && s->supersample <= 1 && s->sharpness == 0 &&
            s->aniso <= 4 && s->shadows == 0 && s->tex_detail == 0 && !s->tex_pack && !s->framegen && s->lsfg < 2 &&
+           s->stereo_mode == STEREO_OFF &&
            s->fps_limit <= 60 && !s->battles_above_60 && !s->world_map_above_60;
 }
 
@@ -285,6 +292,8 @@ void settings_reset_video(void) {
     s->true_black = d->true_black, s->movie_fit = d->movie_fit;
     s->lsfg = d->lsfg, s->lsfg_flow = d->lsfg_flow, s->lsfg_perf = d->lsfg_perf;
     s->reflex = d->reflex;
+    s->stereo_mode = d->stereo_mode, s->stereo_depth = d->stereo_depth, s->stereo_conv = d->stereo_conv;
+    s->stereo_auto = d->stereo_auto, s->stereo_swap = d->stereo_swap, s->stereo_solid = d->stereo_solid;
 }
 void settings_reset_audio(void) {
     const Settings *d = &g_settings_defaults;
@@ -383,6 +392,12 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "hdr_boost")) { int n = atoi(val); g_settings.hdr_boost = n < 0 ? 0 : n > 10 ? 10 : n; }
         else if (!strcmp(key, "true_black")) g_settings.true_black = atoi(val) != 0;
         else if (!strcmp(key, "movie_fit")) g_settings.movie_fit = atoi(val) != 0;
+        else if (!strcmp(key, "stereo_mode")) { int n = atoi(val); g_settings.stereo_mode = n < 0 || n > STEREO_LEIA ? STEREO_OFF : n; }
+        else if (!strcmp(key, "stereo_depth")) { int n = atoi(val); g_settings.stereo_depth = n < 0 ? 0 : n > 100 ? 100 : n; }
+        else if (!strcmp(key, "stereo_conv")) { int n = atoi(val); g_settings.stereo_conv = n < 0 ? 0 : n > 100 ? 100 : n; }
+        else if (!strcmp(key, "stereo_auto")) g_settings.stereo_auto = atoi(val) != 0;
+        else if (!strcmp(key, "stereo_swap")) g_settings.stereo_swap = atoi(val) != 0;
+        else if (!strcmp(key, "stereo_solid")) g_settings.stereo_solid = atoi(val) != 0;
         else if (!strcmp(key, "lsfg")) { int n = atoi(val); g_settings.lsfg = n >= 2 && n <= 4 ? n : 0; }
         else if (!strcmp(key, "lsfg_flow")) { int n = atoi(val); g_settings.lsfg_flow = n < 25 ? 25 : n > 100 ? 100 : n; }
         else if (!strcmp(key, "lsfg_perf")) g_settings.lsfg_perf = atoi(val) != 0;
@@ -403,6 +418,7 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "antialias"))  // ("fxaa": SMAA now)
             g_settings.antialias = !strcmp(val, "off") ? AA_OFF : !strcmp(val, "fsr") ? AA_FSR : !strcmp(val, "dlss") ? AA_DLSS : AA_SMAA;
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
+        else if (!strcmp(key, "jump_with_talk")) g_settings.jump_with_talk = atoi(val) != 0;
         else if (!strcmp(key, "dpad_move")) g_settings.dpad_move = atoi(val) != 0;
         else if (!strcmp(key, "rumble")) g_settings.rumble = atoi(val) != 0;
         else if (!strcmp(key, "rumble_strength")) g_settings.rumble_strength = atoi(val);
@@ -529,12 +545,19 @@ void settings_save(void) {
     fprintf(f, "hdr_boost = %d\n", g_settings.hdr_boost);
     fprintf(f, "true_black = %d\n", g_settings.true_black);
     fprintf(f, "movie_fit = %d\n", g_settings.movie_fit);
+    fprintf(f, "stereo_mode = %d\n", g_settings.stereo_mode);
+    fprintf(f, "stereo_depth = %d\n", g_settings.stereo_depth);
+    fprintf(f, "stereo_conv = %d\n", g_settings.stereo_conv);
+    fprintf(f, "stereo_auto = %d\n", g_settings.stereo_auto ? 1 : 0);
+    fprintf(f, "stereo_swap = %d\n", g_settings.stereo_swap ? 1 : 0);
+    fprintf(f, "stereo_solid = %d\n", g_settings.stereo_solid ? 1 : 0);
     fprintf(f, "lsfg = %d\n", g_settings.lsfg);
     fprintf(f, "lsfg_flow = %d\n", g_settings.lsfg_flow);
     fprintf(f, "lsfg_perf = %d\n", g_settings.lsfg_perf ? 1 : 0);
     fprintf(f, "reflex = %d\n", g_settings.reflex);
     fprintf(f, "inv_keys = %d\n", g_settings.inv_keys);
     fprintf(f, "dpad_move = %d\n", g_settings.dpad_move);
+    fprintf(f, "jump_with_talk = %d\n", g_settings.jump_with_talk);
     fprintf(f, "rumble = %d\n", g_settings.rumble);
     fprintf(f, "rumble_strength = %d\n", g_settings.rumble_strength);
     fprintf(f, "controller_light = %d\n", g_settings.controller_light);

@@ -20,7 +20,8 @@ The **Android** port has its own repository and releases:
 
 It plays from start to finish in everything tested: movies, title screen, menus, exploring, battles, saving and loading,
 and areas from all over the map. Ultrawide (21:9 and wider), internal resolutions up to 8K, HDR, up to 240 FPS,
-AMD FSR 4 / 3.1 / 2.3 with frame generation, HD textures, and menus in English and Spanish.
+AMD FSR 4 / 3.1 / 2.3 with frame generation, stereoscopic 3D (side by side, over-under, LeiaSR displays), HD textures,
+and menus in English and Spanish.
 
 The current version is a beta. What changed in each one: [`CHANGELOG.txt`](CHANGELOG.txt).
 

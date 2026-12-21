@@ -72,6 +72,7 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
   abajo, Guardar, Deshacer, Restablecer y Reiniciar (con mando: Abajo desde la última fila).
 - Teclas y botones: Menú > **Controles** dice qué hace cada uno (con el teclado: W A S D moverse, K hablar / aceptar,
   J saltar / cancelar, L objetos, I especiales, Intro menú del juego); «Configurar controles» los cambia.
+  «Saltar con el botón de hablar» hace que ese botón también salte cuando no hay nadie con quien hablar ni nada que usar.
 
 ## Si algo se ve mal
 
@@ -132,6 +133,28 @@ se ve («120 fps (240 con generación)»).
 **Generación de Lossless Scaling** (Vídeo > «Generación Lossless Scaling»): usa el `Lossless.dll` de **tu** copia de
 Lossless Scaling de Steam (de pago; se busca en el registro y en tus bibliotecas de Steam). Ni el repositorio ni el
 instalador lo llevan ni lo descargan; sin él, la opción queda apagada.
+
+## 3D estereoscópico
+
+Vídeo > Pantalla > **3D** dibuja el juego dos veces, desde dos cámaras un poco separadas, una para cada ojo:
+
+- **Lado a lado** y **Arriba y abajo**: las dos imágenes en un mismo fotograma, cada una comprimida a la mitad, para un
+  televisor o proyector 3D puesto en ese modo.
+- **Pantalla LeiaSR**: para pantallas 3D sin gafas con el software LeiaSR (Acer SpatialLabs, Samsung Odyssey 3D).
+  Necesita ese software instalado (LeiaSR, Acer SpatialLabs o Samsung Odyssey 3D Hub: se usan sus propios archivos, este
+  programa no trae ninguno), el juego a pantalla completa en esa pantalla y a su resolución, y el HDR apagado. Sin él, o
+  sin una pantalla así, la imagen sale lado a lado y la descripción de la opción dice por qué. Probado en una Samsung
+  Odyssey 3D; si la escena se ve al revés, activa «Intercambiar ojos».
+
+**Profundidad 3D** es cuánta profundidad tiene la imagen. **Convergencia automática** (activada por defecto) deja lo más
+cercano de la escena en la pantalla y el resto detrás, también cuando la cámara se mueve o una escena cambia de plano, y
+separa las cámaras para ajustarse a las escenas pequeñas; desactivada, las cámaras quedan fijas y **Convergencia** da la
+distancia que queda en la pantalla. **Intercambiar ojos** es para una pantalla que muestra la escena al revés. La
+interfaz del juego y este menú quedan a la profundidad de la pantalla; los vídeos del juego son imágenes planas.
+
+En 3D todo se dibuja dos veces: más o menos el doble de tiempo de GPU y el doble de trabajo del hilo que dibuja (medido
+en una RTX 5090: de 2,1 a 2,2 veces y 1,9 veces), y los destinos de dibujo ocupan el doble de memoria de vídeo. AMD FSR
+y NVIDIA DLSS (se usa SMAA en su lugar) y la generación de fotogramas no funcionan junto con él.
 
 ## Texturas HD
 

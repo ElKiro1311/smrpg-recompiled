@@ -472,7 +472,12 @@ static void dig_test(uint64_t frame) {
         LOG("[digtest] done\n");
         if (g_test_out) fclose(g_test_out);
         g_test_out = NULL;
-        if (!ENV("LARECOMP_DIG_TEST_STAY")) _exit(0);  // (STAY: the game goes on - a test that walks the holes after)
+        if (!ENV("LARECOMP_DIG_TEST_STAY")) {  // (STAY: the game goes on - a test that walks the holes after)
+#ifdef _WIN32
+            { extern void plat_sampler_stop(void); plat_sampler_stop(); }  // (debug: LARECOMP_SAMPLE, platform/windows.c; that function is Windows-only)
+#endif
+            _exit(0);
+        }
         state = -2;
         return;
     }

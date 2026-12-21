@@ -138,6 +138,12 @@
  "always opens with F1, Esc, Home or Back + Start, so no binding can lock you out of it.",
  "Elige los botones y teclas del juego (con los nombres de la Switch: A es aceptar / hablar, B saltar / cancelar). "
  "El menú siempre se abre con F1, Esc, Home o Back + Start, así que ninguna asignación te deja sin él."},
+{"Jump with the talk button",
+ "Saltar con el botón de hablar"},
+{"The button you talk and confirm with also jumps when there is nothing to talk to or use. The jump button "
+ "still works.",
+ "El botón con el que hablas y aceptas también salta cuando no hay nadie con quien hablar ni nada que usar. El de "
+ "saltar sigue funcionando."},
 {"Controllers in the background",
  "Mandos en segundo plano"},
 {"Controllers keep working even when another window is in front.",
@@ -1368,3 +1374,96 @@
  "Usar ajustes ligeros"},
 {"Keep the current ones",
  "Dejar los actuales"},
+// (stereoscopic 3D: runtime/ui/menu.mm, runtime/nvn/vulkan/vk_leia.c, vk_lsfg.c)
+{"3D",
+ "3D"},
+{"Side by side",
+ "Lado a lado"},
+{"Over-under",
+ "Arriba y abajo"},
+{"LeiaSR display",
+ "Pantalla LeiaSR"},
+{"The game in stereoscopic 3D: the scene is drawn twice, from two cameras a "
+ "little apart, one for each eye. Side by side and Over-under: both pictures in one frame, "
+ "squeezed to half, for a 3D television or projector set to that mode. LeiaSR display: for "
+ "glasses-free 3D displays with the LeiaSR software (Acer SpatialLabs, Samsung Odyssey 3D), "
+ "in full screen at the display's own resolution. Not together with AMD FSR, NVIDIA DLSS (SMAA "
+ "is used instead) or frame generation.",
+ "El juego en 3D estereoscópico: la escena se dibuja dos veces, desde dos cámaras un poco separadas, una para cada "
+ "ojo. Lado a lado y Arriba y abajo: las dos imágenes en un mismo fotograma, comprimidas a la mitad, para un "
+ "televisor o proyector 3D puesto en ese modo. Pantalla LeiaSR: para pantallas 3D sin gafas con el software LeiaSR "
+ "(Acer SpatialLabs, Samsung Odyssey 3D), a pantalla completa y a la resolución propia de la pantalla. No funciona "
+ "junto con AMD FSR, NVIDIA DLSS (se usa SMAA en su lugar) ni con la generación de fotogramas."},
+{"Now side by side instead: %s.",
+ "Ahora lado a lado en su lugar: %s."},
+{"3D depth",
+ "Profundidad 3D"},
+{"How deep the picture is: how far apart the two cameras are. 0 is flat; higher puts the scene "
+ "further behind the screen and makes it rounder. Lower it if it is tiring to look at.",
+ "Cuánta profundidad tiene la imagen: lo separadas que están las dos cámaras. 0 es plano; más alto lleva la escena "
+ "más detrás de la pantalla y le da más volumen. Bájalo si cansa la vista."},
+{"Auto-convergence",
+ "Convergencia automática"},
+{"On: the screen's depth follows the scene. What is nearest in the picture stays at the screen and "
+ "the rest goes in behind it, also when the camera moves or a cutscene changes shot, and the "
+ "cameras are spread to fit small scenes. Off: a fixed pair of cameras, with the screen at the "
+ "\"Convergence\" distance.",
+ "Activada: la profundidad de la pantalla sigue a la escena. Lo más cercano de la imagen queda en la pantalla y el "
+ "resto va hacia dentro, también cuando la cámara se mueve o una escena cambia de plano, y las cámaras se separan "
+ "para ajustarse a las escenas pequeñas. Desactivada: un par de cámaras fijo, con la pantalla a la distancia de "
+ "«Convergencia»."},
+{"Convergence",
+ "Convergencia"},
+{"The distance from the camera that lands at the screen's depth: what is nearer comes out of the "
+ "screen, what is farther goes in. Higher moves the screen's depth further away.",
+ "La distancia desde la cámara que queda a la profundidad de la pantalla: lo que está más cerca sale de la pantalla "
+ "y lo que está más lejos va hacia dentro. Más alto aleja la profundidad de la pantalla."},
+{"Solid battle boxes",
+ "Cuadros de combate opacos"},
+{"The boxes with the characters' HP and the FP in battles get a solid background in 3D, so the "
+ "scene behind them is not seen through them at another depth. Off: see-through, as without 3D.",
+ "Los cuadros con los PV de los personajes y los PF en los combates tienen un fondo opaco en 3D, para que la escena "
+ "de detrás no se vea a través de ellos a otra profundidad. Desactivado: translúcidos, como sin 3D."},
+{"Swap eyes",
+ "Intercambiar ojos"},
+{"Left and right pictures exchanged: for a display that shows the scene inside out (far things in "
+ "front).",
+ "Las imágenes izquierda y derecha intercambiadas: para una pantalla que muestra la escena al revés (lo lejano por "
+ "delante)."},
+{"x2",
+ "x2"},
+{"GPU: the whole scene is drawn twice, once per eye: about %s ms of the %s it takes now (measured on the "
+ "test PC: 2.1 to 2.2 times the time of 2D).",
+ "GPU: toda la escena se dibuja dos veces, una por ojo: unos %s ms de los %s que tarda ahora (medido en el PC de "
+ "pruebas: de 2,1 a 2,2 veces el tiempo del 2D)."},
+{"CPU: the thread that draws does its work twice (measured: 1.9 times); the game itself, nothing more.",
+ "CPU: el hilo que dibuja hace su trabajo dos veces (medido: 1,9 veces); el juego en sí, nada más."},
+{"Video memory: the render targets twice, about %s more.",
+ "Memoria de vídeo: los destinos de dibujo dos veces, unos %s más."},
+{"does not work with 3D (turn 3D off to use it)",
+ "no funciona con el 3D (desactiva el 3D para usarla)"},
+{"waiting for the display to answer (is a LeiaSR display connected?)",
+ "esperando a que la pantalla responda (¿hay una pantalla LeiaSR conectada?)"},
+{"the display's software (LeiaSR, Acer SpatialLabs or Samsung Odyssey 3D Hub) is not installed",
+ "el software de la pantalla (LeiaSR, Acer SpatialLabs o Samsung Odyssey 3D Hub) no está instalado"},
+{"only on Windows",
+ "solo en Windows"},
+{"restart the game to use the LeiaSR display: it was not the mode when the game started",
+ "reinicia el juego para usar la pantalla LeiaSR: no era el modo al arrancar el juego"},
+{"the graphics driver can't share images with Direct3D (no VK_KHR_external_memory_win32)",
+ "el controlador gráfico no puede compartir imágenes con Direct3D (sin VK_KHR_external_memory_win32)"},
+{"the display's weaver is bigger than the 4096 bytes reserved for it",
+ "el tejido de la pantalla necesita más de los 4096 bytes reservados para él"},
+// The rare reasons vk_leia.c gives when LeiaSR fails (fail_tr(): the English goes to the log, tr() to the menu)
+{"this version of the display's software lacks %s",
+ "a esta versión del software de la pantalla le falta %s"},
+{"the graphics card Vulkan uses was not found by Direct3D",
+ "Direct3D no encontró la tarjeta gráfica que usa Vulkan"},
+{"the graphics driver did not take the shared image (%d)",
+ "el controlador gráfico no aceptó la imagen compartida (%d)"},
+{"the graphics driver did not take the shared image's memory (%d)",
+ "el controlador gráfico no aceptó la memoria de la imagen compartida (%d)"},
+{"the display's weaver could not be made (exception %08lx: no LeiaSR display connected?)",
+ "no se pudo crear el tejido de la pantalla (excepción %08lx: ¿no hay una pantalla LeiaSR conectada?)"},
+{"the display's weaver failed (exception %08lx)",
+ "el tejido de la pantalla falló (excepción %08lx)"},

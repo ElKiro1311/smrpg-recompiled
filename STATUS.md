@@ -256,6 +256,15 @@ test it and what is known about the game.
   without it: Mesa issue 16948; LARECOMP_VK_EDS=0 off); UnmapPhysicalMemory and UnmapMemory give the host pages back
   (plat_release: whole host pages only; UnmapMemory only inside the stack region). Issue #17 diagnostics: dead texture
   pool slots logged once each with size, format and time; LARECOMP_DEAD_SLOT_MAGENTA.
+- **Stereoscopic 3D** (Video > Display > "3D": side by side, over-under, LeiaSR displays). Each command
+  list runs once per eye (`vulkan/exec.c` backend_execute, stereo_eye_switch), into per-eye images of what the GPU
+  draws (`vulkan/textures.c` vk_stereo_fork / vk_stereo_swap), with the eye's camera matrices in the constant buffer
+  copies (`runtime/nvn/stereo.c`, `exec.c` stereo_cbuf: in SMRPG, view-projections at vs c3 / c5 / c7 / c9 and inverses
+  at fs c3, by columns). Auto-convergence from a depth grid (`exec.c` stereo_depth_grab). The present: `vulkan/device.c`
+  stereo_present; LeiaSR: `vulkan/vk_leia.c`. Camera distances, for scale: the field 40-50 units from its room, the
+  castle cutscene 110-280, movies on a plane 1000 away. Testing: `LARECOMP_STEREO=1 LARECOMP_SHOT_AT=...` gives
+  `frame_N.png` and `frame_N_R.png` to compare; `LARECOMP_STEREO_LOG=1`. LeiaSR tested on a Samsung Odyssey 3D from
+  window captures (not hidden: the weaver gives a plain picture then); the eyes' order was not checked by eye.
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:
