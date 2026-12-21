@@ -25,9 +25,11 @@
 #include "../recolour.h"
 #include "../screen_filter.h"
 #include "../shader_prep.h"
+#include "../stereo.h"
 #include "../../settings.h"
 #include "../../ui/menu.h"
 #include "vk_fg.h"
+#include "vk_flicker.h"
 #include "vk_fsr.h"
 #include "vk_sl.h"
 // getenv once per call site (as hle.h's ENV): getenv scans the environment under a lock, and some of these are
@@ -1706,6 +1708,9 @@ static float fsr_ratio(void) {  // native, quality, balanced, performance, ultra
     return m >= 0 && m <= 4 ? r[m] : 1.0f;
 }
 static bool fsr_enabled(void) {
+    // (stereoscopic 3D: the temporal upscalers keep one history, of one camera; the two eyes' frames would be blended
+    // into each other. SMAA stands in for them, post_process)
+    if (stereo_on()) return false;
     if (g_settings.antialias == AA_DLSS) return vk_sl_dlss_available();  // (SMRPG: NVIDIA DLSS, vulkan/vk_sl.cpp)
     if (g_settings.antialias != AA_FSR) return false;
     static int ok = -1;
@@ -2051,6 +2056,162 @@ static void fsr_pass_begin(void) {
     fsr.jitter = fsr.armed && dt && dt == sd;
 }
 
+// ================================================================== (SMRPG) stereoscopic 3D (runtime/nvn/stereo.h)
+// With 3D on each command list runs twice, once per eye (backend_execute). What differs between the two runs:
+//   - the images the GPU draws into: the right eye's run gives every texture it writes a backend of its own
+//     (textures.c vk_stereo_fork), exchanged with the left eye's when the eye changes (stereo_eye_switch);
+//   - the camera: the copies of the constant buffers the draws bind get the eye's camera matrices (stereo_cbuf), in
+//     passes that draw the screen (stereo_pass: a target of the screen's shape - not the shadow maps) or a water
+//     surface's reflection (stereo_mirror: any other shape, and then only the mirrored camera).
+// The game's memory is the same for both: what a list writes to it (UpdateUniformBuffer, buffer copies) is put back
+// before the second run (stereo_undo), so that run reads what the first one read.
+static StereoLearn (*stereo_learned)[18];  // the draw's program's learned matrix offsets, per stage (draw_)
+static bool stereo_pass;              // this pass draws the screen
+static bool stereo_mirror;            // ... or may draw a reflection: only a mirrored camera gets the eye's
+static float stereo_aspect;           // its target's width / height (a reflection: the screen's, as its camera)
+static bool stereo_first;             // running a list for the left eye: the right eye's run follows
+// the scene's depth for the auto-convergence: the depth target of the pass where the frame's camera was found
+static NvnTexture *stereo_depth_tex;
+static uint64_t stereo_depth_frame;   // (the frame it was found in, + 1)
+static bool stereo_depth_taken;       // (this frame's grid is on its way)
+static void stereo_depth_grab(void);
+void vk_stereo_texture_destroyed(NvnTexture *t) {
+    if (t == stereo_depth_tex) stereo_depth_tex = NULL;
+}
+
+static void stereo_pass_begin(void) {
+    stereo_pass = stereo_mirror = false;
+    if (!stereo_on()) return;
+    NvnTexture *t0 = NULL;
+    for (int i = 0; i < st.rt.ncolor && !t0; i++) t0 = st.rt.color[i];
+    if (!t0) t0 = st.rt.depth;
+    if (stereo_eye()) {  // (not inside a pass: the fork records a copy)
+        for (int i = 0; i < st.rt.ncolor; i++)
+            if (st.rt.color[i] && !st.rt.color[i]->dead) vk_stereo_fork(st.rt.color[i]);
+        if (st.rt.depth && !st.rt.depth->dead) vk_stereo_fork(st.rt.depth);
+    } else if (stereo_depth_tex && !stereo_depth_taken && stereo_depth_frame == renderer_exec_frame() + 1 &&
+               st.rt.depth != stereo_depth_tex) {
+        stereo_depth_grab();  // (the scene's first passes are done with it: the opaque scene is in it)
+    }
+    if (t0 && t0->width && t0->height) {
+        float a = (float)t0->width / (float)t0->height;
+        float ga = g_guest_h > 0 ? (float)g_guest_w / (float)g_guest_h : 16.0f / 9.0f;
+        stereo_aspect = a;
+        stereo_pass = fabsf(a / ga - 1) < 0.03f || fabsf(a / (16.0f / 9.0f) - 1) < 0.03f;
+        // Tadpole Pond's water: the reflection is a 1024 x 1024 image, the same one in both eyes before this - flat on
+        // the screen, with the water around it behind. Other pictures drawn aside (a character for a menu) keep the
+        // one camera they have.
+        if (!stereo_pass && st.rt.ncolor && st.rt.depth) stereo_pass = stereo_mirror = true, stereo_aspect = ga;
+    }
+}
+
+// The eye's copy of constant buffer k (0..17: the game's own, hardware cbuf k + 3) of a stage of the draw, if it holds
+// camera matrices now; false: none, the usual shared copy does. Where a program's buffers hold them is fixed by its
+// shaders: found by scanning the first uses (and again now and then, for a material's own matrix that only sometimes is
+// the camera's), then only those places are looked at - and checked, at every draw.
+#define SCOPY_TAB 1024
+static struct { uint64_t addr, size, seq; uint32_t sig; float aspect; uint8_t eye, mirror, patched; VkSpan span; } scopy[SCOPY_TAB];
+static uint64_t stat_stereo_patched, stat_stereo_inverse, stat_stereo_scans;
+static FlickerDraw flk;  // (diagnostics: the draw being translated, for vk_flicker.c)
+static bool stereo_cbuf(int sg, int k, const ShaderInfo *si, uint64_t addr, uint64_t size, VkSpan *out) {
+    if (!stereo_learned || k < 0 || k >= 18) return false;
+    StereoLearn *l = &stereo_learned[sg][k];
+    const uint8_t *src = (const uint8_t *)(uintptr_t)addr;
+    l->uses++;
+    if (l->scans < 4 || (l->uses & 255) == 0) {
+        StereoHit hits[STEREO_MAX_HITS];
+        int nh = stereo_scan((const float *)src, size > 4096 ? 4096 : (uint32_t)size, stereo_aspect,
+                             si->cbuf_read[k + 3], hits, STEREO_MAX_HITS);
+        stereo_learn(l, hits, nh);
+        stat_stereo_scans++;
+    }
+    if (!l->n) return false;
+    int eye = stereo_eye();
+    // (shared by the draws of one submission binding the same range, as guest_copy's - and looking at the same places
+    // in it: a program's two stages bind one range and each reads its own part)
+    uint64_t seq = vk_pending_seq() + (gcopy_gen << 40);
+    uint64_t h = (addr * 0x9E3779B97F4A7C15ull) ^ (size * 0xC2B2AE3D27D4EB4Full) ^ (uint64_t)eye ^ ((uint64_t)l->sig << 8);
+    uint32_t slot = (uint32_t)(h ^ (h >> 32)) & (SCOPY_TAB - 1);
+    if (scopy[slot].seq == seq && scopy[slot].addr == addr && scopy[slot].size == size && scopy[slot].eye == eye &&
+        scopy[slot].aspect == stereo_aspect && scopy[slot].mirror == stereo_mirror && scopy[slot].sig == l->sig) {
+        if (!scopy[slot].patched) return false;
+        *out = scopy[slot].span;
+        return true;
+    }
+    // (not in a pass with another depth target than the one the scene's camera was found in these last frames: a
+    // camera of something else drawn first now and then - one frame in ten in a battle, by a player's recording -
+    // would be taken for a cut, twice: there and back)
+    bool other_target = stereo_depth_tex && st.rt.depth != stereo_depth_tex &&
+                        renderer_exec_frame() + 1 < stereo_depth_frame + 30;
+    if (!eye && st.rt.depth && !stereo_mirror && !other_target && !stereo_camera_noted()) {
+        // the frame's camera: its first camera matrix in a pass with depth, before the eye's values are taken (a
+        // camera cut changes them for this very frame)
+        for (int i = 0; i < l->n && !stereo_camera_noted(); i++)
+            if ((uint64_t)l->h[i].off + 64 <= size)
+                stereo_note_camera((const float *)(src + l->h[i].off), &l->h[i], stereo_aspect, nvn_depth_mode() == 0);
+        if (stereo_camera_noted()) {
+            stereo_depth_tex = st.rt.depth;
+            stereo_depth_frame = renderer_exec_frame() + 1;
+            stereo_depth_taken = false;
+        }
+    }
+    float kk, cc;
+    stereo_eye_params(eye, &kk, &cc);
+    VkSpan sp = {0};
+    bool any = false;
+    for (int i = 0; i < l->n; i++) {
+        const StereoHit *hit = &l->h[i];
+        if ((uint64_t)hit->off + 64 > size) continue;
+        float m[16];  // (the copy is in upload memory: never read back)
+        // (debug) LARECOMP_STEREO_NO_INV=1: the inverses stay the game's, to see what they are for (what a shader
+        // rebuilds from the depth buffer - a character's shadow decal - then lands where the single camera saw it)
+        static int no_inv = -1;
+        if (no_inv < 0) no_inv = getenv("LARECOMP_STEREO_NO_INV") != NULL;
+        if (no_inv && hit->kind == 2) continue;
+        if (!stereo_patch(m, (const float *)(src + hit->off), hit, stereo_aspect, stereo_mirror, kk, cc)) continue;
+        if (!any) sp = vk_transient_copy(src, size, 256), any = true;
+        memcpy((uint8_t *)sp.ptr + hit->off, m, sizeof m);
+        stat_stereo_patched++;
+        if (hit->kind == 2) stat_stereo_inverse++;
+        if (g_debug_frame && getenv("LARECOMP_STEREO_LOG"))
+        {   // (with the game's w row, or what is in its place in an inverse: one camera's are all alike)
+            const float *g = (const float *)(src + hit->off);
+            int lay = hit->layout;
+            LOG("[stereo] eye %d %s c%d +%u: %s, %s | %.3f %.3f %.3f %.3f\n", eye, sg ? "fs" : "vs", k + 3, hit->off,
+                hit->kind == 1 ? "to clip" : "from clip", lay ? "by columns" : "by rows", g[lay ? 3 : 12], g[lay ? 7 : 13],
+                g[lay ? 11 : 14], g[15]);
+        }
+    }
+    scopy[slot].sig = l->sig;
+    scopy[slot].addr = addr, scopy[slot].size = size, scopy[slot].seq = seq, scopy[slot].aspect = stereo_aspect;
+    scopy[slot].eye = (uint8_t)eye, scopy[slot].mirror = stereo_mirror, scopy[slot].patched = any, scopy[slot].span = sp;
+    if (!any) return false;
+    *out = sp;
+    return true;
+}
+
+// What the left eye's run of a list wrote to the game's memory, to put back before the right eye's run
+typedef struct { uint64_t addr, size, at; } StereoUndo;
+static StereoUndo *undo_log;
+static uint8_t *undo_bytes;
+static size_t undo_n, undo_cap, undo_used, undo_bytes_cap;
+static void stereo_undo_note(uint64_t addr, uint64_t size) {
+    if (!stereo_first || !size) return;
+    if (undo_n == undo_cap) { undo_cap = undo_cap ? undo_cap * 2 : 256; undo_log = realloc(undo_log, undo_cap * sizeof *undo_log); }
+    if (undo_used + size > undo_bytes_cap) {
+        while (undo_used + size > undo_bytes_cap) undo_bytes_cap = undo_bytes_cap ? undo_bytes_cap * 2 : 1 << 20;
+        undo_bytes = realloc(undo_bytes, undo_bytes_cap);
+    }
+    memcpy(undo_bytes + undo_used, (const void *)(uintptr_t)addr, size);
+    undo_log[undo_n++] = (StereoUndo){addr, size, undo_used};
+    undo_used += size;
+}
+static void stereo_undo(void) {
+    for (size_t i = undo_n; i-- > 0;) memcpy((void *)(uintptr_t)undo_log[i].addr, undo_bytes + undo_log[i].at, undo_log[i].size);
+    if (undo_n) guest_copy_flush();
+    undo_n = undo_used = 0;
+}
+
 static void begin_pass(void) {
     if (in_pass && !st.rt_dirty) return;
     vk_end_pass();
@@ -2083,6 +2244,7 @@ static void begin_pass(void) {
         if (c > 0 && ++passes_in_sub >= c) renderer_submit();
     }
     st.rt_dirty = false;
+    stereo_pass_begin();  // (SMRPG) stereoscopic 3D: the right eye's own targets, and whether this pass draws the screen
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);  // passes, copies and dispatches see each other's results
     fsr_pass_begin();  // (SMRPG) AMD FSR: the scene before this pass, and whether this one gets the subpixel jitter
@@ -2475,6 +2637,7 @@ typedef struct {
     struct PipeMemo *pmemo;     // (render thread) draw_'s pipeline key memo for this program
     bool reuse;                 // set reuse (stage_set): some uniform buffers are dynamic, sets are kept while their contents repeat
     struct SetCache *scache[2]; // (render thread) stage_set's last set per set index
+    StereoLearn slearn[2][18];  // (SMRPG, render thread; stereoscopic 3D) where its constant buffers hold camera matrices
 } Prog;
 
 // ---- descriptor set reuse (graphics programs; port of vk-draw-cpu-2 d50bbce)
@@ -3353,7 +3516,8 @@ static uint64_t stat_alias_made, stat_alias_renamed, stat_alias_partial, stat_al
 static int copy_opt(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("LARECOMP_VK_COPY_OPT"); on = e && *e ? atoi(e) : 1; }
-    return on;
+    // (stereoscopic 3D: an alias names the two textures' images, and each eye has its own: real copies)
+    return stereo_on() ? 0 : on;
 }
 
 // still valid: both textures keep the images the alias was made with (a resolution change reallocates them)
@@ -4246,6 +4410,20 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
     // at every draw, as before)
     static int scan_once = -1;
     if (scan_once < 0) scan_once = getenv("LARECOMP_VK_NO_SCAN_ONCE") == NULL;
+    if (stereo_pass && stage < 2) {  // (SMRPG) stereoscopic 3D: the eye's camera in a copy of its own
+        VkSpan sp;
+        int known = g_flicker && stereo_learned && idx < 18 ? stereo_learned[stage][idx].n : 0;
+        bool eye_copy = stereo_cbuf(stage, idx, si, r.addr, size, &sp);
+        if (g_flicker && stereo_learned && idx < 18) {
+            if (eye_copy) flk.patched++, flk.flags |= FLK_PATCHED;
+            else if (stereo_learned[stage][idx].n) flk.flags |= FLK_REFUSED;
+            if (stereo_learned[stage][idx].n != known) flk.flags |= FLK_LEARNED;
+        }
+        if (eye_copy) {
+            if (gc_lazy && si->uses_gmem) gc_scan_pointers((const uint32_t *)(uintptr_t)r.addr, size);
+            return ubo_span(sp, size);
+        }
+    }
     if (gc_lazy && si->uses_gmem && scan_once) return ubo_span(guest_copy_ex(r.addr, size, true), size);
     if (gc_lazy && si->uses_gmem) gc_scan_pointers((const uint32_t *)(uintptr_t)r.addr, size);
     return ubo_span(guest_copy(r.addr, size), size);
@@ -6389,6 +6567,18 @@ static bool draw_waits_for_build(void) {
     g_wait_mode = m == 1 || (t && t->width <= 512 && t->height <= 512) ? 1 : m == 2 ? 2 : 0;
     return g_wait_mode != 0;
 }
+// (stereoscopic 3D) How many times a draw is drawn: 3 for the backgrounds of the battle's HP and FP boxes, 1 for all else.
+// The boxes are at the screen's depth and let about a quarter of the scene through: what stands behind them on the
+// picture - often the nearest there is, at the bottom of it, in front of the screen - was seen inside them at another
+// depth than theirs. Each time over lets a quarter of the rest through: the boxes are solid, with their colour, their
+// rounded corners and their fades (an option: "Solid battle boxes"). Known by their sprites (one for each character, one for the FP), in nine pieces.
+static int stereo_solid_draws(const Prog *pr, uint32_t count) {
+    if (!g_settings.stereo_solid || !stereo_on() || !stereo_pass || stereo_mirror || pr->fi->ntex != 1 || !count || count % 54) return 1;
+    const uint8_t *b = st.blend[0];
+    if (!(st.color_state[0] & 1) || blend_factor(b[1]) != VK_BLEND_FACTOR_ONE || blend_factor(b[2]) != VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA) return 1;
+    const NvnTexture *t = shader_texture_object(1, &pr->fi->tex[0]);
+    return t && t->format == 0x8b && t->height == 122 && (t->width == 430 || t->width == 226) ? 3 : 1;
+}
 static void build_wait(_Atomic int *state) {
     if (g_wait_mode == 2) {
         static uint64_t frame, waited_ns;
@@ -6406,7 +6596,18 @@ static void build_wait(_Atomic int *state) {
 }
 static void draw(CmdRec *r, bool indexed) {
     PROF_T0();
+    uint64_t skipped = stat_skipped;
+    if (g_flicker) memset(&flk, 0, sizeof flk);
     draw_(r, indexed);
+    if (g_flicker) {  // (diagnostics: vk_flicker.c)
+        NvnTexture *t = st.rt.ncolor && st.rt.color[0] ? st.rt.color[0] : st.rt.depth;
+        if (stat_skipped != skipped) flk.flags |= FLK_SKIPPED;
+        if (stereo_pass) flk.flags |= stereo_mirror ? FLK_MIRROR : FLK_SCREEN;
+        if (st.program) flk.vs = (uint32_t)st.program->stages[0].code_addr, flk.fs = (uint32_t)st.program->stages[1].code_addr;
+        flk.fs_hash = g_cur_fs_hash, flk.count = (uint32_t)r->x[2], flk.inst = (uint32_t)r->op, flk.eye = (uint8_t)stereo_eye();
+        if (t) flk.rtw = (uint16_t)t->width, flk.rth = (uint16_t)t->height;
+        vk_flicker_draw(&flk);
+    }
     PROF_ADD(prof_draw);
 }
 static uint64_t prof_tp_;
@@ -6490,6 +6691,7 @@ static void draw_(CmdRec *r, bool indexed) {
     for (int i = 0; i < st.rt.ncolor; i++)
         if (st.rt.color[i] && ((st.channel_mask >> (i * 4)) & 0xF)) snapshots_invalidate(st.rt.color[i]);
     begin_pass();
+    stereo_learned = pr->slearn;
     // (SMRPG) the frame's camera: in the first draws to the motion texture (the camera vectors draw), after begin_pass,
     // which is where this draw's pass makes it the motion texture: before, a motion pass with that one draw alone (a
     // still scene, nothing else moving) was never examined. Up to 16 draws: with 4, before it, DLSS-G (which needs it
@@ -6762,6 +6964,8 @@ static void draw_(CmdRec *r, bool indexed) {
         }
     }
 #undef FTEX
+    if (g_flicker)
+        for (int i = 0; i < pr->fi->ntex && i < 64; i++) flk.tex = (flk.tex ^ (uint64_t)(uintptr_t)fii[i].imageView) * 0x9E3779B97F4A7C15ull;
     if (prof) prof_tex += SDL_GetTicksNS() - prof_tx_;
     if (fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && renderer_texture_presented(st.rt.color[0])) {
         // Draws into the swapchain image (see renderer.m): composites fill the window, UI goes in a centred 16:9 box.
@@ -6963,8 +7167,10 @@ static void draw_(CmdRec *r, bool indexed) {
             VkDescriptorSet rset = stage_set(pr, pr->set_layout[1], 1, 1, pr->fi, rs0, rtint, 0, 0, 0, fii, rdyn, &nrdyn);
             rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pr->layout, 1, 1, &rset, nrdyn, nrdyn ? rdyn : NULL);
         }
-        if (!use_index) rec_CmdDraw(cb, count, run_n[ri], first, base_inst + run_at[ri]);
-        else rec_CmdDrawIndexed(cb, icount, run_n[ri], 0, base_vertex, base_inst + run_at[ri]);
+        for (int k = stereo_solid_draws(pr, count); k > 0; k--) {
+            if (!use_index) rec_CmdDraw(cb, count, run_n[ri], first, base_inst + run_at[ri]);
+            else rec_CmdDrawIndexed(cb, icount, run_n[ri], 0, base_vertex, base_inst + run_at[ri]);
+        }
     }
     stat_draws++;
     cum_draws++;
@@ -7383,6 +7589,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     gp_mark(vk_cmd(), "copy texture %ux%u -> %ux%u", st_->width, st_->height, dt->width, dt->height);
     dl_note("copy texture %ux%u f%#x -> %ux%u f%#x (%p -> %p)", st_->width, st_->height, st_->format, dt->width, dt->height,
             dt->format, (void *)st_, (void *)dt);
+    if (stereo_on() && stereo_eye()) vk_stereo_fork(dt);  // (stereoscopic 3D: the right eye's own destination)
     TexBackend *s = vk_tex(st_, false), *d = vk_tex(dt, true);
     renderer_mark_gpu_owned(dt);
     if (renderer_texture_presented(dt) && st_->width == dt->width && st_->height == dt->height) renderer_texture_mark_presented(st_);
@@ -8088,7 +8295,8 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
 // size in the window (its crop is drawn into the viewport).
 static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, float fx, float fy, double ow_d, double oh_d, bool *upscaled) {
     VkImageView v = raw_view(b);
-    bool smaa = g_settings.antialias == AA_SMAA;
+    // (stereoscopic 3D: SMAA also in place of the temporal anti-aliasing, which is off then - fsr_enabled)
+    bool smaa = g_settings.antialias == AA_SMAA || (stereo_on() && g_settings.antialias != AA_OFF);
     uint32_t ow = (uint32_t)lround(ow_d), oh = (uint32_t)lround(oh_d);
     if (ow > 16384) ow = 16384;
     if (oh > 16384) oh = 16384;
@@ -8204,8 +8412,152 @@ void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, floa
     rec_CmdPushConstants(cb, present_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48, pc);
     fullscreen_vertex_bind(cb);
     rec_CmdDraw(cb, 3, 1, 0, 0);
-    VkViewport full = {0, 0, (float)g_vk.sc_extent.width, (float)g_vk.sc_extent.height, 0, 1};
+    extern VkExtent2D vk_frame_extent(void);  // (device.c: the window's, or the image the frame is drawn into instead)
+    VkExtent2D fe = vk_frame_extent();
+    VkViewport full = {0, 0, (float)fe.width, (float)fe.height, 0, 1};
     rec_CmdSetViewport(cb, 0, 1, &full);
+}
+
+// ---- (SMRPG) stereoscopic 3D: the pieces of the present (device.c stereo_present)
+// An image into (x, y, w, h) of the frame's target, inside its rendering (format fmt). blend: over what is there, the
+// image's colour already multiplied by its alpha (what ImGui leaves in a target that started transparent).
+void vk_blit_draw(VkCommandBuffer cb, VkImageView src, float x, float y, float w, float h, bool blend, bool linear, VkFormat fmt) {
+    static struct { VkFormat f; bool blend; VkPipeline p; } cache[8];
+    VkPipeline p = VK_NULL_HANDLE;
+    for (int i = 0; i < 8; i++) if (cache[i].p && cache[i].f == fmt && cache[i].blend == blend) p = cache[i].p;
+    if (!p) {
+        present_pipeline(g_vk.win_format);  // (makes present_layout)
+        VkPipelineShaderStageCreateInfo stages[2] = {
+            {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
+             .module = vk_builtin_shader("present.vert"), .pName = "main"},
+            {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+             .module = vk_builtin_shader("blit.frag"), .pName = "main"}};
+        VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+                                                     .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+        VkPipelineViewportStateCreateInfo vs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
+        VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                     .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1};
+        VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                                   .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+        VkPipelineColorBlendAttachmentState cba = {.blendEnable = blend, .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
+                                                   .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                                                   .colorBlendOp = VK_BLEND_OP_ADD, .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+                                                   .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                                                   .alphaBlendOp = VK_BLEND_OP_ADD, .colorWriteMask = 0xF};
+        VkPipelineColorBlendStateCreateInfo cbs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1,
+                                                   .pAttachments = &cba};
+        VkDynamicState dyn[3] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        uint32_t ndyn = 2;
+        fullscreen_vertex_dyn(dyn, &ndyn, 3);
+        VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = ndyn, .pDynamicStates = dyn};
+        VkPipelineRenderingCreateInfo ri = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1,
+                                            .pColorAttachmentFormats = &fmt};
+        VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 2,
+                                           .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vs,
+                                           .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
+                                           .pColorBlendState = &cbs, .pDynamicState = &dy, .layout = present_layout};
+        VK_CHECK(vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p));
+        for (int i = 0; i < 8; i++) if (!cache[i].p) { cache[i].f = fmt; cache[i].blend = blend; cache[i].p = p; break; }
+    }
+    VkDescriptorSet ds = vk_alloc_set(present_set_layout);
+    VkDescriptorImageInfo ii = {vk_default_sampler(linear), src, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet wr = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = 1,
+                               .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
+    rec_UpdateDescriptorSets(1, &wr);
+    rec_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+    rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, present_layout, 0, 1, &ds, 0, NULL);
+    VkViewport vp = {x, y, w, h, 0, 1};
+    rec_CmdSetViewport(cb, 0, 1, &vp);
+    float pc[12] = {0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0};  // (present.vert: no flip, the whole image)
+    rec_CmdPushConstants(cb, present_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48, pc);
+    fullscreen_vertex_bind(cb);
+    rec_CmdDraw(cb, 3, 1, 0, 0);
+    extern VkExtent2D vk_frame_extent(void);
+    VkExtent2D fe = vk_frame_extent();
+    VkViewport full = {0, 0, (float)fe.width, (float)fe.height, 0, 1};
+    rec_CmdSetViewport(cb, 0, 1, &full);
+    ss_forget();
+}
+
+// The scene's depth for the auto-convergence (stereo.h): a 48 x 27 grid of the left eye's depth target, drawn into a
+// small float image and copied to a buffer the CPU reads once the GPU got there - a few frames later, with no wait
+// (stereo_depth_poll). One grid in flight at a time. Called between passes (stereo_pass_begin), once per frame, when
+// the scene's first passes are done with the target: the opaque scene is in it, the interface's camera has not
+// cleared it yet.
+#define SGRID_W 48
+#define SGRID_H 27
+static struct { VkImage img; VmaAllocation mem; VkImageView view; VkBuffer buf; VmaAllocation bmem; float *ptr; bool failed; } sgrid;
+static struct { uint64_t seq, tag; bool busy; } sgrid_job;
+void vk_stereo_depth_poll(void) {
+    if (!sgrid_job.busy || vk_completed_seq() < sgrid_job.seq) return;
+    sgrid_job.busy = false;
+    stereo_depth_grid(sgrid.ptr, SGRID_W, SGRID_H, sgrid_job.tag);
+}
+static void stereo_depth_grab(void) {
+    stereo_depth_taken = true;
+    vk_stereo_depth_poll();
+    if (sgrid_job.busy || sgrid.failed || !stereo_depth_tex || stereo_depth_tex->dead) return;
+    TexBackend *b = stereo_depth_tex->backend;
+    if (!b || !b->image || !(b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || b->samples != 1) return;
+    VkCommandBuffer cb = vk_cmd();
+    if (!sgrid.img) {
+        VkImageCreateInfo ic = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R32_SFLOAT,
+                                .extent = {SGRID_W, SGRID_H, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                                .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+        VmaAllocationCreateInfo ia = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        VkBufferCreateInfo bc = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = SGRID_W * SGRID_H * 4,
+                                 .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        VmaAllocationCreateInfo ba = {.usage = VMA_MEMORY_USAGE_AUTO, .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT |
+                                                                              VMA_ALLOCATION_CREATE_MAPPED_BIT};
+        VmaAllocationInfo bi;
+        VkImageViewCreateInfo vc = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                    .format = VK_FORMAT_R32_SFLOAT, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        if (vmaCreateImage(g_vk.vma, &ic, &ia, &sgrid.img, &sgrid.mem, NULL) != VK_SUCCESS ||
+            vmaCreateBuffer(g_vk.vma, &bc, &ba, &sgrid.buf, &sgrid.bmem, &bi) != VK_SUCCESS ||
+            (vc.image = sgrid.img, vkCreateImageView(g_vk.dev, &vc, NULL, &sgrid.view)) != VK_SUCCESS) {
+            LOG("[stereo] no depth grid (image or buffer creation failed): the convergence stays where it is\n");
+            sgrid.failed = true;
+            return;
+        }
+        sgrid.ptr = bi.pMappedData;
+        vk_image_init_layout(cb, sgrid.img, VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+    VkPipeline pipe = post_pipeline_kf("stereo_depth.frag", 0, VK_FORMAT_UNDEFINED, VK_FORMAT_R32_SFLOAT);
+    vk_full_barrier(cb);
+    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = sgrid.view,
+                                    .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {SGRID_W, SGRID_H}}, .layerCount = 1,
+                          .colorAttachmentCount = 1, .pColorAttachments = &ca};
+    rec_CmdBeginRendering(cb, &ri);
+    static const VkComponentMapping id = {0};
+    VkDescriptorSet ds = vk_alloc_set(post_set_layout);
+    VkDescriptorImageInfo ii = {vk_default_sampler(false), vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, b->format, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_DEPTH_BIT),
+                                VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet wr = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = 1,
+                               .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
+    rec_UpdateDescriptorSets(1, &wr);
+    rec_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, post_layout, 0, 1, &ds, 0, NULL);
+    VkViewport vp = {0, 0, SGRID_W, SGRID_H, 0, 1};
+    VkRect2D sc = {{0, 0}, {SGRID_W, SGRID_H}};
+    rec_CmdSetViewport(cb, 0, 1, &vp);
+    rec_CmdSetScissor(cb, 0, 1, &sc);
+    // (Dynamic resolution: the contents are the top-left part of the image)
+    float fx = b->scalable && b->ax > 0 ? b->sx / b->ax : 1, fy = b->scalable && b->ay > 0 ? b->sy / b->ay : 1;
+    float pc[8] = {(float)b->width * fx, (float)b->height * fy, SGRID_W, SGRID_H, 0, 0, 0, 0};
+    rec_CmdPushConstants(cb, post_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32, pc);
+    fullscreen_vertex_bind(cb);
+    rec_CmdDraw(cb, 3, 1, 0, 0);
+    rec_CmdEndRendering(cb);
+    vk_full_barrier(cb);
+    VkBufferImageCopy rg = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {SGRID_W, SGRID_H, 1}};
+    rec_CmdCopyImageToBuffer(cb, sgrid.img, VK_IMAGE_LAYOUT_GENERAL, sgrid.buf, 1, &rg);
+    sgrid_job.seq = vk_pending_seq(), sgrid_job.tag = stereo_depth_tag(), sgrid_job.busy = true;
+    ss_forget();
 }
 
 // Screenshot of a game texture (presented crop applied to build/frame_* shots), via the present shader into RGBA8.
@@ -8478,10 +8830,12 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_DRAW_ARRAYS: draw(r, false); break;
         case CMD_DRAW_ELEMENTS: draw(r, true); break;
         case CMD_UPDATE_UNIFORM_BUFFER:
+            stereo_undo_note(r->x[0] + r->x[2], r->x[3]);
             memcpy((void *)(uintptr_t)(r->x[0] + r->x[2]), x, r->x[3]);
             guest_copy_flush();  // (cbuf copies shared within the submission are stale now)
             break;
         case CMD_FENCE_SYNC: {
+            if (stereo_first) break;  // (stereoscopic 3D: the fence is the second run's, after everything the list draws)
             static int fence_flush = -1;
             if (fence_flush < 0) fence_flush = getenv("LARECOMP_FENCE_FLUSH") ? 1 : 0;
             if (fence_flush) renderer_flush();
@@ -8490,6 +8844,7 @@ static void exec_list(uint64_t handle, int depth) {
             break;
         }
         case CMD_REPORT_COUNTER: {
+            if (stereo_first) break;  // (stereoscopic 3D: once per list, in the second run)
             // The game times its GPU work with these (two per frame) and drops to 30 fps when that looks slow: the
             // host clock now, replaced by the GPU's time at this point once the submission is done (cq_resolve).
             uint64_t *out = (uint64_t *)(uintptr_t)r->x[1];
@@ -8537,6 +8892,7 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_COPY_BUFFER_TO_BUFFER:
             wait_why = "buffer -> buffer copy";
             renderer_flush();
+            stereo_undo_note(r->x[1], r->x[2]);
             memmove((void *)(uintptr_t)r->x[1], (void *)(uintptr_t)r->x[0], r->x[2]);
             break;
         default: break;
@@ -8545,9 +8901,69 @@ static void exec_list(uint64_t handle, int depth) {
     }
 }
 
+// (SMRPG) stereoscopic 3D, at the present (device.c). Before it: the scene's depth grid, if no pass change took it
+// (a frame whose passes all use the scene's depth target). After it: the grid that came back; and when 3D was turned
+// on or off, the copy aliases get their real copies (copy_opt: none in 3D).
+void vk_stereo_present_begin(void) {
+    if (stereo_on() && stereo_depth_tex && !stereo_depth_taken && stereo_depth_frame == renderer_exec_frame() + 1) {
+        vk_end_pass();
+        st.rt_dirty = true;
+        stereo_depth_grab();
+    }
+}
+void vk_stereo_frame_done(bool was_on) {
+    vk_stereo_depth_poll();
+    {   // (diagnostics) LARECOMP_STEREO_LOG=1: every 600 frames, what the constant buffers gave
+        static int log_on = -1;
+        static uint64_t n;
+        if (log_on < 0) log_on = getenv("LARECOMP_STEREO_LOG") != NULL;
+        if (log_on && was_on && ++n % 600 == 0)
+            LOG("[stereo] constant buffers: %llu camera matrices replaced (%llu of them inverses), %llu scans; %d textures with "
+                "an image per eye\n", (unsigned long long)stat_stereo_patched, (unsigned long long)stat_stereo_inverse,
+                (unsigned long long)stat_stereo_scans, vk_stereo_pairs());
+    }
+    if (was_on == stereo_on()) return;
+    for (int i = naliases - 1; i >= 0; i--) {
+        if (alias_valid(&aliases[i])) alias_copy(&aliases[i], ((TexBackend *)aliases[i].dst->backend)->aspect, "3D");
+        alias_drop(i);
+    }
+    snap_reason = "3D"; snapshots_invalidate(NULL);
+    static int nlog;
+    if (getenv("LARECOMP_STEREO_LOG") || nlog++ < 4)
+        LOG("[stereo] constant buffers: %llu camera matrices replaced (%llu of them inverses), %llu scans so far\n",
+            (unsigned long long)stat_stereo_patched, (unsigned long long)stat_stereo_inverse, (unsigned long long)stat_stereo_scans);
+}
+
+// (SMRPG) stereoscopic 3D: the other eye from here on. Between passes.
+static void stereo_eye_switch(int eye) {
+    vk_end_pass();
+    stereo_set_eye(eye);
+    vk_stereo_swap();
+    snap_reason = "eye"; snapshots_invalidate(NULL);  // (copies of a target for a draw that samples it: the other eye's)
+    nfeedback = 0;
+    ss_forget();
+    st.rt_dirty = true;
+}
+
 void backend_execute(uint64_t handle) {
     PROF_T0();
-    exec_list(handle, 0);
+    if (stereo_on()) {
+        // (SMRPG) stereoscopic 3D: the list once per eye, from the same state and the same game memory
+        __typeof__(st) before = st;
+        vk_end_pass();
+        st.rt_dirty = true;
+        stereo_first = true;
+        exec_list(handle, 0);
+        stereo_first = false;
+        stereo_eye_switch(1);
+        stereo_undo();
+        memcpy(&st, &before, sizeof st);
+        st.rt_dirty = true;
+        exec_list(handle, 0);
+        stereo_eye_switch(0);
+    } else {
+        exec_list(handle, 0);
+    }
     PROF_ADD(prof_exec);
     if (prof) cum_exec += SDL_GetTicksNS() - prof_t0_;
     static int sync_submit = -1;

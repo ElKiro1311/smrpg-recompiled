@@ -30,6 +30,8 @@ enum { UPSCALE_BILINEAR = 0, UPSCALE_METALFX = 1 /* macOS */, UPSCALE_FSR1 = 2 /
 #endif
 // (SMRPG: AA_FSR, AMD FSR temporal, vulkan/vk_fsr.cpp; AA_DLSS, NVIDIA DLSS through Streamline, vulkan/vk_sl.cpp)
 enum { AA_OFF = 0, AA_SMAA = 1, AA_FSR = 2, AA_DLSS = 3 };
+// (SMRPG) stereoscopic 3D (runtime/nvn/stereo.h): how the two eye images reach the display
+enum { STEREO_OFF = 0, STEREO_SBS = 1, STEREO_TAB = 2, STEREO_LEIA = 3 };
 enum { PROMPTS_AUTO = 0, PROMPTS_NINTENDO = 1, PROMPTS_XBOX = 2, PROMPTS_PLAYSTATION = 3 };
 // Which face button confirms in our own menus (runtime/ui/pad_nav.mm); the game's input is never affected
 enum { MENU_CONFIRM_GAME = 0, MENU_CONFIRM_CONTROLLER = 1 };
@@ -83,6 +85,12 @@ typedef struct {
     int hdr_boost;       // (SMRPG) highlight boost, 0..10
     bool true_black;     // (SMRPG) true black: the game's color-grading (LUT) black goes to 0 (vulkan/exec.c lut_black_fix)
     int movie_fit;       // (SMRPG) widescreen movies: 0 black bars, 1 fill the screen (hle/movie_fit.c)
+    int stereo_mode;     // (SMRPG) STEREO_*: 3D off, side by side, over-under, or LeiaSR (runtime/nvn/stereo.c)
+    int stereo_depth;    // (SMRPG) 3D depth, 0..100: how far apart the two eye cameras are
+    int stereo_conv;     // (SMRPG) convergence, 0..100: how far away the screen's plane is (auto off)
+    bool stereo_auto;    // (SMRPG) auto-convergence: the screen's plane follows the scene's depth
+    bool stereo_swap;    // (SMRPG) left and right eye swapped
+    bool stereo_solid;   // (SMRPG) in 3D the battle's HP and FP boxes have a solid background (vulkan/exec.c)
     int reflex;          // (SMRPG) NVIDIA Reflex low latency (vulkan/vk_sl.cpp): 0 off, 1 on, 2 on + boost
     int lsfg;            // (SMRPG) Lossless Scaling frame generation (vulkan/vk_lsfg.c): 0 off, 2, 3 or 4 (multiplier)
     int lsfg_flow;       // (SMRPG) its "flow scale", in %: 25 .. 100

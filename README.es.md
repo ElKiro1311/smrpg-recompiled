@@ -19,7 +19,8 @@ El port de **Android** tiene su propio repositorio y sus releases:
 
 Se juega de principio a fin en lo probado: vídeos, título, menús, partida, combates, guardar y cargar, y zonas de todo
 el mapa. Pantalla ancha (21:9 y más), resolución interna hasta 8K, HDR, hasta 240 FPS, AMD FSR 4 / 3.1 / 2.3 con
-generación de fotogramas, texturas HD y menús en inglés y en español.
+generación de fotogramas, 3D estereoscópico (lado a lado, arriba y abajo, pantallas LeiaSR), texturas HD y menús en
+inglés y en español.
 
 La versión actual es una beta. Lo que cambia en cada una: [`CHANGELOG.txt`](CHANGELOG.txt) (en inglés).
 

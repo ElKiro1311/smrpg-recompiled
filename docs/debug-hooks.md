@@ -228,6 +228,15 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_NO_FRAME_CLEAR` | 1 (Vulkan: 0 / 1) | Don't clear scene render targets at their first use each frame. On Vulkan the default is no clears on integrated GPUs. |
 | `LARECOMP_TEX_FULLHASH` | 1 | Hash every texture in full each time instead of the faster partial checks. |
 | `LARECOMP_NO_WIDESCREEN` | 1 | Turn the widescreen view off (16:9 framing everywhere). |
+| `LARECOMP_WINDOW_BURST` | `frame[,count[,step]]` | (SMRPG, Vulkan) Save the window image of `count` frames in a row (16; up to 32; with `step`, every `step`th) from that frame to `build/burst_NN.png`, without holding the frames up: each is copied to a buffer in the frame's own commands and they are all written out after the last. For what only shows at full speed (flicker between frames), which a shot's wait for the GPU hides. |
+| `LARECOMP_STEREO` | 0-3 | (SMRPG, Vulkan) Stereoscopic 3D whatever the setting says: 0 off, 1 side by side, 2 over-under, 3 LeiaSR display. `LARECOMP_SHOT_AT` then also saves the right eye's image (`frame_N_R.png`). |
+| `LARECOMP_STEREO_DEPTH` | 0-100 | (SMRPG) The "3D depth" setting for this run. |
+| `LARECOMP_STEREO_CONV` | world units | (SMRPG) A fixed convergence at that distance from the camera (auto-convergence off). |
+| `LARECOMP_STEREO_LOG` | 1 | (SMRPG) `[stereo]` lines: the depth grid and what the auto-convergence makes of it (every 30th), each camera cut, the camera matrices replaced (every 600 frames) and, in a debug frame, each one with its buffer and offset. |
+| `LARECOMP_STEREO_NO_INV` | 1 | (SMRPG) Leave the inverse camera matrices as the game gives them: what a shader rebuilds from the depth buffer (a character's shadow decal) then lands where the single camera saw it. For comparison. |
+| `LARECOMP_FLICKER` | 1, or the frame to start at | (SMRPG, Vulkan) The flicker recorder (`vk_flicker.c`; `play-flicker.cmd` starts the game with it). Keeps the last 720 frames small (both eyes and the window, about 2 GB of memory) and looks for what changes for 1-4 frames and then comes back: `[flicker]` lines, and `build/flicker/NNN_*.png` (a row per frame: left eye, right eye, window) with a `.txt` of what was drawn differently in the bad frame. `ONE SIDE`: in one eye alone, the 3D's doing; in both alike it is often the game's own (a wipe, a flash). F8 saves the strongest of the last 3 seconds, weaker ones too. |
+| `LARECOMP_LEIA_DIR` | folder | (SMRPG, Windows) Where the LeiaSR runtime's DLLs are, before the folders its installers use. |
+| `LARECOMP_LEIA_TEST` | 1 | (SMRPG, Windows) The LeiaSR mode without the display's runtime: the shared images, Direct3D and the way back, with the left half of the window from the left eye and the right half from the right eye in place of the weave. |
 | `LARECOMP_WIDE_TEST` | ratio | Pretend the window has this shape, relative to 16:9 (e.g. `1.3125` for 21:9). |
 
 ## Metal

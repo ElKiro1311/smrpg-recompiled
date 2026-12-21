@@ -41,6 +41,9 @@ extern "C" bool vk_lsfg_wanted(void);       // (SMRPG) runtime/nvn/vulkan/vk_lsf
 extern "C" const char *vk_lsfg_status(void);
 extern "C" double vk_lsfg_gpu_ms(void);
 extern "C" uint64_t vk_lsfg_vram(int *measured);
+extern "C" int stereo_mode(void);           // (SMRPG) runtime/nvn/stereo.h: the 3D mode of the frame being drawn
+extern "C" bool vk_leia_installed(void);    // (SMRPG) runtime/nvn/vulkan/vk_leia.c: stereoscopic 3D on LeiaSR displays
+extern "C" const char *vk_leia_status(void);
 extern "C" bool rt_unity_screen_wanted(int *w, int *h);  // (SMRPG) runtime/hle/unity_screen.c
 extern "C" bool rt_unity_screen_follow_failed(void);  // (SMRPG) runtime/hle/unity_screen.c
 extern "C" void input_apply_background(void);  // runtime/hle/input.c (controllers in the background)
@@ -651,7 +654,7 @@ struct Impact {
     }
 };
 enum { IM_NONE, IM_OUTRES, IM_FPS, IM_WIDE, IM_RES, IM_AA, IM_FSRMODE, IM_FSRVER, IM_FG, IM_FGVER, IM_SS, IM_SHARP,
-       IM_ANISO, IM_SHADERS, IM_TEXDETAIL, IM_TEXHD, IM_TEXDUMP, IM_HDR, IM_LSFG, IM_SHADOWS, IM_MODEST };
+       IM_ANISO, IM_SHADERS, IM_TEXDETAIL, IM_TEXHD, IM_TEXDUMP, IM_HDR, IM_LSFG, IM_SHADOWS, IM_MODEST, IM_STEREO };
 static void impact_for(int which, Impact &im) {
     const PerfNow *n = g_pm;
     double P = n->px > 0 ? n->px : 1, k = P / 2.39, B = frame_budget_ms();
@@ -925,6 +928,23 @@ static void impact_for(int which, Impact &im) {
             im.add("GPU: from %s to %s times the pixels of 1080p, without what the effects it turns off cost (see "
                    "their rows).", num(P, 2), num(Pm, 2));
         im.add("Video memory: about %s less (render targets, shadow map, HD textures).", mem(vb));
+        break;
+    }
+    case IM_STEREO: {
+        // (SMRPG) stereoscopic 3D (runtime/nvn/stereo.h): every draw twice, into two sets of render targets. Measured
+        // on an RTX 5090 with a Ryzen 9 9950X3D, Bowser's Keep: the same draws and passes times two; the render thread
+        // 1.0 -> 2.0 ms per frame; GPU at 4320p and 240 FPS 2.1 -> 4.7 ms per frame.
+        if (g_settings.stereo_mode == STEREO_OFF) {
+            im.add("Off: nothing.");
+            break;
+        }
+        double ms = n->gpu_ms / 2, vb = (double)n->vram_targets / 2;
+        im.lv[PM_GPU] = gpu_lv(ms), im.lv[PM_VRAM] = vram_lv(vb), im.lv[PM_CPU] = PM_MID;
+        im.set(PM_GPU, "x2"), im.set(PM_VRAM, "%s", mem(vb)), im.set(PM_CPU, "x2");
+        im.add("GPU: the whole scene is drawn twice, once per eye: about %s ms of the %s it takes now (measured on the "
+               "test PC: 2.1 to 2.2 times the time of 2D).", num(ms, 1), num(n->gpu_ms, 1));
+        im.add("CPU: the thread that draws does its work twice (measured: 1.9 times); the game itself, nothing more.");
+        im.add("Video memory: the render targets twice, about %s more.", mem(vb));
         break;
     }
     case IM_HDR:
@@ -1246,6 +1266,43 @@ static void tab_display_smrpg(void) {
                            "right away."
                          : "Only with widescreen on and a display that is not 16:9: on 16:9 the movies fill it."),
                    false);
+    }
+    {   // (SMRPG) stereoscopic 3D: the game drawn once per eye (runtime/nvn/stereo.h; LeiaSR: vulkan/vk_leia.c)
+        static const char *sm[] = {"Off", "Side by side", "Over-under", "LeiaSR display"};
+        char d[900];
+        int k = snprintf(d, sizeof d, "%s", tr("The game in stereoscopic 3D: the scene is drawn twice, from two cameras a "
+                         "little apart, one for each eye. Side by side and Over-under: both pictures in one frame, "
+                         "squeezed to half, for a 3D television or projector set to that mode. LeiaSR display: for "
+                         "glasses-free 3D displays with the LeiaSR software (Acer SpatialLabs, Samsung Odyssey 3D), "
+                         "in full screen at the display's own resolution. Not together with AMD FSR, NVIDIA DLSS (SMAA "
+                         "is used instead) or frame generation."));
+        if (g_settings.stereo_mode == STEREO_LEIA && k > 0 && k < (int)sizeof d) {
+            const char *st = g_settings.hdr ? "does not work with HDR (turn HDR off to use it)" : vk_leia_status();
+            if (*st) snprintf(d + k, sizeof d - k, tr("\n\nNow side by side instead: %s."), tr(st));
+        }
+        opt_choice("3D", &g_settings.stereo_mode, sm, 4, STEREO_OFF, with_impact(IM_STEREO, d), false);
+        if (g_settings.stereo_mode != STEREO_OFF) {
+            opt_indent(1);
+            opt_int("3D depth", &g_settings.stereo_depth, 0, 100, 5, 50, "%d", with_impact(IM_NONE,
+                    "How deep the picture is: how far apart the two cameras are. 0 is flat; higher puts the scene "
+                    "further behind the screen and makes it rounder. Lower it if it is tiring to look at."));
+            opt_toggle("Auto-convergence", &g_settings.stereo_auto, true, with_impact(IM_NONE,
+                       "On: the screen's depth follows the scene. What is nearest in the picture stays at the screen and "
+                       "the rest goes in behind it, also when the camera moves or a cutscene changes shot, and the "
+                       "cameras are spread to fit small scenes. Off: a fixed pair of cameras, with the screen at the "
+                       "\"Convergence\" distance."));
+            if (!g_settings.stereo_auto)
+                opt_int("Convergence", &g_settings.stereo_conv, 0, 100, 5, 50, "%d", with_impact(IM_NONE,
+                        "The distance from the camera that lands at the screen's depth: what is nearer comes out of the "
+                        "screen, what is farther goes in. Higher moves the screen's depth further away."));
+            opt_toggle("Solid battle boxes", &g_settings.stereo_solid, true, with_impact(IM_NONE,
+                       "The boxes with the characters' HP and the FP in battles get a solid background in 3D, so the "
+                       "scene behind them is not seen through them at another depth. Off: see-through, as without 3D."));
+            opt_toggle("Swap eyes", &g_settings.stereo_swap, false, with_impact(IM_NONE,
+                       "Left and right pictures exchanged: for a display that shows the scene inside out (far things in "
+                       "front)."));
+            opt_indent(-1);
+        }
     }
 
     opt_section("Image");
@@ -2305,6 +2362,11 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     ImGui_ImplMetal_NewFrame(rp);
 #else
     ImGui_ImplVulkan_NewFrame();
+    {   // (SMRPG) stereoscopic 3D, side by side or over-under: the menu is shown twice, squeezed, once per eye, and the
+        // system's pointer is not - it would be in one eye only, and not where it points. ImGui draws one with the menu.
+        int sm = stereo_mode();
+        io.MouseDrawCursor = open && (sm == STEREO_SBS || sm == STEREO_TAB);
+    }
 #endif
     ImGui::NewFrame();
 

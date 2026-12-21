@@ -23,6 +23,9 @@
 #include "../renderer.h"
 #include "../pace.h"
 #include "../shader_prep.h"
+#include "../stereo.h"
+#include "vk_leia.h"
+#include "vk_flicker.h"
 #include <pthread.h>
 
 VkG g_vk;
@@ -400,6 +403,12 @@ static void create_device(void) {
     bool budget = has_ext(ep, ne, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);  // (real per-heap budgets: vk_log_memory)
     if (budget) ext[n_ext++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
     g_vk.budget_ext = budget;  // (SMRPG: what the process uses, for the LSFG generation's impact panel)
+#ifdef _WIN32
+    // (SMRPG) stereoscopic 3D on LeiaSR displays (vk_leia.c): images shared with the Direct3D 11 device their weaver
+    // runs on
+    g_vk.d3d_share = has_ext(ep, ne, "VK_KHR_external_memory_win32");
+    if (g_vk.d3d_share) ext[n_ext++] = "VK_KHR_external_memory_win32";
+#endif
     // pipeline-building features: logged below (issue #92); dynamic vertex input used, the library one only measured
     bool vids_ext = has_ext(ep, ne, VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME);
     // extended dynamic state as an enabled feature (below: the states themselves are core in Vulkan 1.3)
@@ -811,6 +820,7 @@ void vk_pipeline_cache_save(void) {
 // (SMRPG) the window without the runtime menu, for frame generation (further down, next to win_image)
 typedef struct { VkImage img; VmaAllocation mem; VkImageView view; VkFormat fmt; VkExtent2D ext; } HudImg;
 static HudImg hud_out;  // (in the swapchain's format)
+static HudImg st_ui;    // (SMRPG, stereoscopic 3D: stereo_present) the runtime's menu and overlays, in the window's size
 static void hud_free(HudImg *h);
 void vk_frame_suspend(void);
 void vk_frame_resume(void);
@@ -819,12 +829,14 @@ void vk_frame_resume(void);
 // GPU that runs it. The swapchain is made with it loaded (Streamline's), or without it when not wanted: loaded, every
 // frame goes through its own swapchain even while it generates nothing (its guide, section 18).
 bool vk_sl_fg_wanted(void) {
+    if (stereo_on()) return false;  // (stereoscopic 3D: as fg_wanted)
     return g_settings.framegen && g_settings.antialias == AA_DLSS && vk_sl_fg_available();
 }
 
 // (SMRPG) AMD frame generation (vk_fg.cpp): wanted with the setting on, AMD FSR as anti-aliasing, its DLLs and the SDK
 // loaded (vk_fsr_init, once); the window's swapchain is then AMD's (create_swapchain).
 static bool fg_wanted(void) {
+    if (stereo_on()) return false;  // (stereoscopic 3D: the window holds two pictures, and FSR is off - exec.c fsr_enabled)
     if (!g_settings.framegen || g_settings.antialias != AA_FSR || !vk_fg_dll()) return false;
     static int sdk = -1;
     if (sdk < 0) sdk = vk_fsr_init(g_vk.phys, g_vk.dev, vkGetDeviceProcAddr);
@@ -928,6 +940,7 @@ static void create_swapchain(void) {
     // (the previous swapchain's image views, before it goes; the GPU is idle: recreate_swapchain waited)
     for (uint32_t i = 0; i < g_vk.sc_count; i++) vkDestroyImageView(g_vk.dev, g_vk.sc_views[i], NULL);
     hud_free(&hud_out);  // (SMRPG: the window without the menu, in the swapchain's size and format)
+    hud_free(&st_ui);    // (SMRPG: stereoscopic 3D, the menu's image - the same size)
     g_vk.sc_count = 0;
     // (SMRPG) NVIDIA Streamline (vk_sl.cpp): its swapchain goes before another is made, with DLSS-G off (with it loaded,
     // its own swapchain holds the surface); DLSS-G is then loaded or unloaded for the next one
@@ -1061,9 +1074,13 @@ bool renderer_hdr_state(bool *offered) {
     return g_vk.hdr_active;
 }
 
-// (SMRPG) where the window is drawn: the swapchain image, or with HDR the intermediate one (vk_frame_end encodes it)
-static VkImageView win_view(void) { return g_vk.hdr_active ? g_vk.hdr_view : g_vk.sc_views[cur_frame.image]; }
-static VkImage win_image(void) { return g_vk.hdr_active ? g_vk.hdr_img : g_vk.sc_images[cur_frame.image]; }
+// (SMRPG) where the window is drawn: the swapchain image, or with HDR the intermediate one (vk_frame_end encodes it).
+// redirect (stereoscopic 3D, redirect_begin below): for a while, another image takes the window's place - what draws
+// "into the window" (the present's passes, ImGui through vk_overlay_begin / vk_overlay_end) lands there.
+static struct { bool on; VkImageView view; VkImage img; VkExtent2D ext; } redirect;
+static VkImageView win_view(void) { return redirect.on ? redirect.view : g_vk.hdr_active ? g_vk.hdr_view : g_vk.sc_views[cur_frame.image]; }
+static VkImage win_image(void) { return redirect.on ? redirect.img : g_vk.hdr_active ? g_vk.hdr_img : g_vk.sc_images[cur_frame.image]; }
+static VkExtent2D win_extent(void) { return redirect.on ? redirect.ext : g_vk.sc_extent; }
 
 // ---- (SMRPG) The window without the runtime menu, for frame generation (vk_fg.cpp, HUDLessColor).
 // With generation on and the FPS counter or the timer showing, the window image is copied right before the menu draws
@@ -1199,16 +1216,16 @@ void vk_frame_resume(void) {
     VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = win_view(),
                                     .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                     .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, g_vk.sc_extent}, .layerCount = 1,
+    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, win_extent()}, .layerCount = 1,
                           .colorAttachmentCount = 1, .pColorAttachments = &ca};
     rec_CmdBeginRendering(cb, &ri);
-    VkViewport vp = {0, 0, (float)g_vk.sc_extent.width, (float)g_vk.sc_extent.height, 0, 1};
-    VkRect2D sc = {{0, 0}, g_vk.sc_extent};
+    VkViewport vp = {0, 0, (float)win_extent().width, (float)win_extent().height, 0, 1};
+    VkRect2D sc = {{0, 0}, win_extent()};
     rec_CmdSetViewport(cb, 0, 1, &vp);
     rec_CmdSetScissor(cb, 0, 1, &sc);
 }
 
-VkExtent2D vk_frame_extent(void) { return g_vk.sc_extent; }
+VkExtent2D vk_frame_extent(void) { return win_extent(); }
 // The window image's command buffer for direct recording (the start screen's ImGui): the recorder has recorded
 // everything queued before it, and records what is queued after it.
 void *vk_frame_cmd(void) {
@@ -1238,6 +1255,7 @@ static VkCommandBuffer ov_cb[FRAMES];
 static uint64_t ov_seq[FRAMES], ov_frame[FRAMES];  // the submission that executed the slot's buffer; the frame it was for
 static VkCommandBuffer ov_open;                    // (handed out by vk_overlay_begin, until vk_overlay_end)
 static int ov_direct = -1;
+static bool ov_drawn;                              // (SMRPG, stereoscopic 3D) ImGui drew something since this was cleared
 
 static bool ov_slot_ready(void) {  // (the slot's pool and buffer exist, and the buffer is free to record)
     if (!ov_pool[slot]) {
@@ -1261,6 +1279,7 @@ static bool ov_slot_ready(void) {  // (the slot's pool and buffer exist, and the
 // The command buffer for ImGui to record the overlay into (window_cmd: the window image's, inside its rendering), then
 // vk_overlay_end with both
 void *vk_overlay_begin(void *window_cmd) {
+    ov_drawn = true;
     if (ov_direct < 0) {
         const char *e = getenv("LARECOMP_VK_OVERLAY_DIRECT");
         ov_direct = !rec_on() || (e && atoi(e) != 0);
@@ -1297,7 +1316,7 @@ void vk_overlay_end(void *window_cmd, void *cmd) {
                                     .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                     .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT,
-                          .renderArea = {{0, 0}, g_vk.sc_extent}, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &ca};
+                          .renderArea = {{0, 0}, win_extent()}, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &ca};
     rec_CmdBeginRendering(cb, &ri);
     rec_CmdExecuteCommands(cb, 1, &sec);
     cur_frame.secondary = true;
@@ -1314,11 +1333,72 @@ static void save_window_image(VkCommandBuffer cb, VkSpan *out) {
     image_barrier(cb, win_image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
 
+// (SMRPG, tests) LARECOMP_WINDOW_BURST=<frame>[,<count>[,<step>]]: the window image of <count> frames in a row from that
+// one (16; up to 32; every <step>th: with frames shown several times each, a longer stretch) -> build/burst_NN.png, without holding the frames up: each is copied to a buffer of its own in the
+// frame's own commands and they are all read once the last one is done. A shot waits for the GPU, which hides what
+// only shows at full speed (flicker from one frame to the next).
+static void burst_capture(VkCommandBuffer cb) {
+    static long at = -1, count = 16, step = 1;
+    static struct { VkBuffer buf; VmaAllocation mem; void *ptr; } b[32];
+    static int n;
+    static uint64_t last_seq;
+    static uint32_t bw, bh;
+    if (at < 0) {
+        const char *e = getenv("LARECOMP_WINDOW_BURST");
+        at = e ? atol(e) : 0;
+        const char *c2 = e ? strchr(e, ',') : NULL, *c3 = c2 ? strchr(c2 + 1, ',') : NULL;
+        if (c2) count = atol(c2 + 1);
+        if (c3 && atol(c3 + 1) > 1) step = atol(c3 + 1);
+        if (count < 2) count = 2;
+        if (count > 32) count = 32;
+    }
+    if (!at) return;
+    extern uint64_t renderer_exec_frame(void);
+    long f = (long)renderer_exec_frame();
+    if (n < count && f >= at) {
+        if ((f - at) % step) return;
+        uint32_t w = g_vk.sc_extent.width, h = g_vk.sc_extent.height;
+        if (n && (w != bw || h != bh)) return;
+        bw = w, bh = h;
+        VkBufferCreateInfo bc = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)w * h * 4,
+                                 .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        VmaAllocationCreateInfo ba = {.usage = VMA_MEMORY_USAGE_AUTO, .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT |
+                                                                              VMA_ALLOCATION_CREATE_MAPPED_BIT};
+        VmaAllocationInfo bi;
+        if (vmaCreateBuffer(g_vk.vma, &bc, &ba, &b[n].buf, &b[n].mem, &bi) != VK_SUCCESS) { at = 0; return; }
+        b[n].ptr = bi.pMappedData;
+        image_barrier(cb, win_image(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        VkBufferImageCopy rg = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
+        rec_CmdCopyImageToBuffer(cb, win_image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b[n].buf, 1, &rg);
+        image_barrier(cb, win_image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        last_seq = vk_pending_seq();
+        n++;
+        return;
+    }
+    if (n == count && vk_completed_seq() >= last_seq) {
+        bool bgr = g_vk.win_format == VK_FORMAT_B8G8R8A8_UNORM || g_vk.win_format == VK_FORMAT_B8G8R8A8_SRGB;
+        for (int i = 0; i < n; i++) {
+            uint8_t *px = b[i].ptr;
+            for (uint64_t k = 0; k < (uint64_t)bw * bh; k++) {
+                if (bgr) { uint8_t t = px[k * 4]; px[k * 4] = px[k * 4 + 2]; px[k * 4 + 2] = t; }
+                px[k * 4 + 3] = 255;
+            }
+            char path[64];
+            snprintf(path, sizeof path, "build/burst_%02d.png", i);
+            vk_save_png(path, px, bw, bh);
+            vmaDestroyBuffer(g_vk.vma, b[i].buf, b[i].mem);
+        }
+        at = 0;
+    }
+}
+
 // End rendering into the window image and present it. shot_path: also save the window image as PNG.
 void vk_frame_end(const char *shot_path) {
     if (!cur_frame.ok) return;
     VkCommandBuffer cb = vk_cmd();
     rec_CmdEndRendering(cb);
+    burst_capture(cb);
+    vk_flicker_frame(cb, win_image(), g_vk.sc_extent);  // (diagnostics, LARECOMP_FLICKER=1)
     VkSpan shot = {0};
     if (shot_path) save_window_image(cb, &shot);
     if (g_vk.hdr_active) {  // (SMRPG) the SDR window to HDR10 (PQ) in the swapchain image: exec.c vk_hdr_encode
@@ -1424,11 +1504,134 @@ static const char *pp_text(void) {
     return s;
 }
 
+// ---- (SMRPG) stereoscopic 3D: the two eyes' pictures into the window (runtime/nvn/stereo.h)
+// With 3D on the game's image exists twice: the presented texture's backend is the left eye's, vk_stereo_other() the
+// right's. Side by side or over-under, each goes into its half of the window, squeezed to half the width or height
+// (what 3D televisions and projectors take). The runtime's own interface (the menu, the FPS counter) is drawn by ImGui
+// once per frame, so it is drawn into an image of its own, transparent where it draws nothing, and laid over both
+// halves: it is readable through the glasses, at the screen's depth.
+// Another image in the window's place until redirect_end. clear: its contents start as that colour (NULL: kept).
+static void redirect_begin(VkCommandBuffer cb, HudImg *h, const float *clear) {
+    vk_frame_suspend();
+    image_barrier(cb, h->img, clear ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    redirect.on = true, redirect.view = h->view, redirect.img = h->img, redirect.ext = h->ext;
+    cur_frame.secondary = false;
+    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = h->view,
+                                    .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                    .loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
+                                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+    if (clear) memcpy(ca.clearValue.color.float32, clear, 16);
+    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, h->ext}, .layerCount = 1,
+                          .colorAttachmentCount = 1, .pColorAttachments = &ca};
+    rec_CmdBeginRendering(cb, &ri);
+    VkViewport vp = {0, 0, (float)h->ext.width, (float)h->ext.height, 0, 1};
+    VkRect2D sc = {{0, 0}, h->ext};
+    rec_CmdSetViewport(cb, 0, 1, &vp);
+    rec_CmdSetScissor(cb, 0, 1, &sc);
+}
+// ... and the window again, as it was (the image stays readable: GENERAL)
+static void redirect_end(VkCommandBuffer cb) {
+    rec_CmdEndRendering(cb);
+    image_barrier(cb, redirect.img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+    redirect.on = false;
+    vk_frame_resume();
+}
+
+extern void vk_blit_draw(VkCommandBuffer cb, VkImageView src, float x, float y, float w, float h, bool blend, bool linear, VkFormat fmt);
+
+// LeiaSR displays (vk_leia.c, where the why is): both eyes side by side at full size into an image shared with
+// Direct3D, woven there by the display's runtime into a second one, which goes into the window pixel for pixel. The
+// frame's work so far is submitted and waited for in between (with the window image's wait: its first use is in it).
+// false: not possible - the caller draws side by side instead.
+static bool leia_present(TexBackend *l, TexBackend *r, float vx, float vy, float vw, float vh, const float pv[8], VkImageView ui) {
+    uint32_t w = g_vk.sc_extent.width, h = g_vk.sc_extent.height;
+    if (g_vk.hdr_active) return false;  // (the weave is per subpixel: nothing may recode it afterwards)
+    void *hwnd = NULL;
+#ifdef _WIN32
+    hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+#endif
+    HudImg a = {.fmt = g_vk.win_format, .ext = {2 * w, h}}, b = {.fmt = g_vk.win_format, .ext = {w, h}};
+    bool same = vk_leia_same(w, h, g_vk.win_format, hwnd);
+    if (!same) vk_frame_suspend();  // (new images get their layout: not inside a rendering)
+    bool ok = vk_leia_images(w, h, g_vk.win_format, hwnd, &a.img, &a.view, &b.img, &b.view);
+    if (!same) vk_frame_resume();
+    if (!ok) return false;
+    VkCommandBuffer cb = vk_cmd();
+    static const float black[4] = {0, 0, 0, 1};
+    redirect_begin(cb, &a, black);
+    vk_present_draw(cb, l, vx, vy, vw, vh, pv);
+    vk_present_draw(cb, r, (float)w + vx, vy, vw, vh, pv);
+    if (ui) {
+        vk_blit_draw(cb, ui, 0, 0, (float)w, (float)h, true, false, g_vk.win_format);
+        vk_blit_draw(cb, ui, (float)w, 0, (float)w, (float)h, true, false, g_vk.win_format);
+    }
+    redirect_end(cb);
+    vk_frame_suspend();
+    uint64_t seq = vk_pending_seq();
+    vk_submit_extra(cur_frame.acquired, VK_NULL_HANDLE, VK_NULL_HANDLE);
+    cur_frame.acquired = VK_NULL_HANDLE;  // (waited for: the frame's last submission does not wait for it again)
+    WAITING(vk_wait_seq(seq));
+    bool woven = vk_leia_weave();
+    slot_seq[slot] = vk_pending_seq();  // (the frame's work ends in this submission now)
+    vk_frame_resume();
+    cb = vk_cmd();
+    if (woven) vk_blit_draw(cb, b.view, 0, 0, (float)w, (float)h, false, false, g_vk.win_format);
+    else vk_blit_draw(cb, a.view, 0, 0, (float)w, (float)h, false, true, g_vk.win_format);  // (this once: side by side)
+    return true;
+}
+
+// Inside the window image's rendering, in place of the single present draw and of menu_render
+static void stereo_present(VkCommandBuffer cb, NvnTexture *t, TexBackend *b, float vx, float vy, float vw, float vh, const float pv[8]) {
+    float W = (float)g_vk.sc_extent.width, H = (float)g_vk.sc_extent.height;
+    TexBackend *l = b, *r = vk_stereo_other(t);
+    if (!r) r = b;  // (nothing drawn for the right eye alone: a movie, a loading screen - the same picture)
+    r->presented = true;
+    if (stereo_swapped()) { TexBackend *x = l; l = r; r = x; }
+    bool ui = false;
+    if (hud_make(&st_ui, g_vk.win_format, g_vk.sc_extent)) {
+        static const float none[4] = {0, 0, 0, 0};
+        redirect_begin(cb, &st_ui, none);
+        ov_drawn = false;
+        menu_render((void *)cb, g_vk.sc_extent.width, g_vk.sc_extent.height);
+        ui = ov_drawn;
+        redirect_end(cb);
+    }
+    // (LeiaSR: woven for the display by its runtime, vk_leia.c; false - no such display, or its runtime is missing -
+    // falls back to side by side, and the menu says why)
+    if (stereo_mode() == STEREO_LEIA) {
+        if (leia_present(l, r, vx, vy, vw, vh, pv, ui ? st_ui.view : VK_NULL_HANDLE)) return;
+        cb = vk_cmd();
+    } else {
+        vk_leia_idle();  // (not in use: the display goes back to 2D)
+    }
+    bool tab = stereo_mode() == STEREO_TAB;
+    if (tab) {
+        vk_present_draw(cb, l, vx, vy / 2, vw, vh / 2, pv);
+        vk_present_draw(cb, r, vx, H / 2 + vy / 2, vw, vh / 2, pv);
+    } else {
+        vk_present_draw(cb, l, vx / 2, vy, vw / 2, vh, pv);
+        vk_present_draw(cb, r, W / 2 + vx / 2, vy, vw / 2, vh, pv);
+    }
+    if (ui) {
+        if (tab) {
+            vk_blit_draw(cb, st_ui.view, 0, 0, W, H / 2, true, true, g_vk.win_format);
+            vk_blit_draw(cb, st_ui.view, 0, H / 2, W, H / 2, true, true, g_vk.win_format);
+        } else {
+            vk_blit_draw(cb, st_ui.view, 0, 0, W / 2, H, true, true, g_vk.win_format);
+            vk_blit_draw(cb, st_ui.view, W / 2, 0, W / 2, H, true, true, g_vk.win_format);
+        }
+    } else if (!st_ui.img) {
+        menu_render((void *)cb, g_vk.sc_extent.width, g_vk.sc_extent.height);  // (no image for it: flat, across both)
+    }
+}
+
 // The GPU side of a present (the render thread when it's on, rqueue.c): the present pass, the overlay, shots.
 // frame: the number of this present (the game thread's frame when it was queued).
 void backend_present_now(NvnTexture *t, uint64_t frame) {
     if (pp_on < 0) pp_on = getenv("LARECOMP_VK_PROF") != NULL;
     if (pp_on) pp_t = SDL_GetTicksNS();
+    extern void vk_stereo_present_begin(void);
+    vk_stereo_present_begin();  // (SMRPG, stereoscopic 3D: the scene's depth grid if no pass took it; exec.c)
     TexBackend *b = vk_tex(t, true);
     b->presented = true;
     vk_end_pass();
@@ -1497,7 +1700,15 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         VkCommandBuffer cb = vk_cmd();
         float pv[8] = {renderer_origin_lower_left() ? 1.0f : 0.0f, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};
         memcpy(g_shot_crop, crop, sizeof crop);
-        vk_present_draw(cb, b, (float)vx, (float)vy, (float)vw, (float)vh, pv);
+        bool st3d = stereo_on();
+        vk_flicker_eyes(b, st3d ? vk_stereo_other(t) : NULL, crop, pv[0] != 0);
+        if (st3d) {  // (SMRPG: both eyes, and the menu)
+            stereo_present(cb, t, b, (float)vx, (float)vy, (float)vw, (float)vh, pv);
+            cb = vk_cmd();  // (LeiaSR submits in between: the frame goes on in another command buffer)
+        } else {
+            vk_present_draw(cb, b, (float)vx, (float)vy, (float)vw, (float)vh, pv);
+            vk_leia_idle();
+        }
         pp_mark(PP_BLIT);
         {   // (tests) LARECOMP_SET="frame:setting=value,..." (also LARECOMP_FG_SET): changes video settings at those
             // frames, like the menu: framegen, fg_version, res_mode (0 match display, 1-8 = Nx...), supersample,
@@ -1538,6 +1749,13 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
                     else if (!strcmp(key, "tex_dump")) g_settings.tex_dump = val != 0;
                     else if (!strcmp(key, "tex_pack")) g_settings.tex_pack = val != 0;
                     else if (!strcmp(key, "jump_with_talk")) g_settings.jump_with_talk = val != 0;
+                    else if (!strcmp(key, "stereo")) g_settings.stereo_mode = val < 0 || val > STEREO_LEIA ? STEREO_OFF : val;
+                    else if (!strcmp(key, "stereo_depth")) g_settings.stereo_depth = val;
+                    else if (!strcmp(key, "stereo_conv")) g_settings.stereo_conv = val;
+                    else if (!strcmp(key, "stereo_auto")) g_settings.stereo_auto = val != 0;
+                    else if (!strcmp(key, "stereo_swap")) g_settings.stereo_swap = val != 0;
+                    else if (!strcmp(key, "stereo_solid")) g_settings.stereo_solid = val != 0;
+                    else if (!strcmp(key, "show_fps")) g_settings.show_fps = val != 0;
                     else if (!strcmp(key, "true_black")) g_settings.true_black = val != 0;
                     else if (!strcmp(key, "movie_fit")) g_settings.movie_fit = val != 0;
                     else if (!strcmp(key, "msg")) { extern void am_push_message(uint32_t msg); am_push_message((uint32_t)val); }
@@ -1552,7 +1770,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         if (menu_at && (long)frame + 1 == menu_at) { extern void menu_test_open(void); menu_test_open(); }
         if (vk_fg_hudless_wanted()) hud_copy(cb);  // (SMRPG: the window without the menu, for frame generation)
         // (ImGui records through vk_overlay_begin / vk_overlay_end, when it draws anything)
-        menu_render((void *)cb, g_vk.sc_extent.width, g_vk.sc_extent.height);
+        if (!st3d) menu_render((void *)cb, g_vk.sc_extent.width, g_vk.sc_extent.height);
         pp_mark(PP_OVERLAY);
         static long win_shot = -1;
         if (win_shot < 0) win_shot = getenv("LARECOMP_WINDOW_SHOT") ? atol(getenv("LARECOMP_WINDOW_SHOT")) : 0;
@@ -1602,6 +1820,10 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
                 char path[256];
                 snprintf(path, sizeof path, "build/frames/frame_%05llu.png", (unsigned long long)frame);
                 renderer_save_texture_tex(b, path);
+                if (stereo_on() && vk_stereo_other(t)) {  // (SMRPG, stereoscopic 3D: the right eye's too)
+                    snprintf(path, sizeof path, "build/frames/frame_%05llu_R.png", (unsigned long long)frame);
+                    renderer_save_texture_tex(vk_stereo_other(t), path);
+                }
             }
             if (*next == ',') next++;
         }
@@ -1664,6 +1886,15 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         max_gap = 0;
         frames = 0;
         last_fps_time = now;
+    }
+    {   // (SMRPG) stereoscopic 3D: the frame is done - the next one's mode, separation and convergence (stereo.h)
+        extern void vk_stereo_frame_done(bool was_on);
+        static uint64_t last_ns;
+        uint64_t ns = SDL_GetTicksNS();
+        bool was_on = stereo_on();
+        if (stereo_frame_end(last_ns ? (double)(ns - last_ns) / 1e9 : 1.0 / 60)) vk_stereo_release();
+        vk_stereo_frame_done(was_on);
+        last_ns = ns;
     }
     vk_textures_evict();  // (SMRPG: video memory under pressure, textures.c)
     static double mem_at = 60.0;  // (memory in steady state: a minute in, then every 10 minutes)
