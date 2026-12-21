@@ -11,6 +11,21 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.69.2-beta (2026-12-21) - The light stripe that split each character's shadow in two in the field, on AMD GPUs
+(issue #29)
+  1. Issue #29: a light vertical stripe ran through the middle of each character's shadow in the field, on AMD
+     graphics (reported on an RX 6750 XT).
+  2. The cause: the game works out its derivatives by hand, with a SHFL inside a quad: each pixel reads a value from
+     the other pixels of its 2x2 quad. On AMD, a subgroupShuffle that reads a helper pixel does not give a defined
+     value. 0.68.1-beta already used quad operations by default on AMD GCN, for the black specks of issue #23, but
+     not on other AMD GPUs.
+  3. The fix: a SHFL inside a quad now goes through quad operations by default on every AMD GPU that has them in
+     fragment shaders (GCN with 64-wide subgroups and RDNA with 32-64 alike). LARECOMP_VK_QUAD_SHFL=0 turns it off
+     and =1 forces it on any other GPU with quad operations in fragment shaders. The player who reported it
+     confirmed the fix with LARECOMP_VK_QUAD_SHFL=1.
+  4. Only the program changes (runtime/nvn/vulkan/exec.c); the game code doesn't: updating builds nothing again, on
+     Windows or Linux.
+
 0.69.1-beta (2026-12-18) - "Action commands always perfect" makes a normal attack perfect again, so it spreads to the
 other enemies (issue #26)
   1. Issue #26: with "Action commands always perfect" on (Cheats tab), a perfect normal attack no longer damaged the
