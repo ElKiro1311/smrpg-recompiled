@@ -223,7 +223,7 @@ static pthread_mutex_t cq_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t cq_offset;  // host ns - GPU ns (the smallest seen)
 // Counter timestamps are in the Switch GPU's ticks (614.4 MHz): the game converts the difference to ns itself
 // (x 625 / 384). Writing ns made every GPU time look 1.63x as long.
-static uint64_t ns_to_gpu_ticks(uint64_t ns) { return (uint64_t)((unsigned __int128)ns * 384 / 625); }
+static uint64_t ns_to_gpu_ticks(uint64_t ns) { return plat_muldiv(ns, 384, 625); }
 static bool cq_calibrated;
 static int counter_mode = -1;  // 0 cpu, 1 frozen, 2 gpu
 static uint64_t stat_counters_gpu;
@@ -498,12 +498,22 @@ void vk_gpuprof_report(void) {
     gp_n = 0;
 }
 
+// (SMRPG) A timeline semaphore of another API to signal and/or wait for, with the next submission (vk_leia.c: the
+// Direct3D 11 fence the LeiaSR weave runs between). Value 0: none.
+static VkSemaphore ext_sem;
+static uint64_t ext_signal, ext_wait;
+void vk_submit_external_sync(VkSemaphore sem, uint64_t signal_value, uint64_t wait_value) {
+    ext_sem = sem;
+    if (signal_value) ext_signal = signal_value;
+    if (wait_value) ext_wait = wait_value;
+}
+
 // Submit the pending work (if any). wait/signal: binary semaphores for presentation (may be null).
 void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra) {
     (void)extra;
     vk_end_pass();
     Sub *s = sub();
-    if (!s->main_begun && !s->upload_begun && !wait && !signal) return;
+    if (!s->main_begun && !s->upload_begun && !wait && !signal && !ext_signal && !ext_wait) return;
     VkCommandBufferSubmitInfo cbs[2];
     int n = 0;
     vc_flush();
@@ -518,15 +528,22 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     if (s->ts) rec_CmdWriteTimestamp2(s->main, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, prof_qp, (uint32_t)cur_sub * 3 + 1);
     rec_EndCommandBuffer(s->main);
     cbs[n++] = (VkCommandBufferSubmitInfo){.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = s->main};
-    VkSemaphoreSubmitInfo sig[2] = {{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = g_vk.timeline,
-                                     .value = submit_seq + 1, .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT},
-                                    {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = signal,
-                                     .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT}};
-    VkSemaphoreSubmitInfo wt = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = wait,
-                                .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT};
+    VkSemaphoreSubmitInfo sig[3] = {{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = g_vk.timeline,
+                                     .value = submit_seq + 1, .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT}};
+    uint32_t nsig = 1, nwt = 0;
+    if (signal) sig[nsig++] = (VkSemaphoreSubmitInfo){.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = signal,
+                                                     .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+    if (ext_signal) sig[nsig++] = (VkSemaphoreSubmitInfo){.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = ext_sem,
+                                                         .value = ext_signal, .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+    VkSemaphoreSubmitInfo wt[2];
+    if (wait) wt[nwt++] = (VkSemaphoreSubmitInfo){.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = wait,
+                                                 .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT};
+    if (ext_wait) wt[nwt++] = (VkSemaphoreSubmitInfo){.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = ext_sem,
+                                                     .value = ext_wait, .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+    ext_signal = ext_wait = 0;
     VkSubmitInfo2 si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = (uint32_t)n, .pCommandBufferInfos = cbs,
-                        .signalSemaphoreInfoCount = signal ? 2 : 1, .pSignalSemaphoreInfos = sig,
-                        .waitSemaphoreInfoCount = wait ? 1 : 0, .pWaitSemaphoreInfos = &wt};
+                        .signalSemaphoreInfoCount = nsig, .pSignalSemaphoreInfos = sig,
+                        .waitSemaphoreInfoCount = nwt, .pWaitSemaphoreInfos = wt};
     dl_note("submit %llu", (unsigned long long)submit_seq + 1);
     rec_QueueSubmit2(&si, submit_seq + 1);  // (the recorder: in order with the commands; its vkQueueSubmit2 time is in RecStats)
     pthread_mutex_lock(&seq_lock);
@@ -642,7 +659,9 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
 // small window (256 MB on a GTX 1060): once it's full, later chunks go to system memory (issue #45: it stopped the
 // game with "out of device memory").
 #define CHUNK_SIZE (64ull << 20)
-typedef struct { VkBuffer buf; VmaAllocation mem; uint8_t *ptr; uint64_t size, used, seq; } Chunk;
+// pin: (stereoscopic 3D) written during the left eye's run of a list, whose copies the right eye's run shares
+// (guest_copy_ex): not recycled until that run is over, whatever its seq says (eye_share_end)
+typedef struct { VkBuffer buf; VmaAllocation mem; uint8_t *ptr; uint64_t size, used, seq; bool pin; } Chunk;
 static Chunk *chunks;
 static int nchunks, active = -1;
 
@@ -726,6 +745,9 @@ static int new_chunk(uint64_t size) {
 
 static void ring_retire(void) {}  // chunks are recycled lazily in vk_transient
 
+static bool eye_pinning;  // (stereoscopic 3D: the left eye's run of a list; guest_copy_ex)
+static void eye_share_drop(void);
+
 VkSpan vk_transient(uint64_t size, uint64_t align) {
     if (align < 16) align = 16;
     uint64_t pending = vk_pending_seq();
@@ -735,6 +757,7 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
         if (off + size <= c->size) {
             c->used = off + size;
             c->seq = pending;
+            c->pin |= eye_pinning;
             stat_upload_bytes += size;
             return (VkSpan){c->buf, off, c->ptr + off};
         }
@@ -742,10 +765,11 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
     uint64_t done = vk_completed_seq();
     int pick = -1;
     for (int i = 0; i < nchunks; i++)
-        if (i != active && chunks[i].seq <= done && chunks[i].size >= size) { pick = i; break; }
+        if (i != active && chunks[i].seq <= done && !chunks[i].pin && chunks[i].size >= size) { pick = i; break; }
     if (pick < 0) pick = new_chunk(size > CHUNK_SIZE ? size : CHUNK_SIZE);
     if (pick < 0) {  // no memory for another chunk (a GTX 1060 with 6 GB: issue #45): wait for the work already submitted,
         // which frees the chunks only it used, and take one of those (the recording in progress keeps its own)
+        eye_share_drop();  // (and the left eye's copies are not kept for the right eye's run: its chunks are free too)
         vk_wait_seq(submit_seq);
         done = vk_completed_seq();
         for (int i = 0; i < nchunks; i++)
@@ -758,6 +782,7 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
     active = pick;
     chunks[pick].used = size;
     chunks[pick].seq = pending;
+    chunks[pick].pin = eye_pinning;
     stat_upload_bytes += size;
     return (VkSpan){chunks[pick].buf, 0, chunks[pick].ptr};
 }
@@ -806,12 +831,50 @@ static VkSpan copy_dedupe(int slot, const void *data, uint64_t size, uint64_t al
 #define GCOPY_TAB 4096
 static struct { uint64_t addr, size, seq; VkSpan span; uint64_t scanned; } gcopy[GCOPY_TAB];  // (scanned: heap size then, 0 not)
 static uint64_t gcopy_gen;  // bumped to drop every shared copy (guest memory written mid-list)
-static void guest_copy_flush(void) { gcopy_gen++; }
+// (SMRPG) Stereoscopic 3D: the right eye's run of a list takes the copies the left eye's run made at the same point of
+// the list (the same range after as many writes to guest memory within the list: eye_epoch), instead of copying again.
+// Its game memory is the left eye's (what that run wrote is put back before it: stereo_undo), apart from what the game's
+// threads wrote meanwhile - which a second copy took in for one eye only (vertices a frame apart between the eyes).
+// Halves the copies of 3D: in this game all vertex, index and uniform data is copied (it is in the alias region, which
+// is not imported: guest_direct). The left eye's chunks are pinned until the right eye's run is over.
+// LARECOMP_STEREO_COPY_TWICE=1: each eye copies for itself, as before.
+static struct { uint64_t addr, size, list; uint32_t epoch; VkSpan span; } ecopy[GCOPY_TAB];
+static uint64_t eye_list;    // the list run now (both eyes' runs of one list have the same)
+static uint32_t eye_epoch;   // guest_copy_flush calls in this eye's run of it so far
+static int eye_share;        // 1 left eye's run (recording), 2 right eye's (taking)
+static void guest_copy_flush(void) { gcopy_gen++; eye_epoch++; }
+static bool eye_share_on(void) {
+    static int on = -1;
+    if (on < 0) on = !(getenv("LARECOMP_STEREO_COPY_TWICE") && atoi(getenv("LARECOMP_STEREO_COPY_TWICE")));
+    return on;
+}
+static void eye_share_begin(int eye) {  // (backend_execute: before each eye's run of a list)
+    if (!eye) eye_list++;
+    eye_epoch = 0;
+    eye_share = eye_share_on() ? eye + 1 : 0;
+    eye_pinning = eye_share == 1;
+}
+static void eye_unpin(void) {
+    uint64_t pending = vk_pending_seq();  // (the right eye's last draws are in it: the pinned copies are used up to there)
+    for (int i = 0; i < nchunks; i++)
+        if (chunks[i].pin) { chunks[i].pin = false; if (chunks[i].seq < pending) chunks[i].seq = pending; }
+}
+static void eye_share_end(void) { eye_unpin(); eye_share = 0; eye_pinning = false; }
+static void eye_share_drop(void) {  // (out of upload memory: the right eye copies for itself)
+    if (!eye_share) return;
+    eye_unpin();
+    eye_list++;  // (the left eye's entries no longer match)
+    eye_share = 0;
+    eye_pinning = false;
+}
 // scan: (lazy heap chunks, a uniform buffer of a shader with global memory) the range is also scanned for heap
 // pointers (gc_scan_pointers), once per shared copy: its contents can't change while the copy is shared (again if the
 // heap grew since: pointers past its end were passed over).
 static bool gc_scan_needed(void);
 static uint64_t prof_scan_calls, prof_scan_bytes, prof_scan_skipped;  // (VK_PROF, lazy chunks) pointer scans
+static uint64_t prof_eye_shared;  // (VK_PROF, stereoscopic 3D) copies the right eye's run took from the left eye's
+static uint64_t prof_cc_hits, prof_cc_new;  // (VK_PROF) code constants kept / copied in (code_const_span)
+static int cc_used;
 static VkSpan guest_copy_ex(uint64_t addr, uint64_t size, bool scan) {
     uint64_t seq = vk_pending_seq() + (gcopy_gen << 40), h = (addr * 0x9E3779B97F4A7C15ull) ^ (size * 0xC2B2AE3D27D4EB4Full);
     uint32_t slot = (uint32_t)(h ^ (h >> 32)) & (GCOPY_TAB - 1);
@@ -826,7 +889,15 @@ static VkSpan guest_copy_ex(uint64_t addr, uint64_t size, bool scan) {
         if (scan) gcopy[slot].scanned = heap;
         return gcopy[slot].span;
     }
-    VkSpan s = vk_transient_copy((const void *)(uintptr_t)addr, size, 256);
+    VkSpan s;
+    uint32_t es = (slot ^ eye_epoch * 0x9E3779B9u) & (GCOPY_TAB - 1);
+    if (eye_share == 2 && ecopy[es].list == eye_list && ecopy[es].epoch == eye_epoch && ecopy[es].addr == addr && ecopy[es].size == size) {
+        s = ecopy[es].span;  // (the left eye's copy)
+        prof_eye_shared++;
+    } else {
+        s = vk_transient_copy((const void *)(uintptr_t)addr, size, 256);
+        if (eye_share == 1) ecopy[es].addr = addr, ecopy[es].size = size, ecopy[es].list = eye_list, ecopy[es].epoch = eye_epoch, ecopy[es].span = s;
+    }
     gcopy[slot].addr = addr; gcopy[slot].size = size; gcopy[slot].seq = seq; gcopy[slot].span = s; gcopy[slot].scanned = heap;
     return s;
 }
@@ -1146,6 +1217,17 @@ const char *renderer_stats(void) {
                 n = strlen(stats_text);
             }
             prof_scan_calls = prof_scan_bytes = prof_scan_skipped = 0;
+        }
+        if (prof_cc_hits || prof_cc_new) {
+            snprintf(stats_text + n, sizeof stats_text - n, " | code constants kept %llu new %llu (%d programs)",
+                     (unsigned long long)prof_cc_hits, (unsigned long long)prof_cc_new, cc_used);
+            n = strlen(stats_text);
+            prof_cc_hits = prof_cc_new = 0;
+        }
+        if (prof_eye_shared) {
+            snprintf(stats_text + n, sizeof stats_text - n, " | 3D copies shared by the eyes %llu", (unsigned long long)prof_eye_shared);
+            n = strlen(stats_text);
+            prof_eye_shared = 0;
         }
         snprintf(stats_text + n, sizeof stats_text - n, " | views created %llu | counters gpu %llu | pace %s, %llu frames over", (unsigned long long)prof_views_created,
                  (unsigned long long)stat_counters_gpu, pace_is_slow() ? "30" : "60", (unsigned long long)pace_frames_over());
@@ -4360,6 +4442,72 @@ static VkSpan drv_dedupe(int stage, uint64_t size) {
 }
 
 // Constant buffer k of a stage (renderer.m bind_cbufs), copied into transient memory.
+// (SMRPG) The compiler constants stored after a shader's code (hardware constant buffer 1) belong to the code: they
+// were copied for every submission (in this game ~110 programs a frame, 38 KB each on average: 4 MB a frame, as much
+// as all its uniform buffers) although they never change while the code stays. Kept instead in device memory, once
+// per content: the key is the program's fingerprint of its code and constants (shader_prep.h ShaderFp.hash, taken
+// when the program was first used; the draw's program was checked against the code at its address just before),
+// with the bytes copied. The game loading other code at that address gets another program, so another entry.
+// Copied in on first use by the submission's upload commands (before its draws). LARECOMP_VK_CODE_CONST_COPY=1:
+// copied per submission as before.
+static Prog *cc_prog;  // the program whose sets are being written (stage_set)
+#define CC_TAB 8192
+#define CC_BLOCK (16ull << 20)
+static struct { uint64_t hash, size; uint32_t len; VkSpan span; } cc_tab[CC_TAB];
+static struct { VkBuffer buf; VmaAllocation mem; uint64_t used; } cc_blocks[64];
+static int cc_nblocks;
+static bool code_const_span(int stage, uint64_t addr, uint64_t off_in_code, uint64_t size, VkSpan *out) {
+    static int off = -1;
+    if (off < 0) off = getenv("LARECOMP_VK_CODE_CONST_COPY") && atoi(getenv("LARECOMP_VK_CODE_CONST_COPY"));
+    if (off || !cc_prog || stage > 1 || size > CC_BLOCK) return false;  // (graphics only: compute has no cc_prog)
+    const ShaderFp *fp = &cc_prog->fp[stage == 1 ? 1 : 0];
+    if ((fp->state != 1 && fp->state != 3) || !fp->hash) return false;  // (no fingerprint: no key)
+    // The key covers the code and its constants (fp->len bytes). The buffer bound is often larger (at least 256 bytes:
+    // the shader's declared size, against 4-92 bytes of constants seen here); the rest of the copy took whatever followed
+    // the constants in memory (the next shader's code), which no shader reads as constants. Kept: the constants, then
+    // zeros, so what is kept depends on the key alone.
+    if (off_in_code >= fp->len) return false;
+    uint64_t have = fp->len - off_in_code;
+    if (have > size) have = size;
+    uint64_t h = fp->hash ^ (size * 0x9E3779B97F4A7C15ull) ^ fp->len;
+    uint32_t slot = (uint32_t)(h ^ (h >> 29)) & (CC_TAB - 1);
+    for (int probe = 0; probe < 16; probe++, slot = (slot + 1) & (CC_TAB - 1)) {
+        if (cc_tab[slot].size && cc_tab[slot].hash == fp->hash && cc_tab[slot].size == size && cc_tab[slot].len == fp->len) {
+            prof_cc_hits++;
+            *out = cc_tab[slot].span;
+            return true;
+        }
+        if (!cc_tab[slot].size) break;
+    }
+    if (cc_tab[slot].size || cc_used >= CC_TAB * 3 / 4) return false;  // (full: copied per submission)
+    uint64_t need = (size + 255) & ~255ull;
+    if (!cc_nblocks || cc_blocks[cc_nblocks - 1].used + need > CC_BLOCK) {
+        if (cc_nblocks == (int)(sizeof cc_blocks / sizeof cc_blocks[0])) return false;
+        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = CC_BLOCK,
+                                 .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        if (vmaCreateBuffer(g_vk.vma, &bi, &ai, &cc_blocks[cc_nblocks].buf, &cc_blocks[cc_nblocks].mem, NULL) != VK_SUCCESS) {
+            static bool logged;
+            if (!logged) logged = true, LOG("[vk] code constants: no memory for another block (copied per submission)\n");
+            return false;
+        }
+        cc_blocks[cc_nblocks++].used = 0;
+    }
+    VkSpan src = vk_transient(need, 16);
+    memcpy(src.ptr, (const void *)(uintptr_t)addr, have);
+    memset((uint8_t *)src.ptr + have, 0, need - have);
+    uint64_t at = cc_blocks[cc_nblocks - 1].used;
+    VkBufferCopy cp = {src.off, at, need};
+    rec_CmdCopyBuffer(vk_upload_cmd(), src.buf, cc_blocks[cc_nblocks - 1].buf, 1, &cp);
+    cc_blocks[cc_nblocks - 1].used = at + need;
+    cc_tab[slot].hash = fp->hash, cc_tab[slot].size = size, cc_tab[slot].len = fp->len;
+    cc_tab[slot].span = (VkSpan){cc_blocks[cc_nblocks - 1].buf, at, NULL};
+    cc_used++;
+    prof_cc_new++;
+    *out = cc_tab[slot].span;
+    return true;
+}
+
 static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32_t gx, uint32_t gy, uint32_t gz) {
     static const uint8_t zeros[0x10000];
     if (k == 0) {
@@ -4394,6 +4542,8 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
         NvnShaderStage *ss = &st.program->stages[stage];
         uint64_t size = ss->const_size ? ss->const_size : 16;
         if (size < si->cbuf_size[1]) size = si->cbuf_size[1];
+        VkSpan cs;
+        if (code_const_span(stage, ss->code_addr + ss->const_offset, ss->const_offset, size, &cs)) return ubo_span(cs, size);
         return ubo_span(guest_copy(ss->code_addr + ss->const_offset, size), size);  // (constant: shared per submission)
     }
     int idx = k - 3;  // cbuf_base
@@ -5731,6 +5881,9 @@ static int g_cs_n;  // (compute program table below)
 // address (the old Prog / Pipe objects are leaked, so pipeline keys holding their pointers can't collide), compute
 // programs, shared copies - and the heap import: its pages are replaced (re-imported on first use).
 void vk_exec_reset(void) {
+    memset(cc_tab, 0, sizeof cc_tab);  // (code constants: the blocks stay, filled again from the start)
+    cc_used = 0;
+    for (int i = 0; i < cc_nblocks; i++) cc_blocks[i].used = 0;
     memset(prog_tab, 0, sizeof prog_tab);
     memset(pipe_tab, 0, sizeof pipe_tab);
     key_gen++;  // (the key memo: the tables' answers are gone)
@@ -5900,6 +6053,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
     rs[0][0] = rs[0][1] = 1; rs[0][2] = rs[0][3] = 0;
     if (rscale_row0) memcpy(rs[0], rscale_row0, 16);
     rs[65][0] = g_mirror_w; rs[65][1] = rs[65][2] = rs[65][3] = 0;
+    cc_prog = p;  // (code_const_span)
     for (int i = 0; i < p->nbinds; i++) {
         VkBindingInfo *b = &p->binds[i];
         if (b->set != set) continue;
@@ -7060,7 +7214,7 @@ static void draw_(CmdRec *r, bool indexed) {
             if (iaddr % isz == 0 && guest_direct(1, iaddr, (uint64_t)count * isz, &ib.buf, &ib.off)) {
                 scan_src = src; scan_isz = isz; scan_restart = restart;  // max_index only if a stream gets copied
             } else {
-                ib = vk_transient_copy(src, (uint64_t)count * isz + 4, 4);
+                ib = guest_copy(iaddr, (uint64_t)count * isz + 4);  // (shared as vertex data is: per submission, between eyes)
                 if (isz == 2) { const uint16_t *s = src; for (uint32_t i = 0; i < count; i++) if (s[i] > max_index && s[i] != (uint16_t)restart) max_index = s[i]; }
                 else { const uint32_t *s = src; for (uint32_t i = 0; i < count; i++) if (s[i] > max_index && s[i] != restart) max_index = s[i]; }
             }
@@ -8953,13 +9107,16 @@ void backend_execute(uint64_t handle) {
         vk_end_pass();
         st.rt_dirty = true;
         stereo_first = true;
+        eye_share_begin(0);
         exec_list(handle, 0);
         stereo_first = false;
         stereo_eye_switch(1);
         stereo_undo();
         memcpy(&st, &before, sizeof st);
         st.rt_dirty = true;
+        eye_share_begin(1);
         exec_list(handle, 0);
+        eye_share_end();
         stereo_eye_switch(0);
     } else {
         exec_list(handle, 0);

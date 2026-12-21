@@ -11,10 +11,15 @@
 // The runtime weaves with Direct3D or OpenGL, not Vulkan, so the frame makes a detour:
 //   1. Vulkan draws both eyes side by side, at full size each, into an image A (2w x h) that is a Direct3D 11 texture
 //      shared with Vulkan (VK_KHR_external_memory_win32);
-//   2. that work is submitted and waited for; a Direct3D 11 device on the same GPU runs the runtime's weaver from A
-//      into a second shared texture B (w x h) and is waited for too;
+//   2. that work is submitted; a Direct3D 11 device on the same GPU runs the runtime's weaver from A into a second
+//      shared texture B (w x h);
 //   3. Vulkan copies B into the window, pixel for pixel (the weave is per subpixel: no scaling, no filtering, no HDR
 //      encoding after it), and presents as always.
+// The two APIs take turns through a Direct3D fence shared with Vulkan as a timeline semaphore (leia_fence): Vulkan's
+// submission signals a value, Direct3D's queue waits for it, weaves and signals the next, which Vulkan's copy waits
+// for - all on the GPU. Where the driver can't share the fence, the CPU waits instead: for Vulkan's work before the
+// weave and for Direct3D's after it, two stalls a frame in which the GPU had nothing queued (measured with
+// LARECOMP_LEIA_TEST=1 on an RTX 5090: ~0.85 ms of the render thread's frame).
 // The weaver is told the window, so it knows where on the panel those pixels land.
 //
 // The runtime's interface is C++ (MSVC): classes exported by name from SimulatedRealityCore.dll and
@@ -38,6 +43,7 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <windows.h>
 #include <d3d11.h>
+#include <d3d11_4.h>
 #include <dxgi1_2.h>
 #include <vulkan/vulkan_win32.h>
 
@@ -71,6 +77,11 @@ static struct {
     ID3D11Device *dev;
     ID3D11DeviceContext *dc;
     ID3D11Query *done;
+    // the fence the weave waits on and signals (leia_fence); NULL: the CPU waits instead
+    ID3D11DeviceContext4 *dc4;
+    ID3D11Fence *fence;
+    VkSemaphore sem;     // ... the same fence for Vulkan
+    uint64_t fval;       // its last value given out
     ID3D11Texture2D *ta, *tb;
     ID3D11ShaderResourceView *sa;
     ID3D11RenderTargetView *rb;
@@ -245,6 +256,60 @@ static void call_ctx_delete(void *arg) {
 static const GUID iid_factory1 = {0x770aae78, 0xf26f, 0x4dba, {0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}};
 static const GUID iid_resource1 = {0x30961379, 0x4609, 0x4a41, {0x99, 0x8e, 0x54, 0xfe, 0x56, 0x7e, 0xe0, 0xc1}};
 static HRESULT (WINAPI *p_CreateDXGIFactory1)(REFIID, void **);
+
+// The fence shared by the two APIs (see the header comment). Needs Direct3D 11.4 (Windows 10 1703) and
+// VK_KHR_external_semaphore_win32 taking a Direct3D 11 fence as a timeline semaphore. Without it: the CPU waits.
+// LARECOMP_LEIA_CPU_WAIT=1: the CPU waits anyway (as before).
+static const GUID iid_device5 = {0x8ffde202, 0xa0e7, 0x45df, {0x9e, 0x01, 0xe8, 0x37, 0x80, 0x1b, 0x5e, 0xa0}};
+static const GUID iid_context4 = {0x917600da, 0xf58c, 0x4c33, {0x98, 0xd8, 0x3e, 0x15, 0xb3, 0x90, 0xfa, 0x24}};
+static const GUID iid_fence = {0xaffde9d1, 0x1df7, 0x4bb7, {0x8a, 0x34, 0x0f, 0x46, 0x25, 0x1d, 0xab, 0x80}};
+static void leia_fence(void) {
+    const char *why = NULL;
+    ID3D11Device5 *dev5 = NULL;
+    HANDLE h = NULL;
+    const char *e = getenv("LARECOMP_LEIA_CPU_WAIT");
+    if (e && atoi(e)) why = "LARECOMP_LEIA_CPU_WAIT";
+    else if (!g_vk.d3d_fence) why = "no VK_KHR_external_semaphore_win32";
+    else if (FAILED(ID3D11Device_QueryInterface(L.dev, &iid_device5, (void **)&dev5))) why = "no Direct3D 11.4 device";
+    else if (FAILED(ID3D11DeviceContext_QueryInterface(L.dc, &iid_context4, (void **)&L.dc4))) why = "no Direct3D 11.4 context";
+    else if (FAILED(ID3D11Device5_CreateFence(dev5, 0, D3D11_FENCE_FLAG_SHARED, &iid_fence, (void **)&L.fence))) why = "no shared Direct3D fence";
+    else if (FAILED(ID3D11Fence_CreateSharedHandle(L.fence, NULL, GENERIC_ALL, NULL, &h))) why = "the fence can't be shared";
+    if (!why) {
+        VkSemaphoreTypeCreateInfo tc = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
+        VkPhysicalDeviceExternalSemaphoreInfo qi = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO, .pNext = &tc,
+                                                    .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_FENCE_BIT};
+        VkExternalSemaphoreProperties ep = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
+        vkGetPhysicalDeviceExternalSemaphoreProperties(g_vk.phys, &qi, &ep);
+        PFN_vkImportSemaphoreWin32HandleKHR imp =
+            (PFN_vkImportSemaphoreWin32HandleKHR)vkGetDeviceProcAddr(g_vk.dev, "vkImportSemaphoreWin32HandleKHR");
+        VkSemaphoreCreateInfo sc = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &tc};
+        VkImportSemaphoreWin32HandleInfoKHR ii = {.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR,
+                                                  .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_FENCE_BIT, .handle = h};
+        if (!(ep.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT) || !imp) why = "the driver can't import a Direct3D fence";
+        else if (vkCreateSemaphore(g_vk.dev, &sc, NULL, &L.sem) != VK_SUCCESS) why = "no timeline semaphore", L.sem = VK_NULL_HANDLE;
+        else if ((ii.semaphore = L.sem, imp(g_vk.dev, &ii)) != VK_SUCCESS) why = "the driver did not take the Direct3D fence";
+    }
+    if (h) CloseHandle(h);  // (Vulkan keeps its own reference)
+    if (dev5) ID3D11Device5_Release(dev5);
+    if (why) {
+        if (L.sem) { vkDestroySemaphore(g_vk.dev, L.sem, NULL); L.sem = VK_NULL_HANDLE; }
+        if (L.fence) { ID3D11Fence_Release(L.fence); L.fence = NULL; }
+        if (L.dc4) { ID3D11DeviceContext4_Release(L.dc4); L.dc4 = NULL; }
+        LOG("[leia] the CPU waits between Vulkan and Direct3D: %s\n", why);
+        return;
+    }
+    L.fval = 0;
+    LOG("[leia] Vulkan and Direct3D take turns through a shared fence (no CPU waits)\n");
+}
+
+// (device.c leia_present) The value the frame's Vulkan work is to signal for the weave; false: the CPU waits instead
+bool vk_leia_fence_value(VkSemaphore *sem, uint64_t *value) {
+    if (!L.sem || L.state != 1) return false;
+    *sem = L.sem;
+    *value = L.fval + 1;
+    return true;
+}
+uint64_t vk_leia_woven_value(void) { return L.sem ? L.fval : 0; }  // (after vk_leia_weave: what the copy waits for)
 static HRESULT (WINAPI *p_D3D11CreateDevice)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL *, UINT, UINT,
                                              ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
 static bool d3d_create(void) {
@@ -279,6 +344,7 @@ static bool d3d_create(void) {
     if (FAILED(hr)) { fail("a Direct3D 11 device could not be made (%08lx)", (unsigned long)hr); return false; }
     D3D11_QUERY_DESC qd = {D3D11_QUERY_EVENT, 0};
     if (FAILED(ID3D11Device_CreateQuery(L.dev, &qd, &L.done))) L.done = NULL;
+    leia_fence();
     return true;
 }
 
@@ -377,6 +443,13 @@ void vk_leia_idle(void) {
     images_free();
     if (L.ctx) { sr_guard(call_ctx_delete, NULL); L.ctx = NULL; }
     if (L.done) { ID3D11Query_Release(L.done); L.done = NULL; }
+    if (L.sem) {  // (the GPU's submissions may still wait for it or signal it)
+        vk_wait_seq(vk_pending_seq());
+        vkDestroySemaphore(g_vk.dev, L.sem, NULL);
+        L.sem = VK_NULL_HANDLE;
+    }
+    if (L.fence) { ID3D11Fence_Release(L.fence); L.fence = NULL; }
+    if (L.dc4) { ID3D11DeviceContext4_Release(L.dc4); L.dc4 = NULL; }
     if (L.dc) { ID3D11DeviceContext_Release(L.dc); L.dc = NULL; }
     if (L.dev) { ID3D11Device_Release(L.dev); L.dev = NULL; }
     if (L.state > 0) LOG("[leia] released\n");
@@ -465,6 +538,7 @@ bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a
 bool vk_leia_weave(void) {
     if (L.state != 1 || (!L.weaver && !leia_test())) return false;
     D3D11_VIEWPORT vp = {0, 0, (FLOAT)L.w, (FLOAT)L.h, 0, 1};
+    if (L.sem) ID3D11DeviceContext4_Wait(L.dc4, L.fence, L.fval + 1);  // (Vulkan's frame in A: vk_leia_fence_value)
     if (leia_test()) {
         D3D11_BOX left = {0, 0, 0, L.w / 2, L.h, 1}, right = {L.w + L.w / 2, 0, 0, 2 * L.w, L.h, 1};
         ID3D11DeviceContext_CopySubresourceRegion(L.dc, (ID3D11Resource *)L.tb, 0, 0, 0, 0, (ID3D11Resource *)L.ta, 0, &left);
@@ -481,7 +555,11 @@ bool vk_leia_weave(void) {
         return false;
     }
     // Direct3D done with B before Vulkan reads it
-    if (L.done) {
+    if (L.sem) {  // (on the GPU: Vulkan's copy waits for this value)
+        L.fval += 2;
+        ID3D11DeviceContext4_Signal(L.dc4, L.fence, L.fval);
+        ID3D11DeviceContext_Flush(L.dc);
+    } else if (L.done) {
         ID3D11DeviceContext_End(L.dc, (ID3D11Asynchronous *)L.done);
         ID3D11DeviceContext_Flush(L.dc);
         BOOL done = FALSE;
@@ -509,5 +587,7 @@ bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a
     return false;
 }
 bool vk_leia_weave(void) { return false; }
+bool vk_leia_fence_value(VkSemaphore *sem, uint64_t *value) { (void)sem; (void)value; return false; }
+uint64_t vk_leia_woven_value(void) { return 0; }
 
 #endif

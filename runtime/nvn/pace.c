@@ -367,6 +367,6 @@ void pace_frame(void) {
 
 uint64_t pace_end_counter(const uint64_t *start_entry, const uint64_t *entry, uint64_t value) {
     if (!pace_slow || !start_entry || (const uint8_t *)entry - (const uint8_t *)start_entry != 16) return value;
-    uint64_t min = start_entry[1] + (uint64_t)((unsigned __int128)PACE_SLOW_NS * 384 / 625);
+    uint64_t min = start_entry[1] + plat_muldiv(PACE_SLOW_NS, 384, 625);
     return value < min ? min : value;
 }
