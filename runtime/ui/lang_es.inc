@@ -138,6 +138,12 @@
  "always opens with F1, Esc, Home or Back + Start, so no binding can lock you out of it.",
  "Elige los botones y teclas del juego (con los nombres de la Switch: A es aceptar / hablar, B saltar / cancelar). "
  "El menú siempre se abre con F1, Esc, Home o Back + Start, así que ninguna asignación te deja sin él."},
+{"Jump with the talk button",
+ "Saltar con el botón de hablar"},
+{"The button that confirms and talks (A) also jumps when there is nothing to talk to or use. The jump button (B) "
+ "still works.",
+ "El botón de aceptar y hablar (A) también salta cuando no hay nadie con quien hablar ni nada que usar. El botón de "
+ "saltar (B) sigue funcionando."},
 {"Controllers in the background",
  "Mandos en segundo plano"},
 {"Controllers keep working even when another window is in front.",

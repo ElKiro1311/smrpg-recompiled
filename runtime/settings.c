@@ -403,6 +403,7 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "antialias"))  // ("fxaa": SMAA now)
             g_settings.antialias = !strcmp(val, "off") ? AA_OFF : !strcmp(val, "fsr") ? AA_FSR : !strcmp(val, "dlss") ? AA_DLSS : AA_SMAA;
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
+        else if (!strcmp(key, "jump_with_talk")) g_settings.jump_with_talk = atoi(val) != 0;
         else if (!strcmp(key, "dpad_move")) g_settings.dpad_move = atoi(val) != 0;
         else if (!strcmp(key, "rumble")) g_settings.rumble = atoi(val) != 0;
         else if (!strcmp(key, "rumble_strength")) g_settings.rumble_strength = atoi(val);
@@ -535,6 +536,7 @@ void settings_save(void) {
     fprintf(f, "reflex = %d\n", g_settings.reflex);
     fprintf(f, "inv_keys = %d\n", g_settings.inv_keys);
     fprintf(f, "dpad_move = %d\n", g_settings.dpad_move);
+    fprintf(f, "jump_with_talk = %d\n", g_settings.jump_with_talk);
     fprintf(f, "rumble = %d\n", g_settings.rumble);
     fprintf(f, "rumble_strength = %d\n", g_settings.rumble_strength);
     fprintf(f, "controller_light = %d\n", g_settings.controller_light);

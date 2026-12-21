@@ -1537,6 +1537,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
                     else if (!strcmp(key, "hdr")) g_settings.hdr = val != 0;
                     else if (!strcmp(key, "tex_dump")) g_settings.tex_dump = val != 0;
                     else if (!strcmp(key, "tex_pack")) g_settings.tex_pack = val != 0;
+                    else if (!strcmp(key, "jump_with_talk")) g_settings.jump_with_talk = val != 0;
                     else if (!strcmp(key, "true_black")) g_settings.true_black = val != 0;
                     else if (!strcmp(key, "movie_fit")) g_settings.movie_fit = val != 0;
                     else if (!strcmp(key, "msg")) { extern void am_push_message(uint32_t msg); am_push_message((uint32_t)val); }
