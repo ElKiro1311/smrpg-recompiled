@@ -2,6 +2,7 @@
 // (counterpart of the texture half of metal.m and the view helpers of renderer.m).
 #include <SDL3/SDL_timer.h>
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -13,6 +14,7 @@
 #include "../astc.h"
 #include "../tex_hash.h"
 #include "../renderer.h"
+#include "../stereo.h"
 #include "../texpatch.h"
 
 // ================================================================== formats
@@ -350,7 +352,9 @@ VkFormat vk_view_format(TexBackend *b, VkFormat want) {
     return b->format;
 }
 
-static void create_image(NvnTexture *t, TexBackend *b) {
+// soft (vk_stereo_fork's extra image): a failed creation is answered false instead of FATAL, so 3D can go off
+// instead (stereo_off_nomem). Every other caller keeps the fatal fallback. false only in soft mode, no image made.
+static bool create_image_soft(NvnTexture *t, TexBackend *b, bool soft) {
     VkFmt mf = fmt_of(t->format);
     b->ax = b->scalable ? g_al_x : 1;
     b->ay = b->scalable ? g_al_y : 1;
@@ -426,7 +430,15 @@ static void create_image(NvnTexture *t, TexBackend *b) {
                             .samples = (VkSampleCountFlagBits)samples, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage,
                             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
-    VkResult r = vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL);
+    // (tests, fork only: LARECOMP_STEREO_FAIL_ALLOC counts this reservation too, after the pair table and the
+    // forked backend's calloc, in call order)
+    bool inject = soft && stereo_fail_alloc();
+    VkResult r = inject ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL);
+    if (r != VK_SUCCESS && inject) {
+        LOG("[vk] image creation failed (%d): injected (LARECOMP_STEREO_FAIL_ALLOC) for a 3D fork\n", r);
+        b->image = VK_NULL_HANDLE, b->mem = VK_NULL_HANDLE;
+        return false;
+    }
     if (r != VK_SUCCESS) {
         // (the Vulkan side too: a driver can refuse a format / usage / tiling combination with "out of device memory",
         // issue #45 - a GTX 1060 failing a 1920x1080 image with plenty of memory free)
@@ -441,7 +453,14 @@ static void create_image(NvnTexture *t, TexBackend *b) {
         ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         ci.flags &= ~VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
-        VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL));
+        if (soft) {  // (a fork that gets no image: no fork, 3D off - vk_stereo_fork; never FATAL here)
+            VkResult r2 = vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL);
+            if (r2 != VK_SUCCESS) {
+                LOG("[vk] image creation for a 3D fork failed (%d) too: no fork\n", r2);
+                b->image = VK_NULL_HANDLE, b->mem = VK_NULL_HANDLE;
+                return false;
+            }
+        } else VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL));
         depthfmt = false;
     }
     b->format = vf;
@@ -486,7 +505,9 @@ static void create_image(NvnTexture *t, TexBackend *b) {
         VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
         rec_CmdPipelineBarrier2(cb, &di);
     }
+    return true;
 }
+static bool create_image(NvnTexture *t, TexBackend *b) { return create_image_soft(t, b, false); }
 
 static void defer(Dead d) {
     if (ndead == cap_dead) { cap_dead = cap_dead ? cap_dead * 2 : 256; dead = realloc(dead, cap_dead * sizeof *dead); }
@@ -718,14 +739,31 @@ void backend_texture_destroyed(NvnTexture *t) {
 // (stereoscopic 3D) The right eye's run is about to write t: from here on it has an image of its own for that eye,
 // which starts as a copy of the left eye's (a pass may load it). t->backend becomes the new one until the eye changes.
 // Not inside a render pass (the copy is recorded now). false: already forked, or nothing to fork.
+// (out of memory: no fork, 3D off until the player chooses again - stereo_off_nomem in stereo.c. The image is made
+// before the pair is recorded, and given back if either fails after it, so a failed fork leaves nothing half-done:
+// the right eye then draws into the left eye's image, which is the same picture in both eyes, never a crash.)
 bool vk_stereo_fork(NvnTexture *t) {
-    if (!t || t->dead || sp_find(t) >= 0) return false;
+    if (!t || t->dead || !stereo_on() || sp_find(t) >= 0) return false;
+    if (g_nsp == g_cap_sp) {
+        // (g_cap_sp is an int: compute the growth in size_t so doubling cannot overflow before it is checked)
+        size_t ncap = g_cap_sp ? (size_t)g_cap_sp * 2 : 64;
+        if (ncap > (size_t)INT_MAX || ncap > SIZE_MAX / sizeof *g_sp) { stereo_off_nomem("the 3D texture table"); return false; }
+        StereoPair *p = stereo_fail_alloc() ? NULL : realloc(g_sp, ncap * sizeof *p);
+        if (!p) { stereo_off_nomem("the 3D texture table"); return false; }
+        g_sp = p, g_cap_sp = (int)ncap;
+    }
     TexBackend *b0 = tex_backend(t);
     if (!b0->image || b0->evicted || b0->replaced) return false;
-    TexBackend *b1 = calloc(1, sizeof *b1);
+    TexBackend *b1 = stereo_fail_alloc() ? NULL : calloc(1, sizeof *b1);
+    if (!b1) { stereo_off_nomem("a 3D texture"); return false; }
     *b1 = *b0;
     b1->image = VK_NULL_HANDLE, b1->mem = VK_NULL_HANDLE, b1->pending_rgba = NULL, b1->stale = false;
-    create_image(t, b1);
+    if (!create_image_soft(t, b1, true) || !b1->image) {  // (soft: its creation failed outright, fallback included;
+        // without an image there is nothing to fork - no FATAL, 3D goes off below)
+        free(b1);
+        stereo_off_nomem("a 3D texture");
+        return false;
+    }
     b1->gpu_owned = true;
     if (b1->width == b0->width && b1->height == b0->height && b1->format == b0->format && b1->levels == b0->levels &&
         b1->layers == b0->layers && b1->depth == b0->depth && b1->samples == b0->samples) {
@@ -740,7 +778,6 @@ bool vk_stereo_fork(NvnTexture *t) {
         }
         vk_full_barrier(cb);
     }
-    if (g_nsp == g_cap_sp) { g_cap_sp = g_cap_sp ? g_cap_sp * 2 : 64; g_sp = realloc(g_sp, (size_t)g_cap_sp * sizeof *g_sp); }
     g_sp[g_nsp++] = (StereoPair){t, b0};
     t->backend = b1;
     vk_view_gen++;

@@ -2282,18 +2282,36 @@ typedef struct { uint64_t addr, size, at; } StereoUndo;
 static StereoUndo *undo_log;
 static uint8_t *undo_bytes;
 static size_t undo_n, undo_cap, undo_used, undo_bytes_cap;
+static bool undo_bad;  // a reservation failed in this list's left run: the writes cannot all be put back,
+// so the right eye does not run at all (never undo half: the right run would read the left run's writes)
+// (out of memory: 3D off until the player chooses again, stereo_off_nomem in stereo.c). The growth is checked:
+// the old code doubled undo_bytes_cap unchecked (past size_t) and used a failed realloc's NULL, losing the block.
 static void stereo_undo_note(uint64_t addr, uint64_t size) {
-    if (!stereo_first || !size) return;
-    if (undo_n == undo_cap) { undo_cap = undo_cap ? undo_cap * 2 : 256; undo_log = realloc(undo_log, undo_cap * sizeof *undo_log); }
+    if (!stereo_first || !size || undo_bad) return;
+    if (undo_n == undo_cap) {
+        size_t ncap = undo_cap ? undo_cap * 2 : 256;
+        if (ncap < undo_cap || ncap > SIZE_MAX / sizeof *undo_log) { undo_bad = true; stereo_off_nomem("the 3D undo log"); return; }
+        StereoUndo *p = stereo_fail_alloc() ? NULL : realloc(undo_log, ncap * sizeof *p);
+        if (!p) { undo_bad = true; stereo_off_nomem("the 3D undo log"); return; }
+        undo_log = p, undo_cap = ncap;
+    }
+    if (size > SIZE_MAX - undo_used) { undo_bad = true; stereo_off_nomem("the 3D undo bytes"); return; }
     if (undo_used + size > undo_bytes_cap) {
-        while (undo_used + size > undo_bytes_cap) undo_bytes_cap = undo_bytes_cap ? undo_bytes_cap * 2 : 1 << 20;
-        undo_bytes = realloc(undo_bytes, undo_bytes_cap);
+        size_t ncap = undo_bytes_cap ? undo_bytes_cap : 1 << 20;
+        while (undo_used + size > ncap) {
+            if (ncap > SIZE_MAX / 2) { undo_bad = true; stereo_off_nomem("the 3D undo bytes"); return; }
+            ncap *= 2;
+        }
+        uint8_t *p = stereo_fail_alloc() ? NULL : realloc(undo_bytes, ncap);
+        if (!p) { undo_bad = true; stereo_off_nomem("the 3D undo bytes"); return; }
+        undo_bytes = p, undo_bytes_cap = ncap;
     }
     memcpy(undo_bytes + undo_used, (const void *)(uintptr_t)addr, size);
     undo_log[undo_n++] = (StereoUndo){addr, size, undo_used};
     undo_used += size;
 }
 static void stereo_undo(void) {
+    if (undo_bad) { undo_n = undo_used = 0; undo_bad = false; return; }  // (not run: the list's writes stay; the right eye is skipped)
     for (size_t i = undo_n; i-- > 0;) memcpy((void *)(uintptr_t)undo_log[i].addr, undo_bytes + undo_log[i].at, undo_log[i].size);
     if (undo_n) guest_copy_flush();
     undo_n = undo_used = 0;
@@ -9102,14 +9120,23 @@ void backend_execute(uint64_t handle) {
         eye_share_begin(0);
         exec_list(handle, 0);
         stereo_first = false;
-        stereo_eye_switch(1);
-        stereo_undo();
-        memcpy(&st, &before, sizeof st);
-        st.rt_dirty = true;
-        eye_share_begin(1);
-        exec_list(handle, 0);
-        eye_share_end();
-        stereo_eye_switch(0);
+        if (undo_bad) {  // (out of memory in the undo log: the left run's writes cannot be put back, so the right
+            // eye of this list is not drawn at all; the frame goes on in 2D and 3D stays off, stereo_off_nomem)
+            stereo_undo();  // (drops the half-recorded undo: nothing is put back by halves)
+            eye_share_end();
+            vk_end_pass();  // (no stereo_eye_switch(0) here: the eye never changed to 1, and that switch always
+            // swaps every forked pair - swapping back on eye 0 would invert the eyes and release() would free the
+            // left eye's original image. The left run's state stands, as in the single-eye path.)
+        } else {
+            stereo_eye_switch(1);
+            stereo_undo();
+            memcpy(&st, &before, sizeof st);
+            st.rt_dirty = true;
+            eye_share_begin(1);
+            exec_list(handle, 0);
+            eye_share_end();
+            stereo_eye_switch(0);
+        }
     } else {
         exec_list(handle, 0);
     }

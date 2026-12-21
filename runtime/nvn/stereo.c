@@ -49,6 +49,9 @@ static struct {
     uint64_t frame;     // frames ended so far: the tag of the frame being drawn
     bool cam_ok, prev_ok;
     double cam_pos[3], cam_fwd[3], prev_pos[3], prev_fwd[3], cam_lens, prev_lens;
+    bool off_nomem;     // (stereo_off_nomem) 3D is off for memory until the player chooses again
+    int off_latched;    // the setting's value when it went off (choosing that again does not re-arm it)
+    uint64_t allocs;    // (tests) 3D reservations counted for LARECOMP_STEREO_FAIL_ALLOC
 } S = {.conv = 10.0f, .spread = 1.0};
 
 // the cameras of the last frames, by frame: a depth grid comes back a few frames after it was taken
@@ -72,6 +75,31 @@ void stereo_state_text(const float s[STEREO_STATE_N], char *out, size_t size) {
 uint64_t stereo_depth_tag(void) { return S.frame; }
 bool stereo_camera_noted(void) { return S.cam_ok; }
 
+// (memory failure mid-frame) the game goes on in 2D: this frame's right eye is skipped by the caller, and from the
+// next frame stereo_frame_end keeps the mode off until the player chooses 3D again (a different setting value than
+// the one latched here: another mode, or off and on again). Once, per arming.
+void stereo_off_nomem(const char *what) {
+    if (S.off_nomem) return;
+    S.off_nomem = true;
+    S.off_latched = g_settings.stereo_mode;
+    LOG("[stereo] off: no memory for %s (3D stays off until you choose it again)\n", what);
+}
+
+// (tests) LARECOMP_STEREO_FAIL_ALLOC=<n>: pretend the n-th 3D reservation failed (n from 1; 0 or unset: never).
+// Called in place of each reservation of the undo log/bytes and of the forked backends and their table, in call
+// order, so a test can fail each site in turn. Off (3D off) nothing calls it: no new code runs in 2D.
+bool stereo_fail_alloc(void) {
+    static uint64_t fail_at;
+    static bool asked;
+    if (!asked) {
+        asked = true;
+        const char *e = getenv("LARECOMP_STEREO_FAIL_ALLOC");
+        fail_at = e && *e ? (uint64_t)atoll(e) : 0;
+        if (fail_at) LOG("[stereo] test: reservation %llu will fail (LARECOMP_STEREO_FAIL_ALLOC)\n", (unsigned long long)fail_at);
+    }
+    return fail_at && ++S.allocs == fail_at;
+}
+
 void stereo_eye_params(int eye, float *k, float *c) {
     *k = eye ? S.sep : -S.sep;
     *c = S.conv;
@@ -90,6 +118,11 @@ bool stereo_frame_end(double dt) {
         if ((e = getenv("LARECOMP_STEREO_CONV")) && *e) env_conv = (float)atof(e);
     }
     S.mode = env_mode >= 0 && env_mode <= STEREO_LEIA ? env_mode : g_settings.stereo_mode;
+    if (S.off_nomem) {  // (stereo_off_nomem) off until the player chooses again: a setting value other than the one
+        // latched when it went off (another mode, or off and on again); LARECOMP_STEREO alone does not re-arm it
+        if (g_settings.stereo_mode != S.off_latched) S.off_nomem = false;
+        else S.mode = STEREO_OFF;
+    }
     S.swap = g_settings.stereo_swap;
     int depth = env_depth >= 0 ? env_depth : g_settings.stereo_depth;
     float base = sep_base(depth);

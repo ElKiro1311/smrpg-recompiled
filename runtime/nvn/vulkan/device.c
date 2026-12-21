@@ -2029,6 +2029,8 @@ void backend_quit(void) {
     if (trace < 0) trace = getenv("LARECOMP_VK_TRACE") != NULL;
     if (trace) LOG("[vk] quit: stopping the render thread\n");
     rq_stop();
+    if (trace) LOG("[vk] quit: stopping the flicker recorder\n");
+    vk_flicker_stop();  // (diagnostics, LARECOMP_FLICKER=1: its comparing thread reads the recorded frames)
     if (trace) LOG("[vk] quit: stopping the recorder\n");
     rec_quit();  // (what it still had is dropped, not run: no submission or present after this; the queue idle for the wait)
     if (!g_vk.dev) return;

@@ -22,3 +22,4 @@ extern bool g_flicker;  // recording (read once, at the first frame)
 void vk_flicker_draw(const FlickerDraw *d);
 void vk_flicker_eyes(TexBackend *l, TexBackend *r, const float crop[4], bool flip);
 void vk_flicker_frame(VkCommandBuffer cb, VkImage win, VkExtent2D ext);
+void vk_flicker_stop(void);  // (quitting: the comparing thread ends and is waited for; device.c backend_quit)

@@ -65,14 +65,26 @@ static TexBackend *eye_l, *eye_r;
 static float eye_crop[4];
 static bool eye_flip;
 
+// The comparing thread reads the slots and their pictures while the render thread writes them: one lock for both.
+// The render thread holds it only to fill a slot's header and draws and to hand the frame over (not while the GPU
+// copies the picture in); the watcher holds it to look at a frame and to copy the frames it saves out. A frame is
+// only looked at once done says the GPU wrote it and made_pub is past it by a margin (still_there), so the lock is
+// never the thing that keeps the two apart in time - it makes the sharing defined.
+static pthread_mutex_t flk_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t flk_thread;
+static _Atomic bool flk_stop;          // (vk_flicker_stop) the watcher ends: the game is quitting
+static bool flk_thread_on;
+
 static Slot *slot_of(uint64_t n) { return &slots[n % NSLOT]; }
 static uint8_t *pix(uint64_t n) { return chunk[n % NSLOT / PER_CHUNK].ptr + (n % NSLOT % PER_CHUNK) * FRAME_BYTES; }
 
 void vk_flicker_draw(const FlickerDraw *d) {
     if (!ready) return;
+    pthread_mutex_lock(&flk_lock);
     Slot *s = slot_of(made);
-    if (s->ndraw < MAX_DRAWS) s->draw[s->ndraw++] = *d;
+    if (s->draw && s->ndraw < MAX_DRAWS) s->draw[s->ndraw++] = *d;
     if (d->flags & FLK_SKIPPED) s->skipped++;
+    pthread_mutex_unlock(&flk_lock);
 }
 void vk_flicker_eyes(TexBackend *l, TexBackend *r, const float crop[4], bool flip) {
     eye_l = l, eye_r = r, eye_flip = flip;
@@ -143,20 +155,27 @@ static bool look(uint64_t n, uint32_t thr, Event *e) {
 }
 
 typedef struct { Event e; int nf; uint64_t first; uint8_t *px; Slot s[8]; } Saved;
+static void drop(Saved *v);  // (below keep)
+// (watcher thread, flk_lock held) copies the frames out: every reservation checked; a failure frees what was made
+// and answers false (the old code used the NULLs, and leaked the frames already copied on the way out).
 static bool keep(const Event *e, Saved *v) {
     v->e = *e, v->first = e->good, v->nf = e->gap + 2;
+    // (a pointer copied from another Saved in F8 - top[t] = top[--nt] - may belong to that one: never free a stale one)
+    for (int i = 0; i < 8; i++) v->s[i].draw = NULL;
     v->px = malloc(FRAME_BYTES * (size_t)v->nf);
     if (!v->px) return false;
     for (int i = 0; i < v->nf; i++) {
         memcpy(v->px + FRAME_BYTES * (size_t)i, pix(v->first + (uint64_t)i), FRAME_BYTES);
         v->s[i] = *slot_of(v->first + (uint64_t)i);
         v->s[i].draw = malloc(sizeof(FlickerDraw) * (v->s[i].ndraw + 1));
+        if (!v->s[i].draw) { drop(v); return false; }
         memcpy(v->s[i].draw, slot_of(v->first + (uint64_t)i)->draw, sizeof(FlickerDraw) * v->s[i].ndraw);
     }
-    return still_there(v->first);
+    if (!still_there(v->first)) { drop(v); return false; }
+    return true;
 }
 static void drop(Saved *v) {
-    for (int i = 0; v->px && i < v->nf; i++) free(v->s[i].draw);
+    for (int i = 0; i < 8; i++) free(v->s[i].draw), v->s[i].draw = NULL;
     free(v->px);
     v->px = NULL;
 }
@@ -170,6 +189,7 @@ static int key_cmp(const void *a, const void *b) {
 static uint64_t mix(uint64_t h, uint64_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull; return h ^ (h >> 29); }
 static Key *keys_of(const Slot *s, int what, bool with_eye) {
     Key *k = malloc(sizeof *k * (s->ndraw + 1));
+    if (!k) return NULL;
     for (uint32_t i = 0; i < s->ndraw; i++) {
         const FlickerDraw *d = &s->draw[i];
         uint64_t h = mix(mix(mix(1, (uint64_t)d->vs << 32 | d->fs), (uint64_t)d->count << 32 | d->inst), (uint64_t)d->rtw << 16 | d->rth);
@@ -197,6 +217,7 @@ static void print_draw(FILE *f, const Slot *s, uint32_t i) {
 // what is in x more often than in y and in z
 static int only_in(FILE *f, const char *title, const Slot *x, const Slot *y, const Slot *z, int what, bool with_eye, int max) {
     Key *kx = keys_of(x, what, with_eye), *ky = keys_of(y, what, with_eye), *kz = keys_of(z, what, with_eye);
+    if (!kx || !ky || !kz) { free(kx), free(ky), free(kz); return 0; }  // (out of memory: no comparison to print)
     int n = 0;
     for (uint32_t i = 0; i < x->ndraw;) {
         uint32_t c = count_key(kx, x->ndraw, kx[i].key), cy = count_key(ky, y->ndraw, kx[i].key), cz = count_key(kz, z->ndraw, kx[i].key);
@@ -221,23 +242,25 @@ static void write_event(Saved *v, const char *tag) {
     snprintf(base, sizeof base, "build/flicker/%s%03d_f%llu_%s", tag, ++nsaved, (unsigned long long)v->s[1].frame, where);
     // the frames as rows, the panels side by side; the place framed in the bad ones
     uint32_t w = PW * PANELS, h = PH * (uint32_t)v->nf;
-    uint8_t *o = malloc((size_t)w * h * 4);
-    for (int i = 0; i < v->nf; i++)
+    uint8_t *o = malloc((size_t)w * h * 4);  // (NULL: no PNG, but the .txt below still says what was wrong)
+    for (int i = 0; o && i < v->nf; i++)
         for (int p = 0; p < PANELS; p++)
             for (int y = 0; y < PH; y++)
                 memcpy(o + (((size_t)(i * PH + y)) * w + (size_t)p * PW) * 4,
                        v->px + FRAME_BYTES * (size_t)i + ((size_t)(p * PH + y) * PW) * 4, PW * 4);
-    for (int i = 1; i <= e->gap; i++)
+    for (int i = 1; o && i <= e->gap; i++)
         for (int p = 0; p < PANELS; p++) {
             if (!e->n[p]) continue;
             int x0 = p * PW + e->x0 * BLK, x1 = p * PW + (e->x1 + 1) * BLK - 1, y0 = i * PH + e->y0 * BLK, y1 = i * PH + (e->y1 + 1) * BLK - 1;
             for (int x = x0; x <= x1; x++) memcpy(o + ((size_t)y0 * w + x) * 4, "\xff\0\xff\xff", 4), memcpy(o + ((size_t)y1 * w + x) * 4, "\xff\0\xff\xff", 4);
             for (int y = y0; y <= y1; y++) memcpy(o + ((size_t)y * w + x0) * 4, "\xff\0\xff\xff", 4), memcpy(o + ((size_t)y * w + x1) * 4, "\xff\0\xff\xff", 4);
         }
-    for (size_t i = 3; i < (size_t)w * h * 4; i += 4) o[i] = 255;
-    snprintf(path, sizeof path, "%s.png", base);
-    vk_save_png(path, o, w, h);
-    free(o);
+    if (o) {
+        for (size_t i = 3; i < (size_t)w * h * 4; i += 4) o[i] = 255;
+        snprintf(path, sizeof path, "%s.png", base);
+        vk_save_png(path, o, w, h);
+        free(o);
+    }
     snprintf(path, sizeof path, "%s.txt", base);
     FILE *f = fopen(path, "w");
     if (!f) return;
@@ -256,7 +279,7 @@ static void write_event(Saved *v, const char *tag) {
     // (missing: in both neighbours, less often in the bad one)
     Key *ka = keys_of(a, 0, true), *kb = keys_of(b, 0, true), *kc = keys_of(c, 0, true);
     int m = 0;
-    for (uint32_t i = 0; i < a->ndraw;) {
+    if (ka && kb && kc) for (uint32_t i = 0; i < a->ndraw;) {
         uint32_t ca = count_key(ka, a->ndraw, ka[i].key), cb = count_key(kb, b->ndraw, ka[i].key), cc = count_key(kc, c->ndraw, ka[i].key);
         if (cb < ca && cb < cc) {
             if (!m) fprintf(f, "  missing from the bad frame:\n");
@@ -277,12 +300,15 @@ static void *watcher(void *unused) {
     uint64_t n = 0;
     uint64_t cool[BH][BW] = {{0}};
     for (;;) {
+        struct timespec ts = {0, 2000000};
+        if (atomic_load(&flk_stop)) break;  // (vk_flicker_stop: the game is quitting, the thread ends)
         uint64_t d = atomic_load(&done);
         if (atomic_exchange(&g_flicker_mark, 0)) {
             // the last seconds again, anything that comes and goes: the strongest few
             uint64_t from = d > NSLOT - 60 ? d - (NSLOT - 60) : 0;
             Saved top[8] = {{{0}}};
             int nt = 0;
+            pthread_mutex_lock(&flk_lock);  // (the frames are read and copied out under the lock, see flk_lock above)
             for (uint64_t i = from; i + MAX_GAP + 2 < d; i++) {
                 Event e;
                 if (!look(i, 5 * 16, &e)) continue;
@@ -295,19 +321,26 @@ static void *watcher(void *unused) {
                 }
                 if (!keep(&e, &top[t])) { drop(&top[t]); if (t == nt - 1) nt--; else top[t] = top[--nt]; }
             }
+            pthread_mutex_unlock(&flk_lock);
             LOG("[flicker] F8: %d places that came and went in the last %llu frames saved\n", nt, (unsigned long long)(d - from));
             for (int k = 0; k < nt; k++) write_event(&top[k], "F8_"), drop(&top[k]);
         }
         if (n + MAX_GAP + 2 >= d) {
-            struct timespec ts = {0, 2000000};
             nanosleep(&ts, NULL);
             continue;
         }
         if (!still_there(n + 30)) { n = d; continue; }  // (fell behind: from now on)
         Event e;
-        if (look(n, 12 * 16, &e)) {
+        bool hit;
+        pthread_mutex_lock(&flk_lock);
+        hit = look(n, 12 * 16, &e);
+        pthread_mutex_unlock(&flk_lock);
+        if (hit) {
             // the same place flickering on and on: once every few seconds
-            uint64_t now = slot_of(n)->ns;
+            uint64_t now;
+            pthread_mutex_lock(&flk_lock);
+            now = slot_of(n)->ns;
+            pthread_mutex_unlock(&flk_lock);
             bool fresh = false;
             for (int y = e.y0; y <= e.y1; y++) for (int x = e.x0; x <= e.x1; x++) if (now >= cool[y][x]) fresh = true;
             int big = e.n[0] > e.n[1] ? e.n[0] : e.n[1];
@@ -315,13 +348,21 @@ static void *watcher(void *unused) {
             int kind = e.lone[0] + e.lone[1] > 0 || (!big && e.n[2]) ? 0 : 1;
             bool save = fresh && nkind[kind] < MAX_EVENTS && (!kind || big >= 12);
             if (save) nkind[kind]++;
+            uint64_t bad_frame;
+            pthread_mutex_lock(&flk_lock);
+            bad_frame = slot_of(n + 1)->frame;
+            pthread_mutex_unlock(&flk_lock);
             LOG("[flicker] frame %llu, %d frame(s): left %d right %d window %d blocks (one eye alone: %d / %d), x %d-%d%% y %d-%d%%, strongest %.1f%s%s\n",
-                (unsigned long long)slot_of(n + 1)->frame, e.gap, e.n[0], e.n[1], e.n[2], e.lone[0], e.lone[1], e.x0 * 100 / BW, (e.x1 + 1) * 100 / BW, e.y0 * 100 / BH,
+                (unsigned long long)bad_frame, e.gap, e.n[0], e.n[1], e.n[2], e.lone[0], e.lone[1], e.x0 * 100 / BW, (e.x1 + 1) * 100 / BW, e.y0 * 100 / BH,
                 (e.y1 + 1) * 100 / BH, e.worst / 16.0, !kind ? " ONE SIDE" : "", save ? " (saved)" : "");
             if (save) {
                 for (int y = e.y0; y <= e.y1; y++) for (int x = e.x0; x <= e.x1; x++) cool[y][x] = now + 3000000000ull;
                 Saved v = {{0}};
-                if (keep(&e, &v)) write_event(&v, "");
+                bool kept;
+                pthread_mutex_lock(&flk_lock);
+                kept = keep(&e, &v);
+                pthread_mutex_unlock(&flk_lock);
+                if (kept) write_event(&v, "");
                 drop(&v);
             }
         }
@@ -359,14 +400,31 @@ static void start(VkCommandBuffer cb) {
     }
     for (int i = 0; i < NSLOT; i++) if (!(slots[i].draw = malloc(sizeof(FlickerDraw) * MAX_DRAWS))) goto out;
     MKDIR("build"), MKDIR("build/flicker");
-    pthread_t t;
-    if (pthread_create(&t, NULL, watcher, NULL)) goto out;
-    pthread_detach(t);
+    atomic_store(&flk_stop, false);
+    if (pthread_create(&flk_thread, NULL, watcher, NULL)) goto out;  // (joinable: vk_flicker_stop waits for it)
+    flk_thread_on = true;
     failed = false, ready = true;
     LOG("[flicker] recording: the last %d frames, what flickers goes to build/flicker/; F8 saves what you just saw\n", NSLOT);
     return;
-out:
+out:  // (give back whatever was made, so a retry - or the exit - starts clean; the old code leaked it all. The images
+    // go through vk_defer_image, not vmaDestroyImage: the ones already made have vk_image_init_layout barriers
+    // recorded in this very cb, which is submitted after start() returns; destroying them here would hand the GPU
+    // references to dead images. Deferred destruction runs once that submission is done.)
+    for (int i = 0; i < NSLOT; i++) free(slots[i].draw), slots[i].draw = NULL;
+    for (int i = 0; i < CHUNKS; i++)
+        if (chunk[i].buf) vmaDestroyBuffer(g_vk.vma, chunk[i].buf, chunk[i].mem), chunk[i].buf = VK_NULL_HANDLE, chunk[i].mem = VK_NULL_HANDLE, chunk[i].ptr = NULL;
+    for (int p = 0; p < PANELS; p++) {
+        if (mid[p].img) vk_defer_image(mid[p].img, mid[p].mem), mid[p].img = VK_NULL_HANDLE, mid[p].mem = VK_NULL_HANDLE;
+        if (mid[p].small) vk_defer_image(mid[p].small, mid[p].smem), mid[p].small = VK_NULL_HANDLE, mid[p].smem = VK_NULL_HANDLE;
+    }
     LOG("[flicker] not recording: out of memory\n");
+}
+
+// Quitting (device.c backend_quit, before the GPU and the libraries go): the watcher ends and is waited for, so no
+// thread reads the slots or the pictures while the process tears down. Once; harmless without the recorder.
+void vk_flicker_stop(void) {
+    atomic_store(&flk_stop, true);
+    if (flk_thread_on) pthread_join(flk_thread, NULL), flk_thread_on = false;
 }
 
 static void blit(VkCommandBuffer cb, VkImage src, VkImageLayout sl, const int32_t s[4], VkImage dst, const int32_t d[4]) {
@@ -384,9 +442,12 @@ void vk_flicker_frame(VkCommandBuffer cb, VkImage win, VkExtent2D ext) {
     extern uint64_t renderer_exec_frame(void);
     if (renderer_exec_frame() < (uint64_t)asked) return;  // (tests: LARECOMP_FLICKER=<frame to start at>)
     if (!ready) { start(cb); return; }
+    pthread_mutex_lock(&flk_lock);  // (the slot's header and the hand-over; the GPU copy below runs unlocked:
+    // the watcher only looks at frames done has passed, which this frame is not yet)
     Slot *s = slot_of(made);
     s->frame = renderer_exec_frame(), s->seq = vk_pending_seq(), s->ns = plat_now_ns(), s->eyes = eye_r != NULL;
     stereo_state(s->st);
+    pthread_mutex_unlock(&flk_lock);
     VkImageMemoryBarrier2 ib = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                 .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                 .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
@@ -421,9 +482,11 @@ void vk_flicker_frame(VkCommandBuffer cb, VkImage win, VkExtent2D ext) {
     vk_full_barrier(cb);
     ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ib.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     rec_CmdPipelineBarrier2(cb, &di);
+    pthread_mutex_lock(&flk_lock);
     made++;
     atomic_store(&made_pub, made);
     slot_of(made)->ndraw = slot_of(made)->skipped = 0;  // the next frame's draws go there
+    pthread_mutex_unlock(&flk_lock);
     uint64_t dn = atomic_load(&done), cs = vk_completed_seq();
     while (dn < made && slot_of(dn)->seq <= cs) {
         vmaInvalidateAllocation(g_vk.vma, chunk[dn % NSLOT / PER_CHUNK].mem, (dn % NSLOT % PER_CHUNK) * FRAME_BYTES, FRAME_BYTES);

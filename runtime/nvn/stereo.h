@@ -35,6 +35,13 @@ void stereo_eye_params(int eye, float *k, float *c);
 // true: 3D was turned off just now (the caller drops the right eye's images)
 bool stereo_frame_end(double dt);
 bool stereo_swapped(void);       // (the present: left and right exchanged)
+// (memory failure, vulkan/exec.c and textures.c: out of memory mid-frame must not crash the game) 3D goes off until
+// the player chooses it again: stereo_frame_end then keeps it off whatever the setting or LARECOMP_STEREO say, until
+// the setting's value differs from what was latched when it went off (choosing another entry, or off and on again).
+// what: what could not be reserved; logs "[stereo] off: no memory for ...".
+void stereo_off_nomem(const char *what);
+bool stereo_fail_alloc(void);    // (tests) LARECOMP_STEREO_FAIL_ALLOC=<n>: true only for the n-th 3D reservation
+                                 // (the undo log and bytes, and in a fork the pair table, the forked backend and its image, in call order)
 // (diagnostics, vulkan/vk_flicker.c) the camera and what the eyes use in the frame being drawn, and the same as text
 #define STEREO_STATE_N 14
 void stereo_state(float out[STEREO_STATE_N]);
