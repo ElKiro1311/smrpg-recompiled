@@ -14,8 +14,12 @@
 #include "../runtime/nvn/vulkan/shaders.h"
 
 // ---- what shaders.c needs from the rest of the runtime
+#include <stdarg.h>
 VkG g_vk;
 void rt_fatal_trace(void) { abort(); }
+void rt_fatal_msg(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap); abort(); }
+void vk_device_fault_report(void) {}
+const char smaa_hlsl_src[] = "";  // (shaders.c's SMAA built-ins are not exercised here; their data is generated at build time)
 ShaderInfo *old_maxwell_translate(const uint8_t *c, size_t m, int s, const ShaderKey *k) { (void)c, (void)m, (void)s, (void)k; return NULL; }
 void old_maxwell_free(ShaderInfo *s) { (void)s; }
 uint64_t old_maxwell_gmem_base, old_maxwell_gmem_size;
@@ -97,8 +101,8 @@ static bool make_layout(Layout *l, const uint32_t *const *spv, const size_t *nw,
     for (int i = 0; i < l->n; i++) {  // the binding numbers the renderer fills (exec.c stage_set)
         VkBindingInfo *b = &l->b[i];
         bool ok = b->binding >= 32 ? b->type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
-                : b->binding == 17 ? b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-                : b->binding <= 19 ? b->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : false;
+                : b->binding == 17 || b->binding == 21 ? b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER  // (17: guest memory; 21: GFAST_BUFFER_INDEX, the fast copy)
+                : b->binding <= 19 || b->binding == 20 ? b->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : false;  // (20: GMAP_BUFFER_INDEX, exec.c stage_set)
         if (!ok || (int)b->set >= nsets) { fprintf(stderr, "unexpected binding set %u binding %u type %d\n", b->set, b->binding, b->type); return false; }
     }
     VkShaderStageFlags st[2] = {nsets == 1 ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT};

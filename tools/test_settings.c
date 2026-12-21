@@ -4,6 +4,7 @@
 #include <string.h>
 #include "settings.h"
 
+float vk_display_hz_cached(void) { return 0; }  // (settings.c's vsync clamp: unknown, as before the first frame)
 bool bind_settings_load(const char *key, const char *val) { (void)key; (void)val; return false; }
 void bind_settings_save(FILE *file) { (void)file; }
 
