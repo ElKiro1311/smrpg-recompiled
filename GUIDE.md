@@ -70,8 +70,8 @@ Testing the builder on its own: `tools/installer/test_builder.c`. Tests without 
   buttons, the impact of the selected setting on each of them (green, yellow, red, with figures); at the bottom, Save,
   Undo, Reset and Restart (with a controller: Down from the last row).
 - Keys and buttons: Menu > **Controls** says what each one does (on the keyboard: W A S D move, K talk / confirm, J jump /
-  cancel, L items, I specials, Enter game menu); "Configure controls" changes them. "Jump with the talk button" makes A
-  also jump when there is nothing to talk to or use.
+  cancel, L items, I specials, Enter game menu); "Configure controls" changes them. "Jump with the talk button"
+  makes the talk button also jump when there is nothing to talk to or use.
 
 ## If something looks wrong
 

@@ -360,8 +360,8 @@ extern "C" void controls_tab_draw(float scale) {
         }
         take_focus(FOCUS_CONFIGURE);
         opt_toggle("Jump with the talk button", &g_settings.jump_with_talk, false,
-                   "The button that confirms and talks (A) also jumps when there is nothing to talk to or use. "
-                   "The jump button (B) still works.");
+                   "The button you talk and confirm with also jumps when there is nothing to talk to or use. "
+                   "The jump button still works.");
         if (opt_toggle("Controllers in the background", &g_settings.bg_input, false,
                        "Controllers keep working even when another window is in front."))
             input_apply_background();
