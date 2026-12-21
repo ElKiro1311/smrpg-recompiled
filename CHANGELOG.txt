@@ -37,6 +37,10 @@ Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 2
      x86-64, as before.
   6. Debug: LARECOMP_SAMPLE=<file> is a sampling profiler (Windows; docs/debug-hooks.md), and is how the hot spots above
      were found. The game code doesn't change: updating builds nothing again.
+  7. 3D fix: auto-convergence on the world map with Yo'ster Isle selected put the eyes far too far apart. The world map
+     draws the sea and the map without depth, so only the island has any, and the cleared rest read as a scene 1000 away
+     (its camera's far plane). The screen's plane went there, and the island came far out of the screen. The cleared
+     depth (exactly 0 or 1) now counts as nothing drawn, like the sky: the screen's plane is at the island, 40 away.
   Tested at Tadpole Pond, uncapped at 1280x720, RTX 5090 + Ryzen 9 9950X3D, interleaved runs against 0.70.0: LeiaSR (the
      LARECOMP_LEIA_TEST path, which uses Direct3D and the shared images without a display) 179 -> 197 FPS (+10%; with the
      final build, in a slower session, 170 -> 187), side by side 180 -> 195 (+8%), 2D 200 -> 206 (+3%). Screenshots of both eyes look as before at the pond and in a battle. The flicker
