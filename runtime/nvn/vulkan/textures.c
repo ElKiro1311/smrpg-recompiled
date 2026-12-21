@@ -974,11 +974,16 @@ static void upload_texture_work(NvnTexture *t, TexBackend *b, const uint8_t *mem
                 else tegra_deswizzle(src, blocks, l.wb, l.hb, 1, 16, l.block_height_log2, l.block_depth_log2);
                 if (b->tp > 0 && layer == 0) texpatch_apply(b->tp - 1, lv, blocks, l.w, l.h, l.wb * 16);
                 VkSpan s = vk_transient((uint64_t)l.w * l.h * 4, 16);
-                astc_decode_ldr(blocks, l.w, l.h, b->astc_bw, b->astc_bh, b->astc_srgb, s.ptr);
+                // (SMRPG: dump. Decode into normal memory and copy it to the upload span: reading back from
+                //  s.ptr (write-combined, often device-local) crawls. Without memory for the copy, decode
+                //  straight into s.ptr and skip this save; the texture is saved on its next load.)
+                bool dump_now = dkey && layer == 0 && lv == 0;
+                uint8_t *cp = dump_now ? malloc((size_t)l.w * l.h * 4) : NULL;
+                astc_decode_ldr(blocks, l.w, l.h, b->astc_bw, b->astc_bh, b->astc_srgb, cp ? cp : s.ptr);
                 free(blocks);
-                if (dkey && layer == 0 && lv == 0) {  // (SMRPG: dump; s.ptr is upload memory, copied first)
-                    uint8_t *cp = malloc((size_t)l.w * l.h * 4);
-                    if (cp) { memcpy(cp, s.ptr, (size_t)l.w * l.h * 4); texpack_dump_rgba(dkey, cp, l.w, l.h, t->format); free(cp); }
+                if (cp) {
+                    memcpy(s.ptr, cp, (size_t)l.w * l.h * 4);
+                    texpack_dump_rgba_own(dkey, cp, l.w, l.h, t->format);
                 }
                 VkBufferImageCopy rg = {.bufferOffset = s.off, .bufferRowLength = l.w, .bufferImageHeight = l.h,
                                         .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, lv, layer, 1},
