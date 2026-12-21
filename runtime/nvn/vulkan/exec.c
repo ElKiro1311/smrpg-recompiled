@@ -1242,10 +1242,12 @@ static void st_defaults(void) {
 }
 
 static VkPipeline pipe_resolve(void *obj, bool wait);
-// (issue #23) A SHFL inside a quad (the game's derivatives) as quad operations (maxwell_quad_shfl, translate.c SHFL):
-// on by default on AMD GCN - an AMD GPU whose subgroups are only 64 wide (Polaris, Vega; RDNA also runs 32) - where an
-// RX 580 (Windows, driver 31.0.21927.6001) showed black specks along edges, and a subgroupShuffle that reads a helper
-// lane is undefined. Not measured on GCN: an RX 9070 XT gives the same picture with it on and off.
+// (issues #23, #29) A SHFL inside a quad (the game's derivatives) as quad operations (maxwell_quad_shfl, translate.c
+// SHFL): on by default on every AMD GPU with quad operations in fragment shaders (GCN with only 64-wide subgroups and
+// RDNA with 32-64), where a subgroupShuffle that reads a helper lane is undefined: an RX 580 (Windows, driver
+// 31.0.21927.6001) showed black specks along edges (#23), and an RX 6750 XT a light vertical stripe through each
+// character's shadow in the field (#29, reported, not tested here). On an RX 9070 XT forcing it on or off gives the
+// same picture; not measured on GCN.
 // LARECOMP_VK_QUAD_SHFL=1 on any GPU with quad operations in fragment shaders, =0 off.
 static void quad_shfl_default(void) {
     VkPhysicalDeviceVulkan13Properties p13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
@@ -1254,9 +1256,9 @@ static void quad_shfl_default(void) {
     vkGetPhysicalDeviceProperties2(g_vk.phys, &pr);
     bool can = (p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT) &&
                (p11.subgroupSupportedStages & VK_SHADER_STAGE_FRAGMENT_BIT);
-    bool gcn = g_vk.props.vendorID == 0x1002 && p13.minSubgroupSize == 64 && p13.maxSubgroupSize == 64;
+    bool amd = g_vk.props.vendorID == 0x1002;  // (issues #23, #29: GCN 64-only and RDNA 32-64 alike)
     const char *e = getenv("LARECOMP_VK_QUAD_SHFL");
-    maxwell_quad_shfl = can && (e && *e ? atoi(e) != 0 : gcn);
+    maxwell_quad_shfl = can && (e && *e ? atoi(e) != 0 : amd);
     LOG("[vk] quad shuffles (SHFL inside a quad as quad operations): %s (%s)\n", maxwell_quad_shfl ? "on" : "off",
         !can ? "no quad operations in fragment shaders" : e && *e ? "LARECOMP_VK_QUAD_SHFL" : "default for this GPU");
 }
