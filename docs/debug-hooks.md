@@ -227,6 +227,7 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_NO_SCALE` | 1 | Keep all render targets at the game's own size (no resolution scaling). |
 | `LARECOMP_NO_FRAME_CLEAR` | 1 (Vulkan: 0 / 1) | Don't clear scene render targets at their first use each frame. On Vulkan the default is no clears on integrated GPUs. |
 | `LARECOMP_TEX_FULLHASH` | 1 | Hash every texture in full each time instead of the faster partial checks. |
+| `LARECOMP_ASTC_THREADS` | threads (1..8) | Total threads (including the calling one) used to decode ASTC textures to RGBA8, split by block rows. Default: logical cores minus 2, clamped to 1..8. `1` decodes on the calling thread alone, as before threading; textures under 4096 blocks always do. |
 | `LARECOMP_NO_WIDESCREEN` | 1 | Turn the widescreen view off (16:9 framing everywhere). |
 | `LARECOMP_WIDE_TEST` | ratio | Pretend the window has this shape, relative to 16:9 (e.g. `1.3125` for 21:9). |
 

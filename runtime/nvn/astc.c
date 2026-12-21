@@ -6,7 +6,14 @@
 // endpoints for that partition only (as astcenc and the spec's LDR profile do).
 #include "astc.h"
 
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
+
+// Logical cores this process may run on (runtime/platform.h); 0 if unknown. Declared here so this
+// file still compiles on its own (tools/test_astc.sh provides a stub).
+int plat_cpu_count(void);
 
 // Quantization levels QUANT_2 .. QUANT_256 (index 0..20): bits / trits / quints per level.
 static const uint8_t q_bits[21]   = {1, 0, 2, 0, 1, 3, 1, 2, 4, 2, 3, 5, 3, 4, 6, 4, 5, 7, 5, 6, 8};
@@ -502,23 +509,192 @@ error:
     return false;
 }
 
+// ---- parallel decode over block rows ----
+//
+// Each block row writes only its own pixel rows and astc_decode_block keeps no state between
+// blocks, so rows can be handed to several threads with bit-identical output. A small persistent
+// pool is created on first use; the calling thread works too and waits at the end. If the pool is
+// busy (a second caller arrived meanwhile) that caller decodes on its own without waiting, so two
+// textures are still converted at once (one per caller at worst). Idle workers sleep on a condition
+// variable. Each worker decodes a whole block row into its own buffer, then copies the strip to the
+// destination in one go: upload (staging) memory is very slow when written in small pieces.
+// LARECOMP_ASTC_THREADS=n (1..8) fixes the total number of threads including the caller; 1 creates
+// no helper thread and decodes on the calling thread alone. The default total is cores - 2,
+// clamped to 1..8. Textures under 4096 blocks are always decoded by the calling thread alone:
+// measured on a loaded PC (tools/test_astc_threads.sh --speed, median microseconds of one 4x4
+// decode, 1 vs 8 threads, best of 5 interleaved rounds), 8 threads only win clearly from there
+// (4096 blocks: ~170us vs ~90-120us; at 2048 it is a coin flip, ~75us either way; below that the
+// wake-up cost makes 8 threads slower). See the threshold table in that script's output.
+
+typedef struct {
+    const uint8_t *blocks;
+    uint32_t width, height, bw, bh, bx, by;
+    bool srgb;
+    uint8_t *out;
+    _Atomic uint32_t next_row;
+} AstcJob;
+
+static int astc_thread_total(void) {
+    const char *e = getenv("LARECOMP_ASTC_THREADS");
+    if (e && *e) {
+        long v = strtol(e, NULL, 10);
+        if (v < 1) v = 1;
+        if (v > 8) v = 8;
+        return (int)v;
+    }
+    int cores = plat_cpu_count();
+    if (cores <= 0) cores = 4;
+    int n = cores - 2;
+    if (n < 1) n = 1;
+    if (n > 8) n = 8;
+    return n;
+}
+
+static struct {
+    pthread_mutex_t lock;
+    pthread_cond_t work_cond;
+    pthread_cond_t done_cond;
+    bool inited;
+    bool busy;
+    AstcJob *job;   // the open job; NULL when closed (its owner has stopped handing out rows)
+    uint64_t gen;   // generation of the open job; bumped (under lock) each time a job opens
+    int nworkers;
+    int active;     // workers that entered the open job and have not left it yet
+    pthread_t threads[7];
+} astc_pool = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER, false,
+               false, NULL, 0, 0, 0, {0}};
+
+#ifdef ASTC_POOL_STATS
+// Test-only counter (tools/test_astc_threads.sh compiles with -DASTC_POOL_STATS): incremented
+// each time a worker enters a job. Not present in the game build.
+uint64_t astc_pool_entries;
+#endif
+
+// Decode block row j into rowbuf (one strip of bh pixel rows, stride = width), then copy the strip
+// to the destination in a single memcpy. rowbuf may be NULL (allocation failed): then each block
+// is copied to the destination row by row, as the single-threaded decoder always did.
+static void astc_decode_row(const AstcJob *job, uint32_t j, uint8_t *rowbuf) {
+    uint32_t bw = job->bw, bh = job->bh, width = job->width;
+    uint32_t y0 = j * bh;
+    uint32_t ch = job->height - y0 < bh ? job->height - y0 : bh;
+    uint8_t tmp[12 * 12 * 4];
+    for (uint32_t i = 0; i < job->bx; i++) {
+        const uint8_t *src = job->blocks + 16 * ((size_t)j * job->bx + i);
+        uint32_t x0 = i * bw;
+        uint32_t cw = width - x0 < bw ? width - x0 : bw;
+        // decode in place when the block's rows are contiguous in the strip
+        uint8_t *dst = rowbuf && width == bw && ch == bh ? rowbuf : tmp;
+        astc_decode_block(src, bw, bh, job->srgb, dst);
+        if (dst == tmp) {
+            uint8_t *base = rowbuf ? rowbuf : job->out + (size_t)y0 * width * 4;
+            for (uint32_t y = 0; y < ch; y++)
+                memcpy(base + ((size_t)y * width + x0) * 4, tmp + y * bw * 4, cw * 4);
+        }
+    }
+    if (rowbuf) memcpy(job->out + (size_t)y0 * width * 4, rowbuf, (size_t)width * ch * 4);
+}
+
+// Claim block rows from the job's atomic counter until none are left. *buf/*cap is the caller's
+// reusable row buffer (kept across rows, and across jobs on a pool worker).
+static void astc_run_rows(AstcJob *job, uint8_t **buf, size_t *cap) {
+    size_t need = (size_t)job->width * job->bh * 4;
+    uint8_t *rowbuf = *buf;
+    if (need > *cap) {
+        uint8_t *p = realloc(*buf, need);
+        if (p) { *buf = p; *cap = need; rowbuf = p; }
+        else rowbuf = NULL;  // too small to use: decode straight to the destination
+    }
+    for (;;) {
+        uint32_t j = atomic_fetch_add_explicit(&job->next_row, 1, memory_order_relaxed);
+        if (j >= job->by) break;
+        astc_decode_row(job, j, rowbuf);
+    }
+}
+
+// A worker only counts (active) once it has actually woken and found the job still open; the
+// caller waits for those, never for workers that have not got there yet. Checking pool.job under
+// the lock is also what keeps a worker that slept through one job from entering the next one
+// believing it is the previous: it reads whatever job is open when it wakes, or none. The job
+// lives on the caller's stack, and the caller cannot return until active reaches 0, so no worker
+// can touch it after it is closed. Entering a job is one-shot: the worker records the job's
+// generation (seen) and sleeps while that generation is still the open one, so after finishing
+// its rows it goes to sleep instead of re-entering the same job again and again (grabbing and
+// releasing the lock, stealing the caller's core on a loaded PC) until the caller closes it.
+static void *astc_worker(void *arg) {
+    (void)arg;
+    uint8_t *buf = NULL;
+    size_t cap = 0;
+    uint64_t seen = 0;  // last job generation this worker entered; generations start at 1
+    pthread_mutex_lock(&astc_pool.lock);
+    for (;;) {
+        while (astc_pool.job == NULL || astc_pool.gen == seen)
+            pthread_cond_wait(&astc_pool.work_cond, &astc_pool.lock);
+        seen = astc_pool.gen;
+        AstcJob *job = astc_pool.job;
+        astc_pool.active++;
+#ifdef ASTC_POOL_STATS
+        astc_pool_entries++;
+#endif
+        pthread_mutex_unlock(&astc_pool.lock);
+        astc_run_rows(job, &buf, &cap);
+        pthread_mutex_lock(&astc_pool.lock);
+        if (--astc_pool.active == 0) pthread_cond_signal(&astc_pool.done_cond);
+    }
+    return NULL;
+}
+
+// Create the pool on first use and return the number of helper threads (0 = decode alone).
+static int astc_ensure_pool(void) {
+    pthread_mutex_lock(&astc_pool.lock);
+    if (!astc_pool.inited) {
+        astc_pool.inited = true;
+        int want = astc_thread_total() - 1;  // the caller also works
+        for (int i = 0; i < want; i++) {
+            if (pthread_create(&astc_pool.threads[astc_pool.nworkers], NULL, astc_worker, NULL) == 0)
+                astc_pool.nworkers++;
+            // a thread that could not be created just lowers the count
+        }
+    }
+    int n = astc_pool.nworkers;
+    pthread_mutex_unlock(&astc_pool.lock);
+    return n;
+}
+
 void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uint32_t bw, uint32_t bh,
                      bool srgb, uint8_t *rgba_out) {
     if (bw < 4 || bh < 4 || bw > 12 || bh > 12) return;
-    uint32_t bx = (width + bw - 1) / bw, by = (height + bh - 1) / bh;
-    uint8_t tmp[12 * 12 * 4];
-    for (uint32_t j = 0; j < by; j++) {
-        for (uint32_t i = 0; i < bx; i++) {
-            const uint8_t *src = blocks + 16 * ((size_t)j * bx + i);
-            uint32_t x0 = i * bw, y0 = j * bh;
-            uint32_t cw = width - x0 < bw ? width - x0 : bw, ch = height - y0 < bh ? height - y0 : bh;
-            // decode in place when the block's rows are contiguous in the output
-            uint8_t *dst = width == bw && ch == bh ? rgba_out + (size_t)y0 * width * 4 : tmp;
-            astc_decode_block(src, bw, bh, srgb, dst);
-            if (dst == tmp) {
-                for (uint32_t y = 0; y < ch; y++)
-                    memcpy(rgba_out + ((size_t)(y0 + y) * width + x0) * 4, tmp + y * bw * 4, cw * 4);
-            }
+    if (width == 0 || height == 0) return;
+    AstcJob job = {blocks, width, height, bw, bh, (width + bw - 1) / bw, (height + bh - 1) / bh, srgb, rgba_out, 0};
+    atomic_init(&job.next_row, 0);
+    uint64_t nblocks = (uint64_t)job.bx * job.by;
+    // Small textures (and a single block row, which cannot be split) run on this thread alone:
+    // waking the pool would cost more than the decode.
+    int nworkers = nblocks >= 4096 && job.by >= 2 ? astc_ensure_pool() : 0;
+    bool use_pool = false;
+    if (nworkers > 0) {
+        pthread_mutex_lock(&astc_pool.lock);
+        if (!astc_pool.busy) {
+            astc_pool.busy = true;
+            astc_pool.gen++;
+            astc_pool.job = &job;
+            astc_pool.active = 0;
+            pthread_cond_broadcast(&astc_pool.work_cond);
+            use_pool = true;
         }
+        pthread_mutex_unlock(&astc_pool.lock);
+    }
+    uint8_t *buf = NULL;
+    size_t cap = 0;
+    astc_run_rows(&job, &buf, &cap);
+    free(buf);
+    if (use_pool) {
+        // Close the job first (under the lock): a worker that has not entered yet sees a
+        // closed job and goes back to sleep instead of joining a finished job, so the caller
+        // only waits for workers that actually entered (active). Then free the pool.
+        pthread_mutex_lock(&astc_pool.lock);
+        astc_pool.job = NULL;
+        while (astc_pool.active != 0) pthread_cond_wait(&astc_pool.done_cond, &astc_pool.lock);
+        astc_pool.busy = false;
+        pthread_mutex_unlock(&astc_pool.lock);
     }
 }

@@ -12,6 +12,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+// Stub for astc.c's core count (runtime/platform.c provides the real one in the game):
+// astc.c uses it only when LARECOMP_ASTC_THREADS is unset.
+int plat_cpu_count(void) {
+#ifdef _WIN32
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return (int)si.dwNumberOfProcessors;
+#else
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (int)n : 0;
+#endif
+}
 
 int ref_encode(const uint8_t *rgba, unsigned w, unsigned h, unsigned bw, unsigned bh, int srgb, float quality,
                uint8_t *blocks);
