@@ -90,6 +90,10 @@ Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 2
       seen inside them at another depth than theirs; their backgrounds are drawn three times (exec.c
       stereo_solid_draws).
   12. The flicker recorder: LARECOMP_FLICKER, play-flicker.cmd, F8 (vulkan/vk_flicker.c, docs/debug-hooks.md).
+  13. Auto-convergence on the world map with Yo'ster Isle selected put the eyes far too far apart. The world map draws
+     the sea and the map without depth, so only the island has any, and the cleared rest read as a scene 1000 away (its
+     camera's far plane). The cleared depth (exactly 0 or 1) now counts as nothing drawn, like the sky: the screen's
+     plane is at the island, 40 away.
   Tested in the game (Windows 11, RTX 5090, Ryzen 9 9950X3D, hidden window): the opening, the title, the first
      cutscene, Bowser's Keep's first room and a Mushroom Way battle, side by side and over-under, switching modes while
      playing; 0 skipped draws, no crash. The two eyes' images compared block by block: the interface at 0, the room from

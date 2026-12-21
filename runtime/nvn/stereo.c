@@ -35,7 +35,7 @@ static struct {
     double spread;      // (auto) ... and how many times the base separation fits the scene
     bool have_target;
     double fast;        // (auto) seconds left of catching up fast, after a camera cut
-    // (auto) A camera cut: the convergence of the shot before means nothing for this one (a movie on a plane 1000 away,
+    // (auto) A camera cut: the convergence of the shot before means nothing for this one (a landscape 1000 away,
     // then a room 45 away: the room would jump 20 times the separation out of the screen). From the cut's own frame on
     // there is no separation - both eyes get the same picture - until the depth of the new shot is back (the grid
     // of a frame from the cut on); then the convergence is the new shot's at once and the separation comes back in.
@@ -402,18 +402,26 @@ void stereo_depth_grid(const float *z, int w, int h, uint64_t tag) {
     double total = 0, far_w = 0;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
-            double v = z[y * w + x];
+            float raw = z[y * w + x];
+            double v = raw;
             if (minus_one) v = 2 * v - 1;
             double d = za / (v - zb);
             double fx = (x + 0.5) / w * 2 - 1, fy = (y + 0.5) / h * 2 - 1;
             double wt = exp(-1.2 * (fx * fx + fy * fy));
             // (nothing drawn there - the sky, the clear value - or past any scene: not part of "what is in it")
-            if (!isfinite(d) || d <= 0 || d > 1e5) { far_w += wt; continue; }
+            // The clear value is exactly 0 or 1 (the far plane of a reversed or a plain depth). With an infinite far
+            // plane it gives no distance, but the world map's camera has one, 1000 away: there the sea and the map are
+            // drawn without depth and only the island has any, so the cleared rest read as a scene 1000 away. The screen's
+            // plane went there, and the island, 38 away, came 25 times the separation out of the screen.
+            if (raw == 0.0f || raw == 1.0f || !isfinite(d) || d <= 0 || d > 1e5) { far_w += wt; continue; }
             sm[n].d = (float)d, sm[n].w = (float)wt;
             total += wt;
             n++;
         }
-    if (n < 16 || total < 0.05 * (total + far_w)) return;  // (an empty picture: the convergence stays)
+    if (n < 16 || total < 0.05 * (total + far_w)) {  // (an empty picture: the convergence stays)
+        S.flat = 0;
+        return;
+    }
     qsort(sm, (size_t)n, sizeof sm[0], sample_cmp);
     S.flat = far_w < 0.05 * total && sm[n - 1].d - sm[0].d < 0.005 * sm[0].d ? sm[n / 2].d : 0;
     // the depths below which 2%, an eighth and 60% of the picture lie (what was not drawn counts as farthest)
