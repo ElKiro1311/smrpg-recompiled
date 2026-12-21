@@ -17,8 +17,12 @@ This installs MSYS2 (UCRT64: clang, lld, make, SDL3, FFmpeg, Vulkan loader + hea
 Allocator, validation layers), Python 3.12 for the tools (`tools\venv`: unicorn, capstone, lz4) and the randomizer
 (`third_party\LAS-Randomizer\venv`) and switches the clone to LF line endings.
 
+UCRT64 is the environment we use and release with. CLANG64 also compiles and runs, per its contributor; we have
+not tested it here. `play.cmd` picks the DLLs to match the build: `LARECOMP_MSYS_PREFIX=clang64` (or `ucrt64`)
+overrides the choice; otherwise a CLANG64 shell (`MSYSTEM=CLANG64`) wins, then a CLANG64-only install, else UCRT64.
+
 ## Build
-From an MSYS2 UCRT64 shell, or Git Bash with MSYS2 first on PATH:
+From an MSYS2 UCRT64 shell, or Git Bash with MSYS2 first on PATH (a CLANG64 shell also compiles, untested by us):
 
     export PATH="/c/msys64/ucrt64/bin:/c/msys64/usr/bin:$PATH"
     make gen        # once: recompile the game from extracted/exefs (your own game files; see the start screen)
