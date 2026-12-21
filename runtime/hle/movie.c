@@ -575,7 +575,7 @@ typedef struct NvnTexture NvnTexture;
 void renderer_upload_rgba(NvnTexture *t, const void *rgba, uint32_t w, uint32_t h, uint32_t stride);
 bool renderer_upload_nv12(NvnTexture *t, const void *nv12, uint32_t w, uint32_t h, uint32_t stride, uint32_t uv_off);
 
-static void dec_configure(Cpu *c) {
+static void dec_configure_work(Cpu *c) {
     Decoder *d = self_state(c);
     MediaData *m = md(c->x[1]);
     AVCodecParameters *p = m->codecpar;
@@ -605,6 +605,13 @@ static void dec_configure(Cpu *c) {
     LOG("[movie] decoder %s configured: %dx%d %d Hz %d ch (type %d, format %d, mode %d)\n", codec->name, d->width, d->height,
         d->sample_rate, d->channels, d->type, d->fmt, d->mode);
     c->x[0] = 0;
+}
+
+static void dec_configure(Cpu *c) {
+    extern void slow_note_video_open(uint64_t ns);  // (slowframe.h)
+    uint64_t t0 = plat_now_ns();
+    dec_configure_work(c);
+    slow_note_video_open(plat_now_ns() - t0);
 }
 
 static void dec_register_events(Cpu *c) {

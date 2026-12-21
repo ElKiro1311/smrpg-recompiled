@@ -12,6 +12,8 @@
 #define GET(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
 
 static uint64_t n_pipes, pipe_ns, n_hits, n_progs, prog_ns, n_tr, tr_ns, n_uploads, upload_bytes, n_hashes;
+static uint64_t n_disk, disk_ns, disk_bytes, n_img, img_ns, n_ut, ut_ns;
+static uint64_t n_save, save_ns, n_snd, snd_ns, n_vid, vid_ns;
 
 void slow_note_build(const char *what, uint64_t ns) {
     if (!strncmp(what, "pipeline", 8)) ADD(n_pipes, 1), ADD(pipe_ns, ns);
@@ -20,6 +22,12 @@ void slow_note_build(const char *what, uint64_t ns) {
 void slow_note_cache_hit(void) { ADD(n_hits, 1); }
 void slow_note_upload(uint64_t bytes) { ADD(n_uploads, 1), ADD(upload_bytes, bytes); }
 void slow_note_full_hash(void) { ADD(n_hashes, 1); }
+void slow_note_disk_read(uint64_t ns, uint64_t bytes) { ADD(n_disk, 1), ADD(disk_ns, ns), ADD(disk_bytes, bytes); }
+void slow_note_create_image(uint64_t ns) { ADD(n_img, 1), ADD(img_ns, ns); }
+void slow_note_upload_texture(uint64_t ns) { ADD(n_ut, 1), ADD(ut_ns, ns); }
+void slow_note_save_commit(uint64_t ns) { ADD(n_save, 1), ADD(save_ns, ns); }
+void slow_note_sound_open(uint64_t ns) { ADD(n_snd, 1), ADD(snd_ns, ns); }
+void slow_note_video_open(uint64_t ns) { ADD(n_vid, 1), ADD(vid_ns, ns); }
 ShaderInfo *slow_translate(const uint8_t *code, size_t max_size, int stage, const ShaderKey *key) {
     uint64_t t0 = plat_now_ns();
     ShaderInfo *r = maxwell_translate(code, max_size, stage, key);
@@ -30,6 +38,7 @@ ShaderInfo *slow_translate(const uint8_t *code, size_t max_size, int stage, cons
 typedef struct {
     uint64_t pipes, pipe_ns, hits, progs, prog_ns, tr, tr_ns, uploads, up_bytes, hashes, imports, submits, wait_ns, rcpu, gcpu;
     uint64_t rqw, blocked, present;  // (the game thread's own: waits for the render thread, vsync / pacer waits, presents)
+    uint64_t disk_n, disk_ns, disk_bytes, img_n, img_ns, ut_n, ut_ns, save_n, save_ns, snd_n, snd_ns, vid_n, vid_ns;
 } Snap;
 
 static void snap(Snap *s, uint64_t gcpu) {
@@ -38,6 +47,10 @@ static void snap(Snap *s, uint64_t gcpu) {
     s->progs = GET(n_progs), s->prog_ns = GET(prog_ns);
     s->tr = GET(n_tr), s->tr_ns = GET(tr_ns);
     s->uploads = GET(n_uploads), s->up_bytes = GET(upload_bytes), s->hashes = GET(n_hashes);
+    s->disk_n = GET(n_disk), s->disk_ns = GET(disk_ns), s->disk_bytes = GET(disk_bytes);
+    s->img_n = GET(n_img), s->img_ns = GET(img_ns), s->ut_n = GET(n_ut), s->ut_ns = GET(ut_ns);
+    s->save_n = GET(n_save), s->save_ns = GET(save_ns), s->snd_n = GET(n_snd), s->snd_ns = GET(snd_ns);
+    s->vid_n = GET(n_vid), s->vid_ns = GET(vid_ns);
     renderer_slow_counters(&s->submits, &s->wait_ns, &s->imports);
     s->rcpu = rq_render_cpu_ns();
     s->gcpu = gcpu;
@@ -47,9 +60,11 @@ static void snap(Snap *s, uint64_t gcpu) {
 
 static uint64_t d(uint64_t a, uint64_t b) { return a > b ? a - b : 0; }  // (a backend total reset at a reboot: 0)
 
-#define LOAD_NS 2000000000ull     // a level change: its next 2 s are loading / fading in (measured: up to ~1 s)
-#define WINDOW_NS 60000000000ull  // the rate limit's period
+#define LOAD_NS 2000000000ull       // a level change: its next 2 s are loading / fading in (measured: up to ~1 s)
+#define LOAD_SLOW_NS 200000000ull   // during a load only frames this slow get a line (marked "(load)")
+#define WINDOW_NS 60000000000ull    // the rate limit's period
 #define LINES_PER_WINDOW 20
+#define EXTRA_LOG_NS 5000000ull     // (the added counters: only reported above 5 ms)
 
 // The level now, compared with the one seen last: a change starts a load window. False: not in play (title, file
 // select, the start screen, a reboot) - loading as well.
@@ -96,15 +111,18 @@ void slow_frame_present(uint64_t now, uint64_t gcpu) {
     if (gap > (uint64_t)limit) {
         char lv[64];
         bool play = level_check(now, &changed_at, lv, sizeof lv);
+        bool load = !play || now - changed_at < LOAD_NS;
         if (!win_start) win_start = now;
-        if (!play || now - changed_at < LOAD_NS) win_load++;
-        else if (win_lines >= LINES_PER_WINDOW) win_busy++;
-        else {
+        if (load && gap < LOAD_SLOW_NS) win_load++;
+        else if (win_lines >= LINES_PER_WINDOW) {
+            if (load) win_load++;
+            else win_busy++;
+        } else {
             win_lines++;
             extern uint64_t renderer_present_count(void);
-            char b[640];
-            int n = snprintf(b, sizeof b, "[slow] frame %llu %llu ms in %s:", (unsigned long long)renderer_present_count(),
-                             (unsigned long long)(gap / 1000000), lv);
+            char b[1024];
+            int n = snprintf(b, sizeof b, "[slow] frame %llu %llu ms in %s%s:", (unsigned long long)renderer_present_count(),
+                             (unsigned long long)(gap / 1000000), lv, load ? " (load)" : "");
             const char *sep = " ";
 #define PART(...) do { if (n < (int)sizeof b) n += snprintf(b + n, sizeof b - n, __VA_ARGS__); sep = ", "; } while (0)
             uint64_t v = d(cur.pipes, prev.pipes), hits = d(cur.hits, prev.hits);
@@ -139,6 +157,20 @@ void slow_frame_present(uint64_t now, uint64_t gcpu) {
             const char *rw = NULL;
             uint64_t rwn = rq_render_longest(&rw);
             if (rw && rwn >= 5000000) PART("%srender thread longest: %s %.0f ms", sep, rw, rwn / 1e6);
+            uint64_t ev = d(cur.disk_ns, prev.disk_ns);
+            if (ev >= EXTRA_LOG_NS)
+                PART("%sdisk read %.0f ms (%.1f MB, %llu read%s)", sep, ev / 1e6, d(cur.disk_bytes, prev.disk_bytes) / 1048576.0,
+                     (unsigned long long)d(cur.disk_n, prev.disk_n), d(cur.disk_n, prev.disk_n) == 1 ? "" : "s");
+            if ((ev = d(cur.img_ns, prev.img_ns)) >= EXTRA_LOG_NS)
+                PART("%screate image %.0f ms (%llu)", sep, ev / 1e6, (unsigned long long)d(cur.img_n, prev.img_n));
+            if ((ev = d(cur.ut_ns, prev.ut_ns)) >= EXTRA_LOG_NS)
+                PART("%stexture upload %.0f ms (%llu)", sep, ev / 1e6, (unsigned long long)d(cur.ut_n, prev.ut_n));
+            if ((ev = d(cur.save_ns, prev.save_ns)) >= EXTRA_LOG_NS)
+                PART("%ssave commit %.0f ms (%llu)", sep, ev / 1e6, (unsigned long long)d(cur.save_n, prev.save_n));
+            if ((ev = d(cur.snd_ns, prev.snd_ns)) >= EXTRA_LOG_NS)
+                PART("%ssound decoder %.0f ms (%llu)", sep, ev / 1e6, (unsigned long long)d(cur.snd_n, prev.snd_n));
+            if ((ev = d(cur.vid_ns, prev.vid_ns)) >= EXTRA_LOG_NS)
+                PART("%svideo decoder %.0f ms (%llu)", sep, ev / 1e6, (unsigned long long)d(cur.vid_n, prev.vid_n));
 #undef PART
             LOG("%s\n", b);
         }

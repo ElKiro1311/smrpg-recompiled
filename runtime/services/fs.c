@@ -686,8 +686,14 @@ static void rom_index(void) {
 
 // Virtual RomFS image read: original bytes, with the patched file table and appended replacement files.
 static ssize_t romfs_read(uint8_t *dst, uint64_t size, uint64_t off) {
-    if (!ov_n) return base_pread(dst, size, off);
-    uint64_t done = 0;
+    extern void slow_note_disk_read(uint64_t ns, uint64_t bytes);  // (slowframe.h)
+    uint64_t t0 = plat_now_ns();
+    if (!ov_n) {
+        ssize_t r = base_pread(dst, size, off);
+        slow_note_disk_read(plat_now_ns() - t0, r > 0 ? (uint64_t)r : 0);
+        return r;
+    }
+    uint64_t done = 0, disk_bytes = 0;
     while (done < size) {
         uint64_t o = off + done, n = size - done;
         if (o >= ov[0].start) {  // appended region
@@ -720,10 +726,12 @@ static ssize_t romfs_read(uint8_t *dst, uint64_t size, uint64_t off) {
                 if (r > 0) enemy_random_filter(ov[i].path, in, dst + done, (uint64_t)r);  // (enemy mode Random)
             }
             if (r < 0) r = 0;
+            if (!ov[i].mem && r > 0) disk_bytes += (uint64_t)r;
             if ((uint64_t)r < n) memset(dst + done + r, 0, n - r);
         } else {
             if (o + n > ov[0].start) n = ov[0].start - o;
             ssize_t r = base_pread(dst + done, n, o);
+            if (r > 0) disk_bytes += (uint64_t)r;
             if (r < 0) r = 0;
             if ((uint64_t)r < n) memset(dst + done + r, 0, n - r);
             // overlay the patched tables (file meta, and with added files: header, dir meta, file hash)
@@ -735,6 +743,7 @@ static ssize_t romfs_read(uint8_t *dst, uint64_t size, uint64_t off) {
         }
         done += n;
     }
+    slow_note_disk_read(plat_now_ns() - t0, disk_bytes);
     return (ssize_t)done;
 }
 
@@ -993,6 +1002,8 @@ static void drop_slot(const char *path) {
 // rename failed (the data is already replaced), its working copy stays for the next mount to finish the pair.
 static void commit(HostFs *fs) {
     extern void pace_hitch(const char *why);  // nvn/pace.c
+    extern void slow_note_save_commit(uint64_t ns);  // (slowframe.h)
+    uint64_t t0 = plat_now_ns();
     if (fs->npending) pace_hitch("a save commit");
     for (int i = 0; i < fs->npending; i++) {
         const char *path = fs->pending[i];
@@ -1012,6 +1023,7 @@ static void commit(HostFs *fs) {
         } else LOG("[save] committed %s\n", path);
     }
     fs->npending = 0;
+    slow_note_save_commit(plat_now_ns() - t0);
 }
 // Recover pairs before dropping abandoned working copies: deleting the data copy first would make an
 // uncommitted sidecar look committed. No format change: existing .flagsx files still contain just flag bytes.

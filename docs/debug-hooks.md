@@ -181,7 +181,7 @@ chosen, before anything reads the switches.
 |---|---|---|
 | `LARECOMP_FPS_INTERVAL` | seconds | How often the fps line is logged (default 2). |
 | `LARECOMP_LOG_HITCH_MS` | ms | Log every gap between presents longer than this. |
-| `LARECOMP_SLOW_FRAME_MS` | ms | Log a `[slow]` line for frames slower than this, with what the renderer did (default 50, 0 off). |
+| `LARECOMP_SLOW_FRAME_MS` | ms | Log a `[slow]` line for frames slower than this, with what the renderer did (default 50, 0 off). During a load (not in play or within 2 s of a level change), only frames of 200 ms or more get a line, marked `(load)`; shorter ones are only counted. Each line also reports time in disk reads (with MB), image creation, texture uploads, save commits and sound / video decoder opens when it is 5 ms or more. |
 | `LARECOMP_HANG_DUMP` | seconds | Write a `[hang]` dump when the game or renderer is stuck this long (default 30, 0 off). |
 | `LARECOMP_LOG_FILES` | 1 | Log each game file read: every file a read covers (the game reads in aligned blocks, so the file before or after the one it wants can show up too). |
 | `LARECOMP_LOG_LEVELREQ` | 1 | Log each level change request (level and spawn point). |

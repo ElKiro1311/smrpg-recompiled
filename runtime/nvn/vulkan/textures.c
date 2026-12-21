@@ -351,6 +351,7 @@ VkFormat vk_view_format(TexBackend *b, VkFormat want) {
 }
 
 static void create_image(NvnTexture *t, TexBackend *b) {
+    uint64_t t0 = plat_now_ns();
     VkFmt mf = fmt_of(t->format);
     b->ax = b->scalable ? g_al_x : 1;
     b->ay = b->scalable ? g_al_y : 1;
@@ -486,6 +487,8 @@ static void create_image(NvnTexture *t, TexBackend *b) {
         VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
         rec_CmdPipelineBarrier2(cb, &di);
     }
+    extern void slow_note_create_image(uint64_t ns);  // (slowframe.h)
+    slow_note_create_image(plat_now_ns() - t0);
 }
 
 static void defer(Dead d) {
@@ -632,6 +635,8 @@ static bool screen_follow(NvnTexture *t) {
 }
 
 static void upload_texture(NvnTexture *t, TexBackend *b);
+static void upload_texture_work(NvnTexture *t, TexBackend *b, const uint8_t *mem, uint64_t total, uint64_t frame,
+                                bool fast, bool restyle, bool identified_now);
 static uint64_t g_tex_evictions, g_tex_evicted_bytes, g_tex_reloads;  // (vk_textures_evict)
 static TexBackend *tex_backend(NvnTexture *t) {
     TexBackend *b = t->backend;
@@ -866,7 +871,6 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
     if (b->uploaded && !b->dynamic && ((frame + ((uintptr_t)b >> 6)) & 7)) return;
     const FormatInfo *fi = t->layout.fmt;
     if (!fi || !fi->bpb) return;
-    VkFmt mf = fmt_of(t->format);
     uint64_t total = tegra_total_size(&t->layout);
     b->checked_frame = frame;
     prof_tex_checks++;
@@ -905,8 +909,18 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
         if (sh == b->sample_hash) return;
     }
     prof_tex_full++; prof_tex_full_bytes += total; if (b->dynamic) prof_tex_dyn++;
+    uint64_t t0 = plat_now_ns();
+    upload_texture_work(t, b, mem, total, frame, fast, restyle, identified_now);
+    extern void slow_note_upload_texture(uint64_t ns);  // (slowframe.h)
+    slow_note_upload_texture(plat_now_ns() - t0);
+}
+
+static void upload_texture_work(NvnTexture *t, TexBackend *b, const uint8_t *mem, uint64_t total, uint64_t frame,
+                                bool fast, bool restyle, bool identified_now) {
     extern void slow_note_full_hash(void), slow_note_upload(uint64_t bytes);  // (slowframe.h)
     slow_note_full_hash();
+    VkFmt mf = fmt_of(t->format);
+    const FormatInfo *fi = t->layout.fmt;
     uint64_t h = fast ? tex_hash_full(mem, total) : hash_full(mem, total);
     b->full_frame = frame;
     // (the sample is only compared while the texture isn't dynamic, and a dynamic one stays so: none for those)

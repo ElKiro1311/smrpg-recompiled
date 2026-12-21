@@ -3,8 +3,10 @@
 //   [slow] frame 4123 83 ms in Field: 3 pipelines built (41 ms, 1 from cache), 2 programs compiled (12 ms),
 //          2 shaders translated (3 ms), 12 texture uploads 4.1 MB, 5 full texture hashes, 9 submissions,
 //          gpu wait 2 ms, render cpu 18 ms, game cpu 11 ms
-// At most 20 lines a minute; the slow frames past that, and those during loads (not in play, or within 2 s of a
-// level change), are only counted, in one summary line per minute. Normal frames cost a few counter reads.
+// During a load (not in play, or within 2 s of a level change) only frames of 200 ms or more get a line, marked
+// "(load)" after the level; the shorter ones are only counted.
+// At most 20 lines a minute; the slow frames past that, and those during loads, are only counted, in one summary line
+// per minute. Normal frames cost a few counter reads.
 //
 // The counts are what happened between the two presents, on any thread: builds finish on worker threads, the render
 // thread translates the game's command lists, the game thread presents. Builds are counted (and timed) when they
@@ -21,6 +23,14 @@ void slow_note_build(const char *what, uint64_t ns);  // what: "pipeline ..." (g
 void slow_note_cache_hit(void);                       // a pipeline build the driver's / archive's cache served
 void slow_note_upload(uint64_t bytes);                // a texture's contents uploaded (guest bytes)
 void slow_note_full_hash(void);                       // a texture's contents hashed in full
+// Extra work timed outside the renderer (fs.c, textures.c, hwopus.c, movie.c). Any thread; just sums. The [slow]
+// line adds one when its time between two presents is 5 ms or more.
+void slow_note_disk_read(uint64_t ns, uint64_t bytes);  // romfs_read: disk read time and bytes
+void slow_note_create_image(uint64_t ns);               // textures.c create_image
+void slow_note_upload_texture(uint64_t ns);             // textures.c upload_texture
+void slow_note_save_commit(uint64_t ns);                // fs.c commit (a save)
+void slow_note_sound_open(uint64_t ns);                 // hwopus.c decoder open
+void slow_note_video_open(uint64_t ns);                 // movie.c video decoder open
 // maxwell_translate, counted and timed (the backends call this instead)
 ShaderInfo *slow_translate(const uint8_t *code, size_t max_size, int stage, const ShaderKey *key);
 

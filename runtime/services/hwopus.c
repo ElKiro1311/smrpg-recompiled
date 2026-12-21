@@ -112,21 +112,34 @@ static void hwopus_decoder(Service *s, IpcReq *req, IpcResp *resp) {
 }
 
 static Service *open_single(uint32_t rate, uint32_t channels) {
+    extern void slow_note_sound_open(uint64_t ns);  // (slowframe.h)
+    uint64_t t0 = plat_now_ns();
     int err = 0;
     OpusDecoder *d = opus_decoder_create((opus_int32)rate, (int)channels, &err);
-    if (!d) { LOG("[hwopus] opus_decoder_create(%u Hz, %u ch): %s\n", rate, channels, opus_strerror(err)); return NULL; }
+    if (!d) {
+        LOG("[hwopus] opus_decoder_create(%u Hz, %u ch): %s\n", rate, channels, opus_strerror(err));
+        slow_note_sound_open(plat_now_ns() - t0);
+        return NULL;
+    }
     HwOpus *h = calloc(1, sizeof *h);
     h->dec = d; h->rate = rate; h->channels = channels;
     Service *svc = service_new("IHardwareOpusDecoder", hwopus_decoder, h);
     svc->on_close = hwopus_close;
     LOG("[hwopus] decoder opened: %u Hz, %u channels\n", rate, channels);
+    slow_note_sound_open(plat_now_ns() - t0);
     return svc;
 }
 
 // Multistream parameters (0x110 or, in the Ex form, 0x118 bytes): rate, channels, streams, stereo streams, [Ex: large
 // frame + 7 of padding], channel table (256 bytes).
 static Service *open_multi(const uint8_t *p, uint64_t n, bool ex) {
-    if (!p || n < (ex ? 0x18u : 0x10u)) { LOG("[hwopus] multistream parameters missing\n"); return NULL; }
+    extern void slow_note_sound_open(uint64_t ns);  // (slowframe.h)
+    uint64_t t0 = plat_now_ns();
+    if (!p || n < (ex ? 0x18u : 0x10u)) {
+        LOG("[hwopus] multistream parameters missing\n");
+        slow_note_sound_open(plat_now_ns() - t0);
+        return NULL;
+    }
     uint32_t rate = *(const uint32_t *)p, ch = *(const uint32_t *)(p + 4), streams = *(const uint32_t *)(p + 8),
              stereo = *(const uint32_t *)(p + 12);
     const uint8_t *map = p + (ex ? 0x18 : 0x10);
@@ -135,6 +148,7 @@ static Service *open_multi(const uint8_t *p, uint64_t n, bool ex) {
     if (!d) {
         LOG("[hwopus] opus_multistream_decoder_create(%u Hz, %u ch, %u streams, %u stereo): %s\n", rate, ch, streams, stereo,
             opus_strerror(err));
+        slow_note_sound_open(plat_now_ns() - t0);
         return NULL;
     }
     HwOpus *h = calloc(1, sizeof *h);
@@ -142,6 +156,7 @@ static Service *open_multi(const uint8_t *p, uint64_t n, bool ex) {
     Service *svc = service_new("IHardwareOpusDecoder", hwopus_decoder, h);
     svc->on_close = hwopus_close;
     LOG("[hwopus] multistream decoder opened: %u Hz, %u channels, %u streams (%u stereo)\n", rate, ch, streams, stereo);
+    slow_note_sound_open(plat_now_ns() - t0);
     return svc;
 }
 
