@@ -56,6 +56,7 @@
 #include "record.h"
 #include "../../platform.h"
 #include "../../rt.h"
+#include "../../ui/tr.h"
 
 #define LEIA_WEAVER_CANARY 0x4c45494157565221ull  // ("LEIAWVR!" in the weaver_mem block's last 8 bytes)
 
@@ -63,7 +64,7 @@ static struct {
     // 0 not tried yet, 1 ready, 2 starting (the worker thread is making the weaver), -1 failed (status says why): not
     // tried again until the mode is chosen again
     int state;
-    char status[200];
+    char status[200], status_ui[200];  // (English, for the log; in the interface's language, for the menu)
     HMODULE core, dx;
     // the runtime's functions (see the header comment)
     void *(*ctx_create)(int mode);
@@ -120,6 +121,30 @@ static void fail(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(L.status, sizeof L.status, fmt, ap);
     va_end(ap);
+    L.status_ui[0] = 0;
+    L.state = -1;
+    LOG("[leia] off: %s\n", L.status);
+}
+
+// (a rare reason whose text has a value in it: the English goes to the log, the translation to the menu)
+static void fail_tr(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void fail_tr(const char *fmt, ...) {
+    va_list ap, ap2;
+    va_start(ap, fmt);
+    va_copy(ap2, ap);
+    vsnprintf(L.status, sizeof L.status, fmt, ap);
+    va_end(ap);
+    vsnprintf(L.status_ui, sizeof L.status_ui, tr(fmt), ap2);
+    va_end(ap2);
+    L.state = -1;
+    LOG("[leia] off: %s\n", L.status);
+}
+
+// (a failure kept across vk_leia_idle by vk_leia_images: both texts travel, so the menu keeps the translation
+// fail() would have cleared)
+static void fail_both(const char *en, const char *ui) {
+    snprintf(L.status, sizeof L.status, "%s", en);
+    snprintf(L.status_ui, sizeof L.status_ui, "%s", ui);
     L.state = -1;
     LOG("[leia] off: %s\n", L.status);
 }
@@ -210,7 +235,7 @@ bool vk_leia_installed(void) {
 const char *vk_leia_status(void) {
     if (L.state == 2) return "waiting for the display to answer (is a LeiaSR display connected?)";
     if (L.state > 0) return "";
-    if (L.state < 0) return L.status;
+    if (L.state < 0) return L.status_ui[0] ? L.status_ui : L.status;
     // (not installed comes first: whoever has no such display must not be told to restart, which would not help.
     // Then device.c's extensions: they were asked for only when LeiaSR was the mode at startup, so chosen now
     // this run cannot share images with Direct3D and the game must be restarted for the mode - side by side
@@ -224,7 +249,7 @@ const char *vk_leia_status(void) {
 #define SR_FN(lib, field, name) \
     do { \
         *(FARPROC *)&L.field = GetProcAddress(lib, name); \
-        if (!L.field) { fail("this version of the display's software lacks %s", #field); return false; } \
+        if (!L.field) { fail_tr("this version of the display's software lacks %s", #field); return false; } \
     } while (0)
 static bool sr_load(void) {
     if (!L.core) L.core = load_sr("SimulatedRealityCore.dll");
@@ -380,7 +405,7 @@ static bool d3d_create(void) {
             IDXGIAdapter1_Release(ad);
     }
     IDXGIFactory1_Release(fac);
-    if (!pick) { fail("the graphics card Vulkan uses was not found by Direct3D"); return false; }
+    if (!pick) { fail_tr("the graphics card Vulkan uses was not found by Direct3D"); return false; }
     static const D3D_FEATURE_LEVEL lv[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     HRESULT hr = p_D3D11CreateDevice((IDXGIAdapter *)pick, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, lv, 2,
                                    D3D11_SDK_VERSION, &L.dev, NULL, &L.dc);
@@ -418,7 +443,7 @@ static bool shared_image(uint32_t w, uint32_t h, DXGI_FORMAT df, ID3D11Texture2D
                             .tiling = VK_IMAGE_TILING_OPTIMAL,
                             .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
     VkResult r = vkCreateImage(g_vk.dev, &ic, NULL, img);
-    if (r != VK_SUCCESS) { fail("the graphics driver did not take the shared image (%d)", r); return false; }
+    if (r != VK_SUCCESS) { fail_tr("the graphics driver did not take the shared image (%d)", r); return false; }
     VkMemoryRequirements mr;
     vkGetImageMemoryRequirements(g_vk.dev, *img, &mr);
     PFN_vkGetMemoryWin32HandlePropertiesKHR props =
@@ -434,7 +459,7 @@ static bool shared_image(uint32_t w, uint32_t h, DXGI_FORMAT df, ID3D11Texture2D
     VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &ii, .allocationSize = mr.size,
                                .memoryTypeIndex = ti};
     if (ti >= 32 || (r = vkAllocateMemory(g_vk.dev, &ai, NULL, mem)) != VK_SUCCESS || (r = vkBindImageMemory(g_vk.dev, *img, *mem, 0)) != VK_SUCCESS) {
-        fail("the graphics driver did not take the shared image's memory (%d)", r);
+        fail_tr("the graphics driver did not take the shared image's memory (%d)", r);
         return false;
     }
     VkImageViewCreateInfo vc = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = *img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
@@ -524,11 +549,12 @@ bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a
             if (overflow)
                 fail("the display's weaver is bigger than the 4096 bytes reserved for it");
             else
-                fail("the display's weaver could not be made (exception %08lx: no LeiaSR display connected?)", (unsigned long)code);
+                fail_tr("the display's weaver could not be made (exception %08lx: no LeiaSR display connected?)", (unsigned long)code);
             return false;
         }
         L.state = 1;
         L.status[0] = 0;
+        L.status_ui[0] = 0;
         LOG("[leia] weaving %ux%u (two eyes of that size) for the display\n", L.w, L.h);
     }
     if (L.state == 1 && L.w == w && L.h == h && L.fmt == fmt && L.hwnd == (HWND)hwnd) {
@@ -551,20 +577,22 @@ bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a
     if (!L.dev) {
         if (!leia_test() && !sr_load()) return false;
         if (!d3d_create()) {
-            char why[sizeof L.status];
+            char why[sizeof L.status], why_ui[sizeof L.status_ui];
             snprintf(why, sizeof why, "%s", L.status);
+            snprintf(why_ui, sizeof why_ui, "%s", L.status_ui);
             vk_leia_idle();
-            fail("%s", why);
+            fail_both(why, why_ui);
             return false;
         }
     }
     images_free();
     L.w = w, L.h = h, L.fmt = fmt, L.hwnd = (HWND)hwnd;
     if (!shared_image(2 * w, h, df, &L.ta, &L.ha, &L.ia, &L.ma, &L.va) || !shared_image(w, h, df, &L.tb, &L.hb, &L.ib, &L.mb, &L.vb)) {
-        char why[sizeof L.status];
+        char why[sizeof L.status], why_ui[sizeof L.status_ui];
         snprintf(why, sizeof why, "%s", L.status);
+        snprintf(why_ui, sizeof why_ui, "%s", L.status_ui);
         vk_leia_idle();
-        fail("%s", why);
+        fail_both(why, why_ui);
         return false;
     }
     HRESULT hr;
@@ -577,6 +605,7 @@ bool vk_leia_images(uint32_t w, uint32_t h, VkFormat fmt, void *hwnd, VkImage *a
     if (leia_test()) {
         L.state = 1;
         L.status[0] = 0;
+        L.status_ui[0] = 0;
         LOG("[leia] test: %ux%u through Direct3D without the display's weaver\n", w, h);
         *a = L.ia, *av = L.va, *b = L.ib, *bv = L.vb;
         return true;
@@ -627,7 +656,7 @@ bool vk_leia_weave(void) {
         DWORD code = sr_code;
         L.weaver = NULL;  // (its call was abandoned halfway: not touched again)
         vk_leia_idle();
-        fail("the display's weaver failed (exception %08lx)", (unsigned long)code);
+        fail_tr("the display's weaver failed (exception %08lx)", (unsigned long)code);
         return false;
     }
     // Direct3D done with B before Vulkan reads it

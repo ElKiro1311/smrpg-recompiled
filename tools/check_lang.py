@@ -60,7 +60,7 @@ def check(table, files, latin1, calls):
         if latin1 and any(ord(c) > 255 for c in en + es):
             print(f'{table}: not Latin-1: {en[:60]} | {es[:60]}')
             bad += 1
-    for m in re.finditer(calls + r'\(\s*(' + LIT + r')\s*\)', src):
+    for m in re.finditer(calls + r'\(\s*(' + LIT + r')(?=\s*[,\)])', src):
         en = text(m.group(1))
         if en not in known:
             print(f'{table}: missing: {en[:90]}')
@@ -73,7 +73,7 @@ def main():
     bad = check('runtime/ui/lang_es.inc',
                 [f for p in ('runtime/*.c', 'runtime/ui/*.mm', 'runtime/nvn/vulkan/*.c', 'runtime/nvn/vulkan/*.cpp',
                                                  'runtime/nvn/vulkan/nosdk/*.c') for f in glob.glob(p)],
-                True, r'\b(?:tr|setup_tr)')  # (setup_tr: runtime/prepare_posix.c, for the Linux setup window)
+                True, r'\b(?:tr|setup_tr|fail_tr)')  # (setup_tr: runtime/prepare_posix.c, for the Linux setup window)
     if os.path.exists('tools/installer/lang_es.inc'):
         bad += check('tools/installer/lang_es.inc', ['tools/installer/installer.c', 'tools/installer/game_builder.cpp'], False,
                      r'\b(?:tr|trw|TR)')
