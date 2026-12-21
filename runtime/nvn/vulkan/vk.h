@@ -73,6 +73,7 @@ typedef struct {
     uint32_t sc_lsfg_extra;  // (SMRPG) how many extra images
     bool sc_vsync;       // (SMRPG) the V-sync setting the swapchain was made with (vk_frame_begin recreates on a change)
     bool d3d_share;      // (SMRPG) VK_KHR_external_memory_win32 enabled: images shared with Direct3D (vk_leia.c)
+    bool d3d_fence;      // (SMRPG) VK_KHR_external_semaphore_win32 enabled too: a Direct3D fence as a timeline semaphore
     bool budget_ext;     // (SMRPG) VK_EXT_memory_budget enabled: what the process uses, according to the driver (vk_lsfg.c)
     VkImage hdr_img;
     VmaAllocation hdr_mem;
@@ -92,6 +93,9 @@ void vk_wait_seq(uint64_t seq);
 void vk_full_barrier(VkCommandBuffer cb);
 void vk_end_pass(void);
 void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra);  // submit + one more cb (present)
+// (SMRPG) the next submission also signals sem's signal_value and/or waits for its wait_value (0: not): another API's
+// timeline fence (vk_leia.c)
+void vk_submit_external_sync(VkSemaphore sem, uint64_t signal_value, uint64_t wait_value);
 // GPU timer (exec.c gpu_timer_add): the window image's submission starts its counted work here (after its acquire wait)
 void vk_gpu_timer_window_start(void);
 bool vk_gpu_split_ns(uint64_t out[4]);  // cumulative: game GPU ns, window GPU ns, frame spans' ns, frames; false: no timer

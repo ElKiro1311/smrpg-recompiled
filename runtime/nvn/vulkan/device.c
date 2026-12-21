@@ -408,6 +408,9 @@ static void create_device(void) {
     // runs on
     g_vk.d3d_share = has_ext(ep, ne, "VK_KHR_external_memory_win32");
     if (g_vk.d3d_share) ext[n_ext++] = "VK_KHR_external_memory_win32";
+    // ... and its fence, so the weave waits for the frame on the GPU, not the CPU (vk_leia.c leia_fence)
+    g_vk.d3d_fence = g_vk.d3d_share && has_ext(ep, ne, "VK_KHR_external_semaphore_win32");
+    if (g_vk.d3d_fence) ext[n_ext++] = "VK_KHR_external_semaphore_win32";
 #endif
     // pipeline-building features: logged below (issue #92); dynamic vertex input used, the library one only measured
     bool vids_ext = has_ext(ep, ne, VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME);
@@ -1541,7 +1544,8 @@ extern void vk_blit_draw(VkCommandBuffer cb, VkImageView src, float x, float y, 
 
 // LeiaSR displays (vk_leia.c, where the why is): both eyes side by side at full size into an image shared with
 // Direct3D, woven there by the display's runtime into a second one, which goes into the window pixel for pixel. The
-// frame's work so far is submitted and waited for in between (with the window image's wait: its first use is in it).
+// frame's work so far is submitted in between (with the window image's wait: its first use is in it), and the two
+// APIs take turns on the GPU through a shared fence - or, without one, the CPU waits for each.
 // false: not possible - the caller draws side by side instead.
 static bool leia_present(TexBackend *l, TexBackend *r, float vx, float vy, float vw, float vh, const float pv[8], VkImageView ui) {
     uint32_t w = g_vk.sc_extent.width, h = g_vk.sc_extent.height;
@@ -1568,10 +1572,19 @@ static bool leia_present(TexBackend *l, TexBackend *r, float vx, float vy, float
     redirect_end(cb);
     vk_frame_suspend();
     uint64_t seq = vk_pending_seq();
+    VkSemaphore fence;
+    uint64_t fv;
+    bool gpu = vk_leia_fence_value(&fence, &fv);
+    if (gpu) vk_submit_external_sync(fence, fv, 0);
     vk_submit_extra(cur_frame.acquired, VK_NULL_HANDLE, VK_NULL_HANDLE);
     cur_frame.acquired = VK_NULL_HANDLE;  // (waited for: the frame's last submission does not wait for it again)
-    WAITING(vk_wait_seq(seq));
+    // Direct3D's queue waits for the value from here on: the driver must have the submission that signals it (the
+    // recorder thread hands it over later) before the process can end - a test run's _exit in between left Direct3D
+    // waiting for a signal never submitted, and the process could not be ended (its last thread stuck in the driver)
+    if (gpu) rec_wait_submitted(seq);
+    else WAITING(vk_wait_seq(seq));
     bool woven = vk_leia_weave();
+    if (woven && gpu) vk_submit_external_sync(fence, 0, vk_leia_woven_value());  // (the copy below: after the weave)
     slot_seq[slot] = vk_pending_seq();  // (the frame's work ends in this submission now)
     vk_frame_resume();
     cb = vk_cmd();
@@ -1981,6 +1994,9 @@ static _Noreturn void validation_exit(void) {
 // LARECOMP_EXIT_AFTER_SHOT: the test run ends with its shot. As it always did (_exit: no cache save), except under
 // validation: backend_quit, then validation_exit.
 static void exit_after_shot(void) {
+#ifdef _WIN32
+    { extern void plat_sampler_stop(void); plat_sampler_stop(); }  // (debug: LARECOMP_SAMPLE, platform/windows.c)
+#endif
     fflush(stderr);
     if (validating) {
         backend_quit();

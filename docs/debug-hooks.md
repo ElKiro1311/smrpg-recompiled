@@ -237,6 +237,8 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_FLICKER` | 1, or the frame to start at | (SMRPG, Vulkan) The flicker recorder (`vk_flicker.c`; `play-flicker.cmd` starts the game with it). Keeps the last 720 frames small (both eyes and the window, about 2 GB of memory) and looks for what changes for 1-4 frames and then comes back: `[flicker]` lines, and `build/flicker/NNN_*.png` (a row per frame: left eye, right eye, window) with a `.txt` of what was drawn differently in the bad frame. `ONE SIDE`: in one eye alone, the 3D's doing; in both alike it is often the game's own (a wipe, a flash). F8 saves the strongest of the last 3 seconds, weaker ones too. |
 | `LARECOMP_LEIA_DIR` | folder | (SMRPG, Windows) Where the LeiaSR runtime's DLLs are, before the folders its installers use. |
 | `LARECOMP_LEIA_TEST` | 1 | (SMRPG, Windows) The LeiaSR mode without the display's runtime: the shared images, Direct3D and the way back, with the left half of the window from the left eye and the right half from the right eye in place of the weave. |
+| `LARECOMP_LEIA_CPU_WAIT` | 1 | (SMRPG, Windows) The LeiaSR mode with the CPU waiting for Vulkan before the weave and for Direct3D after it, as before 0.70.1, instead of the fence the two share on the GPU. A `[leia]` line says which way it went, and why the fence was not used. For comparison. |
+| `LARECOMP_STEREO_COPY_TWICE` | 1 | (SMRPG, Vulkan) The right eye's run copies the game's vertex, index and uniform data again, as before 0.70.1, instead of using the left eye's copies of what did not change in between. With `LARECOMP_VK_PROF`, the stats line counts the copies shared (`3D copies shared by the eyes`). For comparison. |
 | `LARECOMP_WIDE_TEST` | ratio | Pretend the window has this shape, relative to 16:9 (e.g. `1.3125` for 21:9). |
 
 ## Metal
@@ -287,6 +289,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_GPU_TIMER` | 0 | No GPU timer. Dynamic resolution then goes by frame times. |
 | `LARECOMP_VK_COUNTER` | `cpu`, `frozen`, `legacy` | How the game's GPU timing counters are filled. |
 | `LARECOMP_VK_PROF` | 1 | Log time per present stage. |
+| `LARECOMP_VK_CODE_CONST_COPY` | 1 | (SMRPG) Copy the compiler constants stored after each shader's code with every submission, as before 0.70.1, instead of keeping one copy per program in GPU memory. With `LARECOMP_VK_PROF`, the stats line counts them (`code constants kept`). For comparison. |
 | `LARECOMP_GPUPROF_AT` | `frame,frame,...` | Log a GPU pass profile of those frames. |
 | `LARECOMP_LOG_SKIPS` | 0 / 1 | Log skipped draws and dispatches and why. |
 | `LARECOMP_VK_DEVLOST_TRACE` | 0 / 1 | Log the steps before a device lost. |
@@ -320,6 +323,8 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_ANIM_WAIT_HIDDEN` | `0` | A field script's wait for a character's motion (`cmd_set_motion` with "wait") keeps waiting while that character's animator is hidden or disabled, as the game does. By default it ends there (since 0.68.2-beta, runtime/hle/field_motion.c: issue #24, the soft lock above 60 FPS the first time you talk to the Chancellor); a `[field]` line logs the first 8 waits ended that way. |
 | `LARECOMP_STEP_DT` | `0` | The battle's logic steps read Unity's frame time as it is, not 1/60 s (as before 0.57.0's second test), for comparison. |
 | `LARECOMP_LOG_DT` | `1` | Once a second, a `[dt]` line: Unity's `Time.deltaTime` and `unscaledDeltaTime` averaged over the frames since the previous one, against the real time per frame. |
+| `LARECOMP_SAMPLE` | file | (Windows) A sampling profiler: every `LARECOMP_SAMPLE_US` microseconds (default 1000) it pauses each thread of the process and notes the instruction it was at; every 5 s the file is written again: each thread's sample count, then `<thread> <module> <offset> <count>` lines (waits included: a thread blocked in the system shows there). `llvm-symbolizer --obj=<module>` takes the offset added to the module file's image base. |
+| `LARECOMP_SAMPLE_US` | microseconds | With `LARECOMP_SAMPLE`: the time between samples. |
 | `LARECOMP_SHADOW_RES` | pixels | The size of the sun's shadow map (256 to 8192), whatever the "Shadow resolution" setting says; a `[shadow]` line logs each change of the shadow settings URP reads (size, distance, cascades, soft shadows). |
 | `LARECOMP_SKIP_SHADOWMAP` | `1` | Nothing drawn into the sun's shadow map (the depth-only pass 2048 wide or more): no real-time shadows. |
 | `LARECOMP_INTERP` | `on`, `off` (or `0`), `measure` | Override the frame generation setting. `measure` logs and matches without extra images. |

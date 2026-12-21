@@ -72,7 +72,7 @@ NVN(nvnDeviceGetCurrentTimestampInNanoseconds) {
     RET(plat_now_ns());
 }
 NVN(nvnDeviceGetTimestampInNanoseconds) {  // counter.timestamp: Switch GPU ticks (614.4 MHz, as the counters are written)
-    RET((uint64_t)((unsigned __int128)G(uint64_t, A(1), 8) * 625 / 384));
+    RET(plat_muldiv(G(uint64_t, A(1), 8), 625, 384));
 }
 NVN(nvnDeviceSetIntermediateShaderCache) { (void)c; }
 NVN(nvnDeviceGetTextureHandle) { RET((A(1) & 0xFFFFF) | ((A(2) & 0xFFF) << 20)); }

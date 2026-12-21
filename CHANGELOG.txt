@@ -11,6 +11,39 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.70.1-beta (2026-12-20) - Faster 3D, LeiaSR displays most of all
+  1. The LeiaSR mode waited twice a frame on the CPU: for Vulkan to finish the frame before Direct3D wove it, and for
+     Direct3D to finish before Vulkan copied it to the window. The GPU had nothing queued in either wait. Now the two
+     take turns on the GPU through a Direct3D fence shared with Vulkan as a timeline semaphore (vulkan/vk_leia.c,
+     needs Windows 10 1703 and VK_KHR_external_semaphore_win32). The waits went from ~85 ms to ~8 ms a second.
+     Without the fence, the CPU waits as before, and a [leia] line in the log says why. LARECOMP_LEIA_CPU_WAIT=1 does the
+     same for comparison.
+  2. The right eye's run copied the game's vertex, index and uniform data to the GPU again. Now it takes the left eye's
+     copies of whatever the game's memory still holds unchanged (vulkan/exec.c eye_share_*): whenever the left eye's run
+     put memory back or rewrote it, its copies are dropped, and the chunks they live in stay until the right eye is done.
+     LARECOMP_STEREO_COPY_TWICE=1 copies twice, as before.
+  3. 2D and 3D: the compiler constants after each shader's code (~38 KB a program, ~110 programs a frame) were copied
+     with every submission, as much data as all the game's uniform buffers. They are now kept in GPU memory, once per
+     program (by its fingerprint of code and constants). The bound buffer is often larger than the constants (at least
+     256 bytes, against 4 to 92 bytes of constants). The copy took whatever followed in memory, and what is kept fills
+     that part with zeros. LARECOMP_VK_CODE_CONST_COPY=1 copies them as before.
+  4. Smaller: the clock conversions used a 128-bit division (__udivti3, 2% of the render thread). They now use 64-bit
+     arithmetic that gives the same results (runtime/platform.h plat_muldiv; checked against the 128-bit division on
+     100 million values). An index buffer outside the game's heap now goes through the per-submission copy table too.
+  5. AVX-512 was measured on a Ryzen 9 9950X3D (Zen 5) and not adopted. The game code built for x86-64-v4 ran within
+     noise of the x86-64-v3 build (-1% to +1.5% across 2D, side by side and LeiaSR). Its busiest functions are scalar.
+     An AVX-512 copy was no faster than the C library's memcpy, which now takes 6% of the render thread. The hashes
+     are a serial chain (hmix) or sampled memory reads (tex_hash_sample). The game code stays built for x86-64-v3, -v2 or
+     x86-64, as before.
+  6. Debug: LARECOMP_SAMPLE=<file> is a sampling profiler (Windows; docs/debug-hooks.md), and is how the hot spots above
+     were found. The game code doesn't change: updating builds nothing again.
+  Tested at Tadpole Pond, uncapped at 1280x720, RTX 5090 + Ryzen 9 9950X3D, interleaved runs against 0.70.0: LeiaSR (the
+     LARECOMP_LEIA_TEST path, which uses Direct3D and the shared images without a display) 179 -> 197 FPS (+10%; with the
+     final build, in a slower session, 170 -> 187), side by side 180 -> 195 (+8%), 2D 200 -> 206 (+3%). Screenshots of both eyes look as before at the pond and in a battle. The flicker
+     recorder over a pond walk and the Bowser's Keep halls into a battle found nothing in one eye alone, and as many
+     events (the game's own, in both eyes) with the eyes sharing copies as without (157 / 154). Six LeiaSR test runs
+     that ended mid-frame all exited. Not tested on a LeiaSR display: none was attached.
+
 0.70.0-beta (2026-12-19) - Stereoscopic 3D: side by side, over-under and LeiaSR displays
   1. Video > Display > "3D" (also in the start screen's Settings: the same tab): Off, Side by side, Over-under or LeiaSR
      display, with "3D depth", "Auto-convergence", "Convergence" (auto off), "Solid battle boxes" and "Swap eyes" under

@@ -86,7 +86,7 @@ uint64_t rt_ticks(void) {
     static double scale = -1;
     if (scale < 0) scale = getenv("LARECOMP_TICK_SCALE") ? atof(getenv("LARECOMP_TICK_SCALE")) : 1.0;
     if (scale != 1.0) ns = (uint64_t)(ns * scale);
-    return (uint64_t)((__uint128_t)ns * 192 / 10000);
+    return plat_muldiv(ns, 12, 625);  // (192 / 10000)
 }
 
 static void deadline(struct timespec *ts, int64_t timeout_ns) {

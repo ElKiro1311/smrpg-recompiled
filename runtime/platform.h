@@ -15,6 +15,13 @@
 extern "C" {
 #endif
 
+// a * mul / div with the full product, as (unsigned __int128)a * mul / div gives it (cut to 64 bits), but without the
+// 128-bit division: compilers call a library routine for that (__udivti3, about 40 ns), also with constants, and
+// these run for every clock read (plat_now_ns, the game's system tick, GPU timestamps).
+static inline uint64_t plat_muldiv(uint64_t a, uint64_t mul, uint64_t div) {
+    return a / div * mul + a % div * mul / div;  // (exact while (div - 1) * mul fits in 64 bits)
+}
+
 // ---- guest address space
 // Claim [lo, hi) for the guest at exactly that address, readable/writable (pages may be backed lazily).
 bool plat_reserve_guest(uint64_t lo, uint64_t hi);
