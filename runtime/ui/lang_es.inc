@@ -259,10 +259,17 @@
  "Memoria de vídeo: %s en texturas HD (medido ahora)."},
 {"Disk and CPU: each PNG is read and decompressed when its texture loads (measured with 43: barely anything).",
  "Disco y CPU: cada PNG se lee y se descomprime al cargar su textura (medido con 43: apenas)."},
-{"Disk: writes a PNG for each new texture (measured: up to 4 MB/s when opening a menu; the folder grows as you "
- "play). CPU: compressing them, little.",
- "Disco: escribe un PNG por cada textura nueva (medido: hasta 4 MB/s al abrir un menú; la carpeta crece mientras "
- "juegas). CPU: comprimirlos, poco."},
+{"Disk: writes a PNG for each new texture (measured: about 7 MB and 1 s of background work per 2048x2048 "
+ "texture; the folder grows as you play). CPU: one low-priority thread compressing them while it is on: the "
+ "game itself does not stop, but the PC works more. Turn it off once you have the textures you wanted.",
+ "Disco: escribe un PNG por cada textura nueva (medido: unos 7 MB y 1 s de trabajo en segundo plano por cada "
+ "textura de 2048×2048; la carpeta crece mientras juegas). CPU: un hilo de baja prioridad comprimiéndolos "
+ "mientras está activado: el juego no se para, pero el PC trabaja más. Apágalo cuando tengas las texturas que "
+ "querías."},
+{"1 core",
+ "1 núcleo"},
+{"about 6 MB/s",
+ "unos 6 MB/s"},
 {"One more step at the end (conversion to HDR10) and a 10-bit output image: little (estimated, not measured).",
  "Un paso más al final (pasar a HDR10) y una imagen de salida de 10 bits: poco (estimado, no medido)."},
 {"Closes the game and opens it again with the current settings: whatever only applies when it opens (the language) "
@@ -572,9 +579,11 @@
  "más grande (por ejemplo, ampliado x2 o x4 con una IA). La carpeta se lee al abrir el juego; cada textura cambia la "
  "próxima vez que el juego la carga."},
 {"Saves each new texture the game loads in the \"textures-dump\" folder (next to the saves), as a PNG with its hash "
- "in the name: the starting point for HD textures. Slows loading down a little while it is on.",
+ "in the name: the starting point for HD textures. The saving runs in the background, but while it is on it uses "
+ "CPU and disk: turn it off once you have the textures you wanted.",
  "Guarda cada textura nueva que carga el juego en la carpeta «textures-dump» (junto a los guardados), en PNG con "
- "su huella en el nombre: la base para hacer texturas HD. Ralentiza un poco las cargas mientras está activado."},
+ "su huella en el nombre: la base para hacer texturas HD. El guardado va en segundo plano, pero mientras está "
+ "activado usa CPU y disco: apágalo cuando tengas las texturas que querías."},
 {"HDR10 output for HDR displays. The game's image is SDR: it is converted to HDR with the brightness below and, if "
  "you like, with the highlights boosted. Now: %s.",
  "Salida HDR10 para pantallas HDR. La imagen del juego es SDR: se pasa a HDR con el brillo de abajo y, si quieres, "

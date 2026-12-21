@@ -890,10 +890,12 @@ static void impact_for(int which, Impact &im) {
             im.add("Off: nothing.");
             break;
         }
-        im.lv[PM_SSD] = PM_MID;
-        im.set(PM_SSD, "4 MB/s");
-        im.add("Disk: writes a PNG for each new texture (measured: up to 4 MB/s when opening a menu; the folder grows "
-               "as you play). CPU: compressing them, little.");
+        im.lv[PM_CPU] = PM_MID, im.lv[PM_SSD] = PM_MID;
+        im.set(PM_CPU, "1 core"), im.set(PM_SSD, "about 6 MB/s");
+        im.add("Disk: writes a PNG for each new texture (measured: about 7 MB and 1 s of background work per "
+               "2048x2048 texture; the folder grows as you play). CPU: one low-priority thread compressing them "
+               "while it is on: the game itself does not stop, but the PC works more. Turn it off once you have the "
+               "textures you wanted.");
         break;
     case IM_MODEST: {  // (SMRPG) what "Modest PC" would save, from what is measured now: the GPU's time in proportion
                        // to the pixels (as IM_RES) and the render targets, plus the shadow map, HD textures, AMD FSR and
@@ -1558,8 +1560,8 @@ static void tab_display_smrpg(void) {
                "read when the game opens; each texture changes the next time the game loads it."));
     opt_toggle("Dump textures", &g_settings.tex_dump, false, with_impact(IM_TEXDUMP,
                "Saves each new texture the game loads in the \"textures-dump\" folder (next to the saves), as a PNG "
-               "with its hash in the name: the starting point for HD textures. Slows loading down a little while it "
-               "is on."));
+               "with its hash in the name: the starting point for HD textures. The saving runs in the background, "
+               "but while it is on it uses CPU and disk: turn it off once you have the textures you wanted."));
 
     opt_section("HDR");
     {

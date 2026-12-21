@@ -181,7 +181,7 @@ chosen, before anything reads the switches.
 |---|---|---|
 | `LARECOMP_FPS_INTERVAL` | seconds | How often the fps line is logged (default 2). |
 | `LARECOMP_LOG_HITCH_MS` | ms | Log every gap between presents longer than this. |
-| `LARECOMP_SLOW_FRAME_MS` | ms | Log a `[slow]` line for frames slower than this, with what the renderer did (default 50, 0 off). |
+| `LARECOMP_SLOW_FRAME_MS` | ms | Log a `[slow]` line for frames slower than this, with what the renderer did (default 50, 0 off). During a load (not in play or within 2 s of a level change), only frames of 200 ms or more get a line, marked `(load)`; shorter ones are only counted. Each line also reports time in disk reads (with MB), image creation, texture uploads, save commits and sound / video decoder opens when it is 5 ms or more. |
 | `LARECOMP_HANG_DUMP` | seconds | Write a `[hang]` dump when the game or renderer is stuck this long (default 30, 0 off). |
 | `LARECOMP_LOG_FILES` | 1 | Log each game file read: every file a read covers (the game reads in aligned blocks, so the file before or after the one it wants can show up too). |
 | `LARECOMP_LOG_LEVELREQ` | 1 | Log each level change request (level and spawn point). |
@@ -227,6 +227,7 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_NO_SCALE` | 1 | Keep all render targets at the game's own size (no resolution scaling). |
 | `LARECOMP_NO_FRAME_CLEAR` | 1 (Vulkan: 0 / 1) | Don't clear scene render targets at their first use each frame. On Vulkan the default is no clears on integrated GPUs. |
 | `LARECOMP_TEX_FULLHASH` | 1 | Hash every texture in full each time instead of the faster partial checks. |
+| `LARECOMP_ASTC_THREADS` | threads (1..8) | Total threads (including the calling one) used to decode ASTC textures to RGBA8, split by block rows. Default: logical cores minus 2, clamped to 1..8. `1` decodes on the calling thread alone, as before threading; textures under 4096 blocks always do. |
 | `LARECOMP_NO_WIDESCREEN` | 1 | Turn the widescreen view off (16:9 framing everywhere). |
 | `LARECOMP_WINDOW_BURST` | `frame[,count[,step]]` | (SMRPG, Vulkan) Save the window image of `count` frames in a row (16; up to 32; with `step`, every `step`th) from that frame to `build/burst_NN.png`, without holding the frames up: each is copied to a buffer in the frame's own commands and they are all written out after the last. For what only shows at full speed (flicker between frames), which a shot's wait for the GPU hides. |
 | `LARECOMP_STEREO` | 0-3 | (SMRPG, Vulkan) Stereoscopic 3D whatever the setting says: 0 off, 1 side by side, 2 over-under, 3 LeiaSR display. `LARECOMP_SHOT_AT` then also saves the right eye's image (`frame_N_R.png`). |

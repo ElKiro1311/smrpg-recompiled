@@ -7524,8 +7524,7 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
             if (cp) {
                 for (uint32_t y = 0; y < hb; y++)
                     memcpy(cp + (size_t)y * wb * 4, (const uint8_t *)(uintptr_t)(src + (uint64_t)y * row), (size_t)wb * 4);
-                texpack_dump_rgba(key, cp, wb, hb, t->format);
-                free(cp);
+                texpack_dump_rgba_own(key, cp, wb, hb, t->format);
             }
         }
     } else if (b->replaced) {

@@ -166,6 +166,8 @@ const char *texpack_lookup(uint64_t key);
 bool texpack_active(void);
 uint8_t *texpack_load(const char *path, uint32_t *w, uint32_t *h);
 void texpack_dump_rgba(uint64_t key, const uint8_t *rgba, uint32_t w, uint32_t h, uint32_t fmt);
+void texpack_dump_rgba_own(uint64_t key, uint8_t *rgba, uint32_t w, uint32_t h, uint32_t fmt);  // (takes the copy over)
+void texpack_dump_quit(void);  // (at exit: drain up to 3 s, then stop the dump thread; registered with atexit)
 // vulkan/textures.c: replacing (and restoring) a texture's image
 bool vk_texpack_replace(NvnTexture *t, uint64_t key, const char *path);
 void vk_texpack_unreplace(NvnTexture *t);
