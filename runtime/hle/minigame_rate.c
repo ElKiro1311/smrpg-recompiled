@@ -25,6 +25,8 @@
 
 static volatile int mg_on;  // (what the vsync thread reads: that thread doesn't touch game memory)
 static uint64_t last_update_ns;
+static uint64_t mg_inst, mg_start_ns;  // (the minigame rt_minigame_note last saw, and when it started: game's thread)
+static const uint64_t MG_STALE_NS = 30000000000ull;  // (30 s without an update: abandoned, see below)
 
 static int enabled(void) {
     static int on = -1;
@@ -37,33 +39,42 @@ void rt_minigame_update(void) { last_update_ns = plat_now_ns(); }
 
 // (tools/game_overrides.c, once per frame on the game's thread) MiniGameController.Instance now, and its class's name
 void rt_minigame_note(uint64_t inst, const char *cls) {
-    static const uint64_t STALE = 30000000000ull;
-    static uint64_t last, start_ns;
     static int stale;
     uint64_t now = plat_now_ns();
     // Exact IL2CPP class name: WorldMapScene is only the scene, not MiniGameMap.
     int world_map = cls && strcmp(cls, "MiniGameMap") == 0;
     int hold = enabled() && !(world_map && g_settings.world_map_above_60);
-    if (inst != last) {
+    if (inst != mg_inst) {
         if (inst)
             LOG("[minigame] %s starts%s\n", cls ? cls : "?",
                 hold ? ": the vsync at 60 Hz while it lasts" : " (at the FPS limit)");
         else
             LOG("[minigame] ends\n");
-        last = inst, start_ns = now, stale = 0;
+        mg_inst = inst, mg_start_ns = now, stale = 0;
     }
     int on = inst != 0 && hold;
-    if (on) {
-        uint64_t since = last_update_ns > start_ns ? last_update_ns : start_ns;
-        if (now - since > STALE) {
-            if (!stale) LOG("[minigame] not updated for 30 s: the vsync back at the FPS limit until it is\n");
-            stale = 1, on = 0;
-        } else if (stale) {
-            LOG("[minigame] updated again: 60 Hz\n");
-            stale = 0;
+    if (inst) {
+        uint64_t since = last_update_ns > mg_start_ns ? last_update_ns : mg_start_ns;
+        int abandoned = now - since > MG_STALE_NS;
+        if (on) {
+            if (abandoned) {
+                if (!stale) LOG("[minigame] not updated for 30 s: the vsync back at the FPS limit until it is\n");
+                stale = 1, on = 0;
+            } else if (stale) {
+                LOG("[minigame] updated again: 60 Hz\n");
+                stale = 0;
+            }
         }
     }
     mg_on = on;
+}
+
+// (hle/field_jump.c) a minigame runs now, and is not abandoned: the same 30 s without an update as above, but
+// counted whether or not the minigame commands the vsync (LARECOMP_MINIGAME_60, world_map_above_60)
+bool rt_minigame_running(void) {
+    if (!mg_inst) return false;
+    uint64_t since = last_update_ns > mg_start_ns ? last_update_ns : mg_start_ns;
+    return plat_now_ns() - since <= MG_STALE_NS;
 }
 
 // (hle/vi.c, the vsync's period) 60 Hz while a minigame runs, if the FPS limit is higher
