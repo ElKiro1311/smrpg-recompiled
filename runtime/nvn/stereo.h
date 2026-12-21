@@ -22,6 +22,7 @@
 // camera cut the picture goes flat for the few frames it takes to know the new shot's depth, then comes back in.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // ---- the frame (the render thread)
