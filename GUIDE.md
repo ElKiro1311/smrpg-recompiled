@@ -143,8 +143,9 @@ Video > Display > **3D** draws the game twice, from two cameras a little apart, 
 - **LeiaSR display**: for glasses-free 3D displays that come with the LeiaSR software (Acer SpatialLabs, Samsung
   Odyssey 3D). It needs that software installed (LeiaSR, Acer SpatialLabs or Samsung Odyssey 3D Hub: its own files are
   used, none come with this program), the game in full screen on that display at its own resolution, and HDR off.
-  Without it, or without such a display, the picture is side by side and the option's description says why. Tested on
-  a Samsung Odyssey 3D; if the scene looks inside out, turn on "Swap eyes".
+  If it was not the mode already when the program started, restart the game after choosing it. Without that software
+  or such a display, the picture is side by side and the option's description says why. Its contributor tested it on a
+  Samsung Odyssey 3D; we have not tested it on such a display. If the scene looks inside out, turn on "Swap eyes".
 
 **3D depth** is how deep the picture is. **Auto-convergence** (on by default) keeps the nearest part of the scene at the
 screen and the rest behind it, also when the camera moves or a cutscene changes shot, and spreads the cameras to fit small

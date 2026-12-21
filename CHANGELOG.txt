@@ -11,6 +11,47 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.70.0-beta (2026-12-21) - Stereoscopic 3D, "Jump with the talk button" and shorter stops while loading (pull
+requests #30 to #33 by victoria4dx, issue #29)
+  1. Stereoscopic 3D (pull request #32): Video > Display > "3D" draws the game twice, from two cameras a little apart,
+     one for each eye. "Side by side" and "Over-under" put both pictures in one frame, each squeezed to half, for a 3D
+     television or projector. "LeiaSR display" is for glasses-free 3D displays with the LeiaSR software (Acer
+     SpatialLabs, Samsung Odyssey 3D). With 3D on there are also "3D depth", "Auto-convergence", "Convergence" (with the
+     automatic one off), "Solid battle boxes" and "Swap eyes". 3D is off by default, and with it off the game looks as
+     before.
+  2. In 3D everything is drawn twice, so it takes about twice the GPU time. Frame generation (AMD, NVIDIA DLSS,
+     Lossless Scaling) turns itself off, and SMAA is used in place of AMD FSR and NVIDIA DLSS. The game's interface and
+     the menu are at the screen's depth, and movies are flat pictures. The world map is drawn right for both eyes, but
+     with hardly any depth. If there is not enough video memory (or RAM) for the second eye, 3D turns itself off and the
+     game goes on in 2D instead of closing; it stays off until you change the "3D" option or restart the game.
+  3. "LeiaSR display" is Windows only. It needs the display's software installed, the game in full screen on that
+     display at its own resolution, and HDR off; if it was not the mode already when the program started, restart the
+     game after choosing it. Without the software or the display, or with HDR on, the picture is side by side and the
+     option's description says why. We have not tested it on such a display.
+  4. On Linux, 3D compiles and starts in all three modes, but we have only run it up to the opening movie: our test
+     server has no graphics card, and the field can't be seen on it with any version.
+  5. Faster 3D (pull request #33): the right eye reuses the left eye's copies of the vertex, index and uniform data that
+     did not change in between, and both use one copy of each shader's constants, now kept in video memory once per
+     program instead of copied at every submission (without 3D too).
+  6. "Jump with the talk button" (pull request #30), in Controls, off by default: on the field, the talk button also
+     jumps when it has nothing else to do. The jump button still jumps. The talk button does not jump with someone or
+     something in reach, with a button prompt on screen, on a pipe you can go into, or in a minigame (in the mine cart
+     it is the brake). Menus, messages and battles are not affected.
+  7. For those who build the program: it also compiles with MSYS2 CLANG64, and play.cmd picks the matching DLLs (pull
+     request #31; according to its contributor, not tested by us). Releases are still built with UCRT64.
+  8. Issue #29, stops while loading: large ASTC textures are now converted by several threads at once. Measured on our
+     test PC, the stop as the opening movie starts went from 1.94 to 0.76 seconds, and the 0.22 second one right after
+     it is gone. The stops while the game starts up are the same as before: this does not end all of them.
+  9. With "Dump textures" on (Video), saving them no longer stops the game (it could, for seconds): a low-priority
+     thread writes the PNG files. On quitting, the game waits up to 3 seconds for it; a texture not saved by then is
+     saved the next time it shows up.
+ 10. The log's [slow] lines now also cover stops while loading (200 ms or more, marked "(load)"), and say how much of a
+     stop went into reading the disk, making images, uploading textures, writing the save or opening a sound or video
+     decoder.
+ 11. Updating takes longer on the first start, once, on Windows and on Linux: the game code is built again from the copy
+     already installed (the talk-button option hooks one of the game's functions), and the shader cache is made again
+     (the 3D changes the shader translator).
+
 0.69.2-beta (2026-12-21) - The light stripe that split each character's shadow in two in the field, on AMD GPUs
 (issue #29)
   1. Issue #29: a light vertical stripe ran through the middle of each character's shadow in the field, on AMD

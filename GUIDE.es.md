@@ -72,7 +72,8 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
   abajo, Guardar, Deshacer, Restablecer y Reiniciar (con mando: Abajo desde la última fila).
 - Teclas y botones: Menú > **Controles** dice qué hace cada uno (con el teclado: W A S D moverse, K hablar / aceptar,
   J saltar / cancelar, L objetos, I especiales, Intro menú del juego); «Configurar controles» los cambia.
-  «Saltar con el botón de hablar» hace que ese botón también salte cuando no hay nadie con quien hablar ni nada que usar.
+  «Saltar con el botón de hablar» hace que ese botón también salte cuando no hay nadie con quien hablar ni nada que usar,
+  pero no en un minijuego, donde el botón de hablar es del minijuego.
 
 ## Si algo se ve mal
 
@@ -142,9 +143,10 @@ Vídeo > Pantalla > **3D** dibuja el juego dos veces, desde dos cámaras un poco
   televisor o proyector 3D puesto en ese modo.
 - **Pantalla LeiaSR**: para pantallas 3D sin gafas con el software LeiaSR (Acer SpatialLabs, Samsung Odyssey 3D).
   Necesita ese software instalado (LeiaSR, Acer SpatialLabs o Samsung Odyssey 3D Hub: se usan sus propios archivos, este
-  programa no trae ninguno), el juego a pantalla completa en esa pantalla y a su resolución, y el HDR apagado. Sin él, o
-  sin una pantalla así, la imagen sale lado a lado y la descripción de la opción dice por qué. Probado en una Samsung
-  Odyssey 3D; si la escena se ve al revés, activa «Intercambiar ojos».
+  programa no trae ninguno), el juego a pantalla completa en esa pantalla y a su resolución, y el HDR apagado. Si no era
+  ya el modo elegido al arrancar el programa, reinicia el juego después de elegirlo. Sin ese software o sin una pantalla
+  así, la imagen sale lado a lado y la descripción de la opción dice por qué. Quien lo aportó lo probó en una Samsung
+  Odyssey 3D; nosotros no lo hemos probado en una pantalla así. Si la escena se ve al revés, activa «Intercambiar ojos».
 
 **Profundidad 3D** es cuánta profundidad tiene la imagen. **Convergencia automática** (activada por defecto) deja lo más
 cercano de la escena en la pantalla y el resto detrás, también cuando la cámara se mueve o una escena cambia de plano, y

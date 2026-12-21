@@ -263,8 +263,9 @@ test it and what is known about the game.
   at fs c3, by columns). Auto-convergence from a depth grid (`exec.c` stereo_depth_grab). The present: `vulkan/device.c`
   stereo_present; LeiaSR: `vulkan/vk_leia.c`. Camera distances, for scale: the field 40-50 units from its room, the
   castle cutscene 110-280, movies on a plane 1000 away. Testing: `LARECOMP_STEREO=1 LARECOMP_SHOT_AT=...` gives
-  `frame_N.png` and `frame_N_R.png` to compare; `LARECOMP_STEREO_LOG=1`. LeiaSR tested on a Samsung Odyssey 3D from
-  window captures (not hidden: the weaver gives a plain picture then); the eyes' order was not checked by eye.
+  `frame_N.png` and `frame_N_R.png` to compare; `LARECOMP_STEREO_LOG=1`. LeiaSR tested by its contributor on a Samsung
+  Odyssey 3D from window captures (not hidden: the weaver gives a plain picture then), not by us; the eyes' order was
+  not checked by eye. On Linux, 3D has only been run up to the opening movie (the test server has no graphics card).
 - IL2CPP names (classes, methods and their addresses in main): Il2CppDumper 6.7.46 on `extracted/exefs/main` and
   `romfs/Data/Managed/Metadata/global-metadata.dat` (with `DOTNET_ROLL_FORWARD=Major` on .NET 8).
 - Pending:
