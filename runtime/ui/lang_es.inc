@@ -160,8 +160,14 @@
  "Como en el mando"},
 {"Confirm in menus",
  "Aceptar en los menús"},
-{"Which button confirms in " APP_NAME "'s own menus (not in the game's).",
- "Qué botón acepta en los menús de " APP_NAME " (no en los del juego)."},
+{"Which button confirms in " APP_NAME "'s own menus (F1 or Esc). The game's menus have the option below.",
+ "Qué botón acepta en los menús de " APP_NAME " (F1 o Esc). Los menús del juego tienen la opción de debajo."},
+{"Confirm in the game's menus",
+ "Aceptar en los menús del juego"},
+{"In the pause menu, shops, saving and loading, and when answering a question, the bottom button confirms and the "
+ "right one goes back. Nothing changes on the field or in battle.",
+ "En la pausa, las tiendas, guardar y cargar, y al responder a una pregunta, el botón de abajo acepta y el de la "
+ "derecha vuelve. En el campo y en el combate no cambia nada."},
 {"No noticeable effect on any component.",
  "Sin efecto apreciable en ningún componente."},
 {"Measured: no noticeable change on any component.",

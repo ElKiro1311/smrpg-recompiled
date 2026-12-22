@@ -192,6 +192,13 @@ static void recompute_keyboard(void) {
     key_ry = (held_key(g_bind_key[BIND_RS_UP]) - held_key(g_bind_key[BIND_RS_DOWN])) * 32767;
 }
 
+// (SMRPG, issue #28) "Confirm in the game's menus" (menu_confirm.c): the game thread also gets the pad with its bottom
+// and right buttons kept apart, what the bindings give each, and whether the pad is one it applies to
+static _Atomic uint64_t pad_apart;    // pad_buttons, with those two as MENU_CONFIRM_BOTTOM / _RIGHT
+static _Atomic uint64_t face_bind[2];  // the game buttons bound to the bottom [0] and the right [1] button
+static _Atomic int confirm_family;    // input_menu_family of the game's pad
+static bool game_confirm_on(void) { return g_settings.game_menu_confirm == MENU_CONFIRM_CONTROLLER; }
+
 // Controller buttons (and the triggers as buttons) -> Switch buttons through g_bind_pad; the sticks stay the sticks.
 static void recompute_pad(void) {
     uint32_t host = test_pad;
@@ -201,10 +208,18 @@ static void recompute_pad(void) {
         if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000) host |= 1u << PADB_LTRIGGER;
         if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000) host |= 1u << PADB_RTRIGGER;
     }
-    uint64_t b = 0;
-    for (int i = 0; i < BIND_PAD_COUNT; i++)
+    uint64_t b = 0, bottom = 0, right = 0;
+    for (int i = 0; i < BIND_PAD_COUNT; i++) {
+        if (g_bind_pad[i] == SDL_GAMEPAD_BUTTON_SOUTH) bottom |= 1ull << i;
+        if (g_bind_pad[i] == SDL_GAMEPAD_BUTTON_EAST) right |= 1ull << i;
         if (g_bind_pad[i] >= 0 && g_bind_pad[i] < PADB_HOST_COUNT && (host >> g_bind_pad[i] & 1)) b |= 1ull << i;
+    }
     pad_buttons = b;
+    if (game_confirm_on()) confirm_family = input_menu_family(pad ? SDL_GetGamepadID(pad) : 0);
+    face_bind[0] = bottom, face_bind[1] = right;
+    pad_apart = (b & ~(bottom | right)) |  // (a game button has one host button: these come from no other)
+                (host >> SDL_GAMEPAD_BUTTON_SOUTH & 1 ? MENU_CONFIRM_BOTTOM : 0) |
+                (host >> SDL_GAMEPAD_BUTTON_EAST & 1 ? MENU_CONFIRM_RIGHT : 0);
     if (!pad || host_test) { pad_lx = test_lx, pad_ly = test_ly, pad_rx = pad_ry = 0; return; }
     pad_lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
     pad_ly = -SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
@@ -223,6 +238,15 @@ static uint64_t pad_bits(int host) {   // the game buttons bound to host button 
     for (int i = 0; i < BIND_PAD_COUNT; i++)
         if (g_bind_pad[i] == host) b |= 1ull << i;
     return b;
+}
+// (issue #28) A press of host button `host`, as note_press keeps it: with "Confirm in the game's menus" on the
+// controller's, the bottom and right buttons by place, for the game's poll to say what they mean
+static uint64_t press_bits(int host) {
+    if (game_confirm_on()) {
+        if (host == SDL_GAMEPAD_BUTTON_SOUTH) return MENU_CONFIRM_BOTTOM;
+        if (host == SDL_GAMEPAD_BUTTON_EAST) return MENU_CONFIRM_RIGHT;
+    }
+    return pad_bits(host);
 }
 static void note_press(uint64_t down, uint64_t up) {
     if (down) press_unseen |= down;
@@ -472,7 +496,7 @@ void input_handle_event(const SDL_Event *e) {
         if (e->gbutton.down && e->gbutton.which != TEST_DEVICE && !host_test) use_pad(e->gbutton.which, " (switched)");
         if (pad && e->gbutton.which != TEST_DEVICE && e->gbutton.which != SDL_GetGamepadID(pad)) break;  // (another pad)
         if (!host_test || e->gbutton.which == TEST_DEVICE) {  // (the press as the event has it, before reading the pad)
-            uint64_t b = pad_bits(e->gbutton.button);
+            uint64_t b = press_bits(e->gbutton.button);
             note_press(e->gbutton.down ? b : 0, e->gbutton.down ? 0 : b);
         }
         recompute_pad();
@@ -673,8 +697,13 @@ static void host_test_frame(uint64_t frame) {
 }
 
 static uint64_t g_pad_obj;
+static MenuConfirm menu_confirm;  // (issue #28: the bottom / right buttons held and what they mean, game thread)
 volatile int g_inject_plus;  // frames to hold Plus for the game (movie.c: A/B skip the opening on rando seeds)
-RT_ON_RESET(input_reboot_reset) { g_pad_obj = 0; g_inject_plus = 0; }  // (reboot: the controller object was guest memory)
+RT_ON_RESET(input_reboot_reset) {  // (reboot: the controller object was guest memory)
+    g_pad_obj = 0;
+    g_inject_plus = 0;
+    memset(&menu_confirm, 0, sizeof menu_confirm);
+}
 void input_frame(uint64_t frame) {
     atomic_store(&rumble_frame_ms, SDL_GetTicks());
     if (g_pad_obj && getenv("LARECOMP_DUMP_PAD") && frame % 600 == 0) {
@@ -799,18 +828,23 @@ static void fill_state(Cpu *c) {
         LOG("[input] watching controller object %llx\n", c->x[1] - 8);
     }
     bool menu = menu_input_captured();  // the overlay menu / name entry has the controls (typing there isn't for the game)
-    uint64_t held = key_buttons | pad_buttons;
-    atomic_fetch_and(&press_unseen, ~held);  // (the game sees these now)
+    uint64_t held = key_buttons | (game_confirm_on() ? pad_apart : pad_buttons);
+    uint64_t fresh = atomic_fetch_and(&press_unseen, ~held) & held;  // (the game sees these now: the first time)
     static uint64_t tap, tap_frame;  // (pressed and released since the last poll: held for the rest of this frame)
     {
         extern uint64_t renderer_present_count(void);
         uint64_t t = atomic_exchange(&tap_buttons, 0), f = renderer_present_count();
         if (t) {
             tap |= t, tap_frame = f;
+            fresh |= t;
             if (getenv("LARECOMP_INPUT")) LOG("[input] short press %#llx\n", (unsigned long long)t);
         } else if (f > tap_frame) tap = 0;
     }
-    uint64_t b = menu ? script_buttons : held | tap | script_buttons;
+    // (issue #28) the pad's bottom / right buttons become the game's, by where the game is when it first reads them
+    uint64_t b = rt_menu_confirm_buttons(
+        &menu_confirm, menu ? 0 : held | tap, fresh, face_bind[0], face_bind[1],
+        rt_menu_confirm_here(g_settings.game_menu_confirm, confirm_family, rt_game_menu_current()));
+    b |= script_buttons;
     {   // injected Plus: held for ~10 presented frames (the game polls several times per frame)
         extern uint64_t renderer_present_count(void);
         static uint64_t until;

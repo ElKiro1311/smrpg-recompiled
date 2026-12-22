@@ -53,5 +53,15 @@ void rt_game_menu_poll(void);
 int rt_game_menu_current(void);
 const char *rt_game_menu_name(int menu);
 
+// (SMRPG, issue #28) "Confirm in the game's menus" (runtime/hle/menu_confirm.c): the controller's bottom and right
+// buttons travel as these two bits until the game reads them, which is when it is decided what they mean.
+#define MENU_CONFIRM_BOTTOM (1ull << 32)
+#define MENU_CONFIRM_RIGHT (1ull << 33)
+// Kept between reads: held, the two that were down at the last one; menu, those of them that mean the menus' A / B.
+typedef struct { uint64_t held, menu; } MenuConfirm;
+bool rt_menu_confirm_here(int option, int family, int menu);
+uint64_t rt_menu_confirm_buttons(MenuConfirm *m, uint64_t down, uint64_t fresh, uint64_t bottom, uint64_t right,
+                                 bool here);
+
 #define RES_OK 0u
 #define MAKE_RESULT(module, desc) ((uint32_t)(module) | ((uint32_t)(desc) << 9))

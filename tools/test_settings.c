@@ -1,6 +1,7 @@
 // Exercise the actual parser/resolver/save path with isolated configuration files.
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "settings.h"
 
@@ -62,6 +63,15 @@ int main(int argc, char **argv) {
         return 0;
     }
     assert(argc == 3);
+    // "Confirm in the game's menus": as in the game without its line. The cases with an empty seed add the line
+    // themselves (settings_load reads the file once per process).
+    bool own_line = !argv[2][0];
+    if (own_line) {
+        FILE *ini = fopen(getenv("LARECOMP_SETTINGS"), "ab");
+        assert(ini);
+        fputs("game_menu_confirm = controller\n", ini);
+        fclose(ini);
+    }
     settings_load();
     assert(!g_settings.upscaler_auto);
     assert(!strcmp(settings_language(), argv[1]));
@@ -70,6 +80,12 @@ int main(int argc, char **argv) {
     assert(g_settings.upscaler == UPSCALE_BILINEAR);
     assert(g_settings.prompts == PROMPTS_XBOX);
     assert(g_settings.volume == 1.25f);
+    assert(g_settings.game_menu_confirm == (own_line ? MENU_CONFIRM_CONTROLLER : MENU_CONFIRM_GAME));
     settings_save();
+    char saved[16384] = {0};
+    FILE *f = fopen(getenv("LARECOMP_SETTINGS"), "r");
+    assert(f && fread(saved, 1, sizeof saved - 1, f) > 0);
+    fclose(f);
+    assert(strstr(saved, own_line ? "\ngame_menu_confirm = controller\n" : "\ngame_menu_confirm = game\n"));
     return 0;
 }

@@ -379,7 +379,11 @@ extern "C" void controls_tab_draw(float scale) {
         {
             static const char *const names[] = {"As in the game", "As on the controller"};
             opt_choice("Confirm in menus", &g_settings.menu_confirm, names, 2, MENU_CONFIRM_CONTROLLER,
-                       "Which button confirms in " APP_NAME "'s own menus (not in the game's).");
+                       "Which button confirms in " APP_NAME "'s own menus (F1 or Esc). The game's menus have the option "
+                       "below.");
+            opt_choice("Confirm in the game's menus", &g_settings.game_menu_confirm, names, 2, MENU_CONFIRM_GAME,
+                       "In the pause menu, shops, saving and loading, and when answering a question, the bottom button "
+                       "confirms and the right one goes back. Nothing changes on the field or in battle.");
         }
         opt_end();
         return;

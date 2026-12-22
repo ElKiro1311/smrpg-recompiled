@@ -33,7 +33,8 @@ enum { AA_OFF = 0, AA_SMAA = 1, AA_FSR = 2, AA_DLSS = 3 };
 // (SMRPG) stereoscopic 3D (runtime/nvn/stereo.h): how the two eye images reach the display
 enum { STEREO_OFF = 0, STEREO_SBS = 1, STEREO_TAB = 2, STEREO_LEIA = 3 };
 enum { PROMPTS_AUTO = 0, PROMPTS_NINTENDO = 1, PROMPTS_XBOX = 2, PROMPTS_PLAYSTATION = 3 };
-// Which face button confirms in our own menus (runtime/ui/pad_nav.mm); the game's input is never affected
+// Which face button confirms: in our own menus (menu_confirm, runtime/ui/pad_nav.mm: it never affects the game's
+// input) and in the game's (game_menu_confirm, runtime/hle/menu_confirm.c)
 enum { MENU_CONFIRM_GAME = 0, MENU_CONFIRM_CONTROLLER = 1 };
 enum { TIMER_POS_LEFT = 0, TIMER_POS_RIGHT = 1 };  // the run timer's corner (bottom left / right)
 enum { CHAOS_LETTERS_OFF = 0, CHAOS_LETTERS_EXPLORED = 1, CHAOS_LETTERS_MAP = 2 /* explored, all with the Map */ };
@@ -117,6 +118,7 @@ typedef struct {
     int language;        // LANG_AUTO or an index into g_language_codes: the game's text language
     int prompts;         // PROMPTS_*: button glyphs (auto = follow the controller SDL reports): runtime/nvn/texpatch.c
     int menu_confirm;    // MENU_CONFIRM_*: game layout (right confirms, bottom goes back) or the controller's convention
+    int game_menu_confirm;  // (SMRPG) MENU_CONFIRM_*, in the game's menus: as the bindings say (default), or bottom = A
     bool inv_keys;       // randomizer: show every dungeon's keys on the pause menu's Items page
     bool tracker;        // randomizer: check tracker on the pause menu's Map page
     int tracker_filters; // its filter bar (runtime/ui/tracker_overlay.mm bits), -1 = the defaults; no menu row

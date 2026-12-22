@@ -73,7 +73,9 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
 - Teclas y botones: Menú > **Controles** dice qué hace cada uno (con el teclado: W A S D moverse, K hablar / aceptar,
   J saltar / cancelar, L objetos, I especiales, Intro menú del juego); «Configurar controles» los cambia.
   «Saltar con el botón de hablar» hace que ese botón también salte cuando no hay nadie con quien hablar ni nada que usar,
-  pero no en un minijuego, donde el botón de hablar es del minijuego.
+  pero no en un minijuego, donde el botón de hablar es del minijuego. «Aceptar en los menús del juego», en «Como en el
+  mando», hace que en los menús del juego el botón de abajo acepte y el de la derecha vuelva, sin cambiar nada en el
+  campo ni en el combate.
 
 ## Si algo se ve mal
 
