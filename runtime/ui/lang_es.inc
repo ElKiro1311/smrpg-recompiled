@@ -164,10 +164,10 @@
  "Qué botón acepta en los menús de " APP_NAME " (F1 o Esc). Los menús del juego tienen la opción de debajo."},
 {"Confirm in the game's menus",
  "Aceptar en los menús del juego"},
-{"In the pause menu, shops, saving and loading, and when answering a question, the bottom button confirms and the "
- "right one goes back. Nothing changes on the field or in battle.",
- "En la pausa, las tiendas, guardar y cargar, y al responder a una pregunta, el botón de abajo acepta y el de la "
- "derecha vuelve. En el campo y en el combate no cambia nada."},
+{"In the pause menu, shops, saving and loading, on the world map and when answering a question, the bottom button "
+ "confirms and the right one goes back. Nothing changes on the field or in battle.",
+ "En la pausa, las tiendas, guardar y cargar, el mapa del mundo y al responder a una pregunta, el botón de abajo "
+ "acepta y el de la derecha vuelve. En el campo y en el combate no cambia nada."},
 {"No noticeable effect on any component.",
  "Sin efecto apreciable en ningún componente."},
 {"Measured: no noticeable change on any component.",
@@ -1233,10 +1233,10 @@
 {"Difficulty",
  "Dificultad"},
 {"Enemy HP",
- "PS de los enemigos"},
+ "PV de los enemigos"},
 {"How much HP enemies have; 100% is the game's own. A few bosses with scripted phases never go below it. "
  "Applies from the next battle.",
- "Cuántos PS tienen los enemigos; 100% es como en el juego. Unos pocos jefes con fases guionizadas nunca bajan de "
+ "Cuántos PV tienen los enemigos; 100% es como en el juego. Unos pocos jefes con fases guionizadas nunca bajan de "
  "ahí. Se aplica desde el siguiente combate."},
 {"Enemy attack",
  "Ataque de los enemigos"},
@@ -1322,10 +1322,10 @@
  "Panel de lectura de pensamientos"},
 {"In battle, shows the HP, weaknesses and resistances of the enemies you have Thought Peeked (the game remembers them "
  "per enemy type).",
- "En combate, muestra los PS, las debilidades y las resistencias de los enemigos cuyos pensamientos ya has leído (el "
+ "En combate, muestra los PV, las debilidades y las resistencias de los enemigos cuyos pensamientos ya has leído (el "
  "juego los recuerda por tipo de enemigo)."},
 {"HP %d/%d",
- "PS %d/%d"},
+ "PV %d/%d"},
 {"Enemy %d",
  "Enemigo %d"},
 {"Weak:",

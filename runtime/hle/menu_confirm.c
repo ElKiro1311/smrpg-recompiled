@@ -18,8 +18,8 @@ bool rt_menu_confirm_here(int option, int family, int menu) {
     if (option != MENU_CONFIRM_CONTROLLER || family == 0) return false;
     switch (menu) {
     case GAME_MENU_PAUSE: case GAME_MENU_SHOP: case GAME_MENU_SAVE: case GAME_MENU_LOAD:
-    case GAME_MENU_DIALOG: case GAME_MENU_TITLE: return true;
-    default: return false;  // the field, a battle, a dialog without a choice, the world map
+    case GAME_MENU_DIALOG: case GAME_MENU_TITLE: case GAME_MENU_WORLD_MAP: return true;
+    default: return false;  // the field, a battle, a dialog without a choice
     }
 }
 

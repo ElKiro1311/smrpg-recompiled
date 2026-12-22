@@ -1,7 +1,8 @@
 #!/bin/sh
 # Test of "Confirm in the game's menus" (tools/test_menu_confirm.c): the real runtime/hle/input.c and
 # runtime/hle/menu_confirm.c with an SDL virtual gamepad, and the settings, the bindings, the presented frame and the
-# game's menu faked around them. No game files; no window; physical controllers are left alone.
+# game's menu faked around them; then the real runtime/hle/game_menu.c over faked game memory (under other names, next
+# to the fake). No game files; no window; physical controllers are left alone.
 # usage: tools/test_menu_confirm.sh      (Windows / MSYS2 ucrt64; ends in 0 if every check passes)
 set -e
 cd "$(dirname "$0")/.."
@@ -15,7 +16,10 @@ if command -v cygpath >/dev/null 2>&1; then WINTMP=$(cygpath -w "$PWD/$OUT/tmp" 
 TMPDIR="$PWD/$OUT/tmp" TMP="$WINTMP" TEMP="$WINTMP" export TMPDIR TMP TEMP
 CC=${CC:-clang}
 # (-O2: input.c's functions the test never calls, and what only they use, are dropped)
-$CC -O2 -w -Iruntime -Iruntime/nvn -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -DWIN32_LEAN_AND_MEAN \
-    -DNOMINMAX tools/test_menu_confirm.c runtime/hle/menu_confirm.c -o "$OUT/test_menu_confirm" -lSDL3
+FLAGS="-O2 -w -Iruntime -Iruntime/nvn -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -DWIN32_LEAN_AND_MEAN \
+    -DNOMINMAX"
+$CC $FLAGS -Drt_game_menu_poll=real_menu_poll -Drt_game_menu_current=real_menu_current \
+    -Drt_game_menu_name=real_menu_name -c runtime/hle/game_menu.c -o "$OUT/game_menu.o"
+$CC $FLAGS tools/test_menu_confirm.c runtime/hle/menu_confirm.c "$OUT/game_menu.o" -o "$OUT/test_menu_confirm" -lSDL3
 unset LARECOMP_PAD_TYPE LARECOMP_INPUT
 "$OUT/test_menu_confirm"

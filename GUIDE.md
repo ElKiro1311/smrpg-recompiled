@@ -73,7 +73,8 @@ Testing the builder on its own: `tools/installer/test_builder.c`. Tests without 
   cancel, L items, I specials, Enter game menu); "Configure controls" changes them. "Jump with the talk button"
   makes the talk button also jump when there is nothing to talk to or use - but not in a minigame, where the talk
   button belongs to the minigame. "Confirm in the game's menus", on "As on the controller", makes the bottom button
-  confirm and the right one go back in the game's menus, with nothing changed on the field or in battle.
+  confirm and the right one go back in the game's menus and on the world map, with nothing changed on the field or in
+  battle.
 
 ## If something looks wrong
 

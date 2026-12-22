@@ -27,6 +27,10 @@
 //    the first two clears could never fire). Confirming a load also passes QUIT -> NONE with
 //    InTitle still 1, but InTitle goes 0 a few dozen frames later (measured 57, build/pruebas29/n1d),
 //    inside the 120-frame wait, so the latch never reopens "title" during the load.
+//  - the world map that is walked on is not a page of Menu but a minigame: MiniGameController.Instance
+//    (statics + 0) is a MiniGameMap (hle/minigame_rate.c) -> worldmap. After all of the above, so a menu or a choice
+//    over the map is still itself. Only while the minigame is being updated (rt_minigame_running): an Instance the
+//    game never cleared must not turn the field's bottom button into A.
 // Every pointer is checked against the guest range and Unity objects against m_CachedPtr (+0x10):
 // the menu objects may not exist yet, or be already destroyed, and this must never crash.
 #include <stdbool.h>
@@ -50,8 +54,10 @@ extern const GameVersion *game_version(void);
 #define BATTLE_V101  0x7003a57e48ull  // Battle.BattleManager: statics + 8 = _is_in_battle (3647 exact refs)
 #define MW_MI_V100   0x7003a595d0ull
 #define MW_MI_V101   0x7003a595d0ull  // MethodInfo slot: SingletonMonoBehaviour<MessageWindow>.get_Instance (99 refs)
+#define MINI_V100    0x7003a648a8ull
+#define MINI_V101    0x7003a648a8ull  // MiniGameController: statics + 0 = Instance (game_addresses/smrpg_v1_0_1.h)
 
-enum { K_MENU, K_TITLE, K_BATTLE, K_MW_MI, K_COUNT };
+enum { K_MENU, K_TITLE, K_BATTLE, K_MW_MI, K_MINI, K_COUNT };
 
 static uint64_t slots[K_COUNT];
 static int slots_set;
@@ -91,6 +97,7 @@ static void set_slots(void) {
     slots[K_TITLE] = v101 ? TITLE_V101 : TITLE_V100;
     slots[K_BATTLE] = v101 ? BATTLE_V101 : BATTLE_V100;
     slots[K_MW_MI] = v101 ? MW_MI_V101 : MW_MI_V100;
+    slots[K_MINI] = v101 ? MINI_V101 : MINI_V100;
     slots_set = 1;
 }
 
@@ -121,6 +128,17 @@ static uint64_t mw_instance(void) {
     uint64_t t = LD64(rg + 0x10);
     uint64_t st = gp(t) ? LD64(t + 0xb8) : 0;
     return gp(st) ? LD64(st + 0x0) : 0;
+}
+
+// The running minigame is the world map (exact class name: WorldMapScene is only the scene).
+static bool on_world_map(void) {
+    extern bool rt_minigame_running(void);  // (hle/minigame_rate.c: a minigame running, not abandoned)
+    if (!rt_minigame_running()) return false;
+    uint64_t st = statics_of(klass_of(K_MINI));
+    uint64_t inst = gp(st) ? LD64(st + 0x0) : 0;
+    uint64_t klass = gp(inst) ? LD64(inst) : 0;
+    uint64_t name = gp(klass) ? LD64(klass + 0x10) : 0;  // Il2CppClass.name (a C string: not aligned)
+    return name >= GUEST_LO && name < GUEST_HI - 0x200 && !strcmp((const char *)(uintptr_t)name, "MiniGameMap");
 }
 
 static int log_on(void) {
@@ -167,6 +185,7 @@ static int read_enum(void) {
     uint64_t panel = alive(mw) ? LD64(mw + 0x18) : 0;  // MessageWindow.messagePanel
     if (alive(panel) && LD8(panel + 0x179) == 1) return GAME_MENU_DIALOG;  // MessagePanel._selecting
     if (title0 == 1 && !leaving) return GAME_MENU_TITLE;
+    if (on_world_map()) return GAME_MENU_WORLD_MAP;
     return GAME_MENU_NONE;
 }
 

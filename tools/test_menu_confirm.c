@@ -1,7 +1,8 @@
 // Test of "Confirm in the game's menus" (runtime/hle/menu_confirm.c) without the game: the real input.c and the real
 // menu_confirm.c, an SDL virtual gamepad with real SDL events (never a physical one), and around them the settings, the
 // bindings, the presented frame and which menu the game is in. Each read is the game's (fill_state), so held buttons,
-// short presses and the thread hand-over go the way they do in play.
+// short presses and the thread hand-over go the way they do in play. Then the real game_menu.c over faked game memory:
+// how it tells the world map (the cases above fake its answer).
 //
 // usage: tools/test_menu_confirm.sh builds and runs it.
 #include <SDL3/SDL.h>
@@ -12,6 +13,7 @@ static int input_pad_family(void);
 static void input_handle_event(const SDL_Event *e);
 static void input_frame(uint64_t frame);
 static uint64_t input_buttons_now(void);
+#include "../runtime/game_addresses.h"
 #include "../runtime/hle.h"
 #include "../runtime/ipc.h"
 #undef HLE_FUNC
@@ -20,6 +22,11 @@ static uint64_t input_buttons_now(void);
 #define RT_ON_RESET(fn) static void fn(void)
 #include "../runtime/hle/input.c"
 #include <stdio.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
 
 // ---- what input.c needs from the rest of the runtime
 Settings g_settings;
@@ -123,7 +130,7 @@ static void xbox_on(void) { option(1, PROMPTS_AUTO), defaults(), game_menu = GAM
 static void rest(const char *what) { check(next_frame(), 0, what); }
 
 static const char *const names[] = {"none", "pause", "shop", "save", "load", "dialog", "title", "worldmap"};
-static bool in_menu(int m) { return m >= GAME_MENU_PAUSE && m <= GAME_MENU_TITLE; }
+static bool in_menu(int m) { return m >= GAME_MENU_PAUSE && m <= GAME_MENU_WORLD_MAP; }
 
 // Option off, a Nintendo pad, or no menu: exactly what the bindings say, held and as a short press
 static void as_before(const char *who, int on, int prompts, bool menus_too) {
@@ -257,6 +264,47 @@ static void menu_cases(void) {
     check(next_frame(), B, "up and down again before the next read: the shop's");
     release(EAST);
     rest("up");
+}
+
+// the world map counts as a menu; going into a place and coming out of one with a button down
+static void world_map_cases(void) {
+    xbox_on();
+    game_menu = GAME_MENU_WORLD_MAP;
+    press(SOUTH);
+    check(next_frame(), A, "bottom on the world map: into the place");
+    game_menu = GAME_MENU_NONE;
+    check(next_frame(), A, "... the field appears: still A, no jump");
+    check(next_frame(), A, "... and still");
+    release(SOUTH);
+    rest("... up");
+    press(SOUTH);
+    check(next_frame(), B, "pressed again on the field: B");
+    game_menu = GAME_MENU_WORLD_MAP;
+    check(next_frame(), B, "... out to the world map with it down: still B, nothing entered");
+    check(next_frame(), B, "... and still");
+    release(SOUTH);
+    rest("... up");
+    press(SOUTH);
+    check(next_frame(), A, "pressed again on the world map: A");
+    release(SOUTH);
+    rest("... up");
+
+    press(EAST);
+    check(next_frame(), B, "right on the world map: the game's B");
+    game_menu = GAME_MENU_NONE;
+    check(next_frame(), B, "... the field appears: still B, no talking");
+    release(EAST);
+    rest("... up");
+    press(EAST);
+    check(next_frame(), A, "right pressed on the field: A");
+    game_menu = GAME_MENU_WORLD_MAP;
+    check(next_frame(), A, "... out to the world map with it down: the same A, no new press");
+    release(EAST);
+    rest("... up");
+
+    tap_it(SOUTH);
+    check(next_frame(), A, "short press, bottom, world map");
+    rest("... one frame only");
 }
 
 static void short_cases(void) {
@@ -393,6 +441,104 @@ static void other_cases(void) {
     rest("up");
 }
 
+// ---- the real game_menu.c (tools/test_menu_confirm.sh compiles it with these names): which menu it reads from the
+// game's memory. Faked here: the pages at the addresses it looks at, the objects behind them, the game's version and
+// whether a minigame is running.
+void real_menu_poll(void);
+int real_menu_current(void);
+static bool minigame_running;
+bool rt_minigame_running(void) { return minigame_running; }
+const GameVersion *game_version(void) {
+    static const GameVersion v = {.key = "v1_0_0"};
+    return &v;
+}
+
+#define FAKE_BASE 0x7003a00000ull
+static void put64(uint64_t at, uint64_t v) { *(uint64_t *)(uintptr_t)at = v; }
+static void put32(uint64_t at, uint32_t v) { *(uint32_t *)(uintptr_t)at = v; }
+static void put8(uint64_t at, uint8_t v) { *(uint8_t *)(uintptr_t)at = v; }
+static void put_name(uint64_t at, const char *s) { memcpy((void *)(uintptr_t)at, s, strlen(s) + 1); }
+// (a class reached through its metadata slot: slot -> variable -> Il2CppClass, statics at +0xb8)
+static uint64_t fake_class(uint64_t slot, uint64_t at) {
+    put64(slot, at), put64(at, at + 0x100), put64(at + 0x100 + 0xb8, at + 0x300);
+    return at + 0x300;  // (the statics)
+}
+static int read_menu(void) {
+    frame_now++;
+    real_menu_poll();
+    return real_menu_current();
+}
+
+static void world_map_read_cases(void) {
+    void *want = (void *)(uintptr_t)FAKE_BASE;
+#ifdef _WIN32
+    void *mem = VirtualAlloc(want, 0x100000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void *mem = mmap(want, 0x100000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+#endif
+    if (mem != want) {
+        fprintf(stderr, "FAIL no memory at %#llx for the fake game\n", (unsigned long long)FAKE_BASE);
+        failures++;
+        return;
+    }
+    const uint64_t menu_slot = 0x7003a57e78ull, title_slot = 0x7003a69590ull, battle_slot = 0x7003a57e48ull,
+                   mw_slot = 0x7003a595d0ull, mini_slot = 0x7003a648a8ull, heap = FAKE_BASE + 0x80000;
+    const uint64_t menu = heap + 0x8000, mini = heap + 0x9000, klass = heap + 0xa000, name = heap + 0xb001,
+                   mw = heap + 0xc000, panel = heap + 0xd000;
+
+    check(read_menu(), GAME_MENU_NONE, "read: nothing there yet");
+    minigame_running = true;
+    check(read_menu(), GAME_MENU_NONE, "read: a minigame, its class not set up");
+    put64(mini_slot, heap), put64(heap, 0x20000123ull);  // (the variable still holds a metadata token)
+    check(read_menu(), GAME_MENU_NONE, "read: ... a token in the variable");
+
+    uint64_t battle_st = fake_class(battle_slot, heap + 0x1000), menu_st = fake_class(menu_slot, heap + 0x2000),
+             title_st = fake_class(title_slot, heap + 0x3000), mini_st = fake_class(mini_slot, heap + 0x4000);
+    check(read_menu(), GAME_MENU_NONE, "read: no minigame instance");
+    put64(mini_st, mini), put64(mini, klass), put64(klass + 0x10, name);  // (the name: not aligned)
+    put_name(name, "MiniGameMap");
+    check(read_menu(), GAME_MENU_WORLD_MAP, "read: the world map's minigame");
+    minigame_running = false;
+    check(read_menu(), GAME_MENU_NONE, "read: ... left there, not updated");
+    minigame_running = true;
+    static const char *const others[] = {"MiniGameQuiz", "WorldMapScene", "MiniGameMapX", "MiniGame", ""};
+    for (size_t i = 0; i < sizeof others / sizeof *others; i++) {
+        put_name(name, others[i]);
+        check(read_menu(), GAME_MENU_NONE, "read: another class");
+    }
+    put_name(name, "MiniGameMap");
+    put64(klass + 0x10, 0);
+    check(read_menu(), GAME_MENU_NONE, "read: no class name");
+    put64(klass + 0x10, name);
+
+    put64(menu_st, menu), put64(menu + 0x10, 1);  // Menu._instance, alive
+    static const int pages[][2] = {{0, GAME_MENU_PAUSE}, {12, GAME_MENU_SHOP}, {10, GAME_MENU_SAVE},
+                                   {11, GAME_MENU_LOAD}, {4, GAME_MENU_WORLD_MAP}, {24, GAME_MENU_NONE},
+                                   {25, GAME_MENU_WORLD_MAP}};  // (NONE: the map under it again)
+    for (size_t i = 0; i < sizeof pages / sizeof *pages; i++) {
+        put32(menu + 0x68, pages[i][0]);
+        check(read_menu(), pages[i][1], "read: a menu over the world map");
+    }
+    put8(battle_st + 8, 1);
+    check(read_menu(), GAME_MENU_NONE, "read: a battle");
+    put8(battle_st + 8, 0);
+
+    // SingletonMonoBehaviour<MessageWindow>: slot -> MethodInfo, +0x20 class, +0xc0 data, +0x10 class, its statics
+    const uint64_t a = heap + 0x5000;
+    put64(mw_slot, a), put64(a, a + 0x100), put64(a + 0x100 + 0x20, a + 0x200), put64(a + 0x200 + 0xc0, a + 0x300),
+        put64(a + 0x300 + 0x10, a + 0x400), put64(a + 0x400 + 0xb8, a + 0x500), put64(a + 0x500, mw);
+    put64(mw + 0x10, 1), put64(mw + 0x18, panel), put64(panel + 0x10, 1), put8(panel + 0x179, 1);
+    check(read_menu(), GAME_MENU_DIALOG, "read: a choice over the world map");
+    put8(panel + 0x179, 0);
+    check(read_menu(), GAME_MENU_WORLD_MAP, "read: ... answered");
+
+    put8(title_st, 1);
+    check(read_menu(), GAME_MENU_TITLE, "read: the title, with an instance left over");
+    put8(title_st, 0);
+    put64(mini_st, 0);  // (the script's end: into a place)
+    check(read_menu(), GAME_MENU_NONE, "read: the field");
+}
+
 int main(void) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     const char *off[] = {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_IOKIT, SDL_HINT_JOYSTICK_MFI, SDL_HINT_JOYSTICK_RAWINPUT,
@@ -414,6 +560,7 @@ int main(void) {
     as_before("option on, Nintendo icons", 1, PROMPTS_NINTENDO, true);
     as_before("option on, outside menus", 1, PROMPTS_AUTO, false);
     menu_cases();
+    world_map_cases();
     short_cases();
     bindings_cases();
     other_cases();
@@ -426,6 +573,7 @@ int main(void) {
     check(input_active_pad(), pad_id, "the Nintendo pad is the game's");
     check(input_menu_family(pad_id), 0, "it is a Nintendo pad");
     as_before("option on, Nintendo pad", 1, PROMPTS_AUTO, true);
+    world_map_read_cases();
 
     SDL_Quit();
     fprintf(stderr, "%d checks, %d failed\n", checks, failures);

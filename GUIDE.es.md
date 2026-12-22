@@ -74,8 +74,8 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
   J saltar / cancelar, L objetos, I especiales, Intro menú del juego); «Configurar controles» los cambia.
   «Saltar con el botón de hablar» hace que ese botón también salte cuando no hay nadie con quien hablar ni nada que usar,
   pero no en un minijuego, donde el botón de hablar es del minijuego. «Aceptar en los menús del juego», en «Como en el
-  mando», hace que en los menús del juego el botón de abajo acepte y el de la derecha vuelva, sin cambiar nada en el
-  campo ni en el combate.
+  mando», hace que en los menús del juego y en el mapa del mundo el botón de abajo acepte y el de la derecha vuelva,
+  sin cambiar nada en el campo ni en el combate.
 
 ## Si algo se ve mal
 
@@ -89,15 +89,15 @@ Menú > **Trucos**. Todas las opciones vienen desactivadas, se aplican al instan
 Al desactivar una, el juego vuelve a su comportamiento normal. Algunas necesitan el código del juego compilado para esta
 versión (el primer arranque tras una actualización lo vuelve a compilar).
 
-- **Dificultad: PS de los enemigos / Ataque de los enemigos / Ataque mágico enemigo**: de 50% a 300% de 25 en 25 (100% es
+- **Dificultad: PV de los enemigos / Ataque de los enemigos / Ataque mágico enemigo**: de 50% a 300% de 25 en 25 (100% es
   como en el juego), desde el siguiente combate. El ataque mágico también sube las curas de los enemigos. Algunos jefes
-  con fases guionizadas nunca bajan de sus propios PS, y uno de ellos se queda en 3999.
+  con fases guionizadas nunca bajan de sus propios PV, y uno de ellos se queda en 3999.
 - **EXP de combate / Monedas de combate / Monedas rana de combate**: x2, x3 o x4 de lo que da un combate ganado (con
   tope de 99.999 de EXP y de monedas, y de 9.999 monedas rana; un combate que no da monedas rana sigue sin darlas).
 - **Indicador de tiempo siempre visible**, **Comandos de acción siempre perfectos** (mientras está activa, no se cuentan
   en las estadísticas de comandos de acción de la partida), **Los golpes perfectos solo dan al objetivo**.
 - **Un enemigo de élite en cada combate** y **Siempre Suerte**: solo en los combates normales.
-- **Panel de lectura de pensamientos**: en combate, los PS y las debilidades de los enemigos cuyos pensamientos ya has
+- **Panel de lectura de pensamientos**: en combate, los PV y las debilidades de los enemigos cuyos pensamientos ya has
   leído.
 - **Velocidad al caminar x1,5**: solo al caminar con normalidad, en los pueblos y las mazmorras.
 - **Sin combates al tocar enemigos**: solo con enemigos normales; los combates de la historia y de jefes, y los que no se
