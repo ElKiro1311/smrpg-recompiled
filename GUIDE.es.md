@@ -89,6 +89,9 @@ Menú > **Trucos**. Todas las opciones vienen desactivadas, se aplican al instan
 Al desactivar una, el juego vuelve a su comportamiento normal. Algunas necesitan el código del juego compilado para esta
 versión (el primer arranque tras una actualización lo vuelve a compilar).
 
+- **Dificultad: PS de los enemigos / Ataque de los enemigos / Ataque mágico enemigo**: de 50% a 300% de 25 en 25 (100% es
+  como en el juego), desde el siguiente combate. El ataque mágico también sube las curas de los enemigos. Algunos jefes
+  con fases guionizadas nunca bajan de sus propios PS, y uno de ellos se queda en 3999.
 - **EXP de combate / Monedas de combate / Monedas rana de combate**: x2, x3 o x4 de lo que da un combate ganado (con
   tope de 99.999 de EXP y de monedas, y de 9.999 monedas rana; un combate que no da monedas rana sigue sin darlas).
 - **Indicador de tiempo siempre visible**, **Comandos de acción siempre perfectos** (mientras está activa, no se cuentan

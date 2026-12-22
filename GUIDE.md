@@ -87,6 +87,9 @@ Menu > **Cheats**. Every option is off by default, takes effect at once and is s
 option off gives the game's own behaviour back. Some of them need the game code built for this version (the first start
 after an update builds it again).
 
+- **Difficulty: Enemy HP / Enemy attack / Enemy magic attack**: 50% to 300% in steps of 25 (100% is the game's own), from
+  the next battle. The magic attack also raises enemies' healing spells. Some bosses with scripted phases never go below
+  their own HP, and one of them stops at 3999.
 - **Battle EXP / coins / Frog Coins**: x2, x3 or x4 on what a won battle gives (capped at 99,999 EXP and coins and 9,999
   Frog Coins; a battle that gives no Frog Coins still gives none).
 - **Timing indicator always shown**, **Action commands always perfect** (while on, they are not counted in the save's

@@ -1,5 +1,6 @@
 // (SMRPG) Cheats tab: the options of runtime/hle/cheats_smrpg.c (settings g_settings.cheat_*, all off by default; they
-// apply at once and are saved with the other settings when the menu closes). Link's Awakening's tab is cheats.mm.
+// apply at once - the difficulty from the next battle - and are saved with the other settings when the menu closes).
+// Link's Awakening's tab is cheats.mm.
 // The Thought Peek panel (cheat_peek_panel) is drawn by peek_panel_draw, from menu.mm, over the game.
 #include <stdint.h>
 #include <stdio.h>
@@ -9,6 +10,7 @@
 #include "option_rows.h"
 
 extern "C" {
+#include "../difficulty.h"
 #include "../peek.h"
 #include "../settings.h"
 #include "tr.h"
@@ -23,6 +25,16 @@ static void multiplier_row(const char *label, int *mult, const char *desc) {
 
 extern "C" void cheats_smrpg_draw(float scale) {
     opt_begin("##cheats_smrpg", scale);
+    opt_section("Difficulty");
+    opt_int("Enemy HP", &g_settings.cheat_enemy_hp, DIFF_MIN, DIFF_MAX, DIFF_STEP, 100, "%d%%",
+            "How much HP enemies have; 100% is the game's own. A few bosses with scripted phases never go below it. "
+            "Applies from the next battle.");
+    opt_int("Enemy attack", &g_settings.cheat_enemy_attack, DIFF_MIN, DIFF_MAX, DIFF_STEP, 100, "%d%%",
+            "How strong the enemies' physical attacks are; 100% is the game's own. Applies from the next battle.");
+    opt_int("Enemy magic attack", &g_settings.cheat_enemy_magic, DIFF_MIN, DIFF_MAX, DIFF_STEP, 100, "%d%%",
+            "How strong the enemies' magic is, their healing spells too; 100% is the game's own. Fixed damage stays "
+            "the same. Applies from the next battle.");
+
     opt_section("Battle rewards");
     multiplier_row("Battle EXP", &g_settings.cheat_battle_exp,
                    "Multiplies the EXP each party member gets from the battles you win and from enemies beaten "

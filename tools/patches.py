@@ -1076,6 +1076,14 @@ CHEAT_YOSHI_NEXT = 0x70018b2c2c
 FIELD_JUMP_SITE = 0x7001b253f0
 
 
+# Difficulty (enemy HP, attack and magic attack): the only two calls to BattleCharacterParam.setup_params_enemy, which
+# fills an enemy's stats from MonsterData - BattleCharacterEnemyParam.setup (every enemy that comes into a battle) and
+# BattleCharacterParam.change_enemy (one turning into another: the elite, scripted fights). After each, x0 as it was
+# (the enemy) goes to rt_difficulty_enemy.
+CHEAT_STATS_SITES = (0x70021b9344, 0x70021b9c74)
+CHEAT_STATS_TARGET = 0x70021b94b0  # BattleCharacterParam.setup_params_enemy(this, enemy_id)
+
+
 def _cheat_code(gen, a):
     """C for the instruction at a: its code ('op'), or, when the lifter hands floating-point and SIMD to the assembler
     (--simd asm: the aarch64 hosts), the one-instruction batch gen.render_single makes of it (gen.py flushes the batch
@@ -1136,6 +1144,14 @@ def _cheat_elite(gen, a):
             '  /* %#x: mov w0, #0x14 (a cheat: an elite in every battle) */' % a)
 
 
+def _cheat_stats(gen, a, target=CHEAT_STATS_TARGET):
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == (0x94000000 | (((target - a) >> 2) & 0x3FFFFFF)), hex(w)  # bl setup_params_enemy
+    return ('{ void f_%x(Cpu *); extern void rt_difficulty_enemy(uint64_t); uint64_t p_ = c->x[0]; '
+            'c->x[30] = %#xull; f_%x(c); rt_difficulty_enemy(p_); }  /* %#x: bl %#x (a cheat: difficulty) */'
+            % (target, a + 4, target, a, target))
+
+
 def _cheat_lucky(gen, a):
     return _cheat_before(gen, a, 0x39427408, 'extern void rt_cheat_lucky(uint64_t, uint64_t); rt_cheat_lucky(c->x[0], c->x[24]);',
                          'always Lucky: _is_lucky_chance')
@@ -1172,6 +1188,7 @@ SMRPG_PATCHES[CHEAT_SPEED_SITE] = _cheat_speed
 SMRPG_PATCHES[CHEAT_SPEED_ENTRY] = _ft.partial(_cheat_speed_enter, caller=CHEAT_SPEED_CALLER)
 SMRPG_PATCHES[CHEAT_ELITE_SITE] = _cheat_elite
 SMRPG_PATCHES[CHEAT_LUCKY_SITE] = _cheat_lucky
+SMRPG_PATCHES.update({a: _cheat_stats for a in CHEAT_STATS_SITES})
 SMRPG_PATCHES[CHEAT_YOSHI_NOTE] = _cheat_yoshi_note
 SMRPG_PATCHES[CHEAT_YOSHI_ACT] = _cheat_yoshi_act
 SMRPG_PATCHES[CHEAT_YOSHI_NEXT] = _cheat_yoshi_next
@@ -1361,6 +1378,8 @@ def smrpg_patches(version):
     out[at(CHEAT_SPEED_ENTRY)] = functools.partial(_cheat_speed_enter, caller=at(CHEAT_SPEED_CALLER))
     out[at(CHEAT_ELITE_SITE)] = _cheat_elite
     out[at(CHEAT_LUCKY_SITE)] = _cheat_lucky
+    for a in CHEAT_STATS_SITES:
+        out[at(a)] = functools.partial(_cheat_stats, target=at(CHEAT_STATS_TARGET))
     out[at(CHEAT_YOSHI_NOTE)] = _cheat_yoshi_note
     out[at(CHEAT_YOSHI_ACT)] = _cheat_yoshi_act
     out[at(CHEAT_YOSHI_NEXT)] = _cheat_yoshi_next

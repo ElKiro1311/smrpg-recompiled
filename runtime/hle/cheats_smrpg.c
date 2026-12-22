@@ -1,5 +1,7 @@
 // (SMRPG) Cheats (the Cheats tab, runtime/ui/cheats_smrpg.mm; settings g_settings.cheat_*, all off by default).
 //
+// Difficulty (enemy HP, attack and magic attack, 100% by default): see rt_difficulty_enemy.
+//
 // The game's code only carries tiny hooks (tools/patches.py, "cheats"): each one calls a function here, which decides
 // and changes the registers / memory of the call, so tuning a cheat later means changing this file, not the game code
 // built on the player's PC. A function that returns 1 has handled the call: the hook returns to the caller at once
@@ -26,6 +28,7 @@
 #include "../peek.h"
 #include "../settings.h"
 #include "../cpu.h"
+#include "../difficulty.h"
 
 extern uint64_t renderer_present_count(void);  // (runtime/nvn: the frame being presented)
 
@@ -222,6 +225,33 @@ void rt_cheat_lucky(uint64_t gw, uint64_t bm) {
         ST8(gw + 0x9d, 1);
         LOG("[cheat] always Lucky: the egg game is on for this battle\n");
     }
+}
+
+// Difficulty: BattleCharacterParam.setup_params_enemy has just filled the enemy p from MonsterData (the elite's x3 and
+// the game's own easy mode already in): its HP (+0x28, a BattlePointParam: _max +0x10, _current +0x18), _attack (+0x3c)
+// and _magic_attack (+0x44) times the settings' percents (runtime/difficulty.h). The game reads those stats from
+// there only, and both places that call it (an enemy's setup, and change_enemy when one turns into another) are hooked,
+// each time on fresh values: nothing is scaled twice. _character_id is at +0x20.
+// The percents are the battle's: taken while it is being set up (it is not going yet), and kept for an enemy that comes
+// in or turns into another once it is going, so a change in the menu waits for the next battle.
+void rt_difficulty_enemy(uint64_t p) {
+    extern bool rt_battle_vsync_60(void);  // (hle/battle_rate.c: true while a battle lasts)
+    static int hp_pct = 100, at_pct = 100, mg_pct = 100;
+    if (!rt_battle_vsync_60())
+        hp_pct = g_settings.cheat_enemy_hp, at_pct = g_settings.cheat_enemy_attack, mg_pct = g_settings.cheat_enemy_magic;
+    if (!p || (hp_pct == 100 && at_pct == 100 && mg_pct == 100)) return;
+    uint64_t bar = LD64(p + 0x28);
+    if (!bar) return;
+    int id = (int)LD32(p + 0x20);
+    int hp = (int)LD32(bar + 0x10), cur = (int)LD32(bar + 0x18), at = (int)LD32(p + 0x3c), mg = (int)LD32(p + 0x44);
+    int hp2 = diff_enemy_hp(id, hp, hp_pct), at2 = diff_scale(at, at_pct), mg2 = diff_scale(mg, mg_pct);
+    ST32(bar + 0x10, hp2);
+    // (the game has just set current = maximum; change_enemy puts the HP left before it back after this hook)
+    ST32(bar + 0x18, diff_current(cur, hp, hp2));
+    ST32(p + 0x3c, at2);
+    ST32(p + 0x44, mg2);
+    LOG("[cheat] difficulty: enemy %d: HP %d -> %d%s, attack %d -> %d, magic attack %d -> %d\n", id, hp, hp2,
+        hp2 != diff_scale(hp, hp_pct) ? " (its fight reads fixed HP numbers)" : "", at, at2, mg, mg2);
 }
 
 // ---- the Thought Peek panel (cheat_peek_panel) ----

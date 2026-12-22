@@ -8,6 +8,7 @@
 #include <math.h>  // (SMRPG: lroundf in settings_fps_limit)
 
 #include "hle.h"
+#include "difficulty.h"  // (SMRPG: diff_percent)
 #include "input_bind.h"
 
 // (SMRPG) the display's refresh rate, for settings_fps_limit below: defined in nvn/vulkan/device.c (Vulkan); on
@@ -56,6 +57,9 @@ Settings g_settings = {
     .diff_damage = 1.0f,
     .walk_speed = 1.0f,
     .walk_speed_dungeons = false,
+    .cheat_enemy_hp = 100,  // (SMRPG: the difficulty, the game as it is)
+    .cheat_enemy_attack = 100,
+    .cheat_enemy_magic = 100,
     .cheat_battle_exp = 1,  // (SMRPG: the cheats, all off: the multipliers at 1, the rest false / 0)
     .cheat_battle_coins = 1,
     .cheat_battle_frog = 1,
@@ -454,6 +458,9 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "cheat_rupees")) g_settings.cheat_rupees = atoi(val) != 0;
         else if (!strcmp(key, "cheat_hookshot")) g_settings.cheat_hookshot = atoi(val) != 0;
         else if (!strcmp(key, "no_buff_drops")) g_settings.no_buff_drops = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_enemy_hp")) g_settings.cheat_enemy_hp = diff_percent(atoi(val));
+        else if (!strcmp(key, "cheat_enemy_attack")) g_settings.cheat_enemy_attack = diff_percent(atoi(val));
+        else if (!strcmp(key, "cheat_enemy_magic")) g_settings.cheat_enemy_magic = diff_percent(atoi(val));
         else if (!strcmp(key, "cheat_battle_exp")) { int n = atoi(val); g_settings.cheat_battle_exp = n < 1 ? 1 : n > 4 ? 4 : n; }
         else if (!strcmp(key, "cheat_battle_coins")) { int n = atoi(val); g_settings.cheat_battle_coins = n < 1 ? 1 : n > 4 ? 4 : n; }
         else if (!strcmp(key, "cheat_battle_frog")) { int n = atoi(val); g_settings.cheat_battle_frog = n < 1 ? 1 : n > 4 ? 4 : n; }
@@ -585,6 +592,8 @@ void settings_save(void) {
             g_settings.cheat_rupees);
     fprintf(f, "cheat_hookshot = %d\n", g_settings.cheat_hookshot);
     fprintf(f, "no_buff_drops = %d\n", g_settings.no_buff_drops);
+    fprintf(f, "cheat_enemy_hp = %d\ncheat_enemy_attack = %d\ncheat_enemy_magic = %d\n", g_settings.cheat_enemy_hp,
+            g_settings.cheat_enemy_attack, g_settings.cheat_enemy_magic);
     fprintf(f, "cheat_battle_exp = %d\ncheat_battle_coins = %d\ncheat_battle_frog = %d\n", g_settings.cheat_battle_exp,
             g_settings.cheat_battle_coins, g_settings.cheat_battle_frog);
     fprintf(f, "cheat_action_guide = %d\ncheat_action_perfect = %d\ncheat_one_target = %d\n", g_settings.cheat_action_guide,

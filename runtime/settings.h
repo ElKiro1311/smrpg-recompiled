@@ -134,6 +134,9 @@ typedef struct {
     bool cheat_hookshot; // hookshot latches onto any surface (Gameplay tab; runtime/hle/hookshot.c; seeds made with it: always)
     bool no_buff_drops;  // no Guardian Acorns / Pieces of Power (Gameplay tab; runtime/hle/qol.c; seeds made with it: always)
     // (SMRPG) cheats (Cheats tab, runtime/ui/cheats_smrpg.mm; what they do: runtime/hle/cheats_smrpg.c). All off by default.
+    int cheat_enemy_hp;       // enemies HP, in percent: 50..300 in steps of 25 (100 = the game) (Difficulty)
+    int cheat_enemy_attack;   // ... their attack
+    int cheat_enemy_magic;    // ... their magic attack
     int cheat_battle_exp;     // won battles give this many times the EXP: 1 (off), 2, 3 or 4
     int cheat_battle_coins;   // ... the coins
     int cheat_battle_frog;    // ... the Frog Coins (only battles that give any)

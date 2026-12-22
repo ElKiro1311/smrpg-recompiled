@@ -1230,6 +1230,24 @@
  "Estéreo"},
 {"Cheats",
  "Trucos"},
+{"Difficulty",
+ "Dificultad"},
+{"Enemy HP",
+ "PS de los enemigos"},
+{"How much HP enemies have; 100% is the game's own. A few bosses with scripted phases never go below it. "
+ "Applies from the next battle.",
+ "Cuántos PS tienen los enemigos; 100% es como en el juego. Unos pocos jefes con fases guionizadas nunca bajan de "
+ "ahí. Se aplica desde el siguiente combate."},
+{"Enemy attack",
+ "Ataque de los enemigos"},
+{"How strong the enemies' physical attacks are; 100% is the game's own. Applies from the next battle.",
+ "La fuerza de los ataques físicos de los enemigos; 100% es como en el juego. Se aplica desde el siguiente combate."},
+{"Enemy magic attack",
+ "Ataque mágico enemigo"},
+{"How strong the enemies' magic is, their healing spells too; 100% is the game's own. Fixed damage stays "
+ "the same. Applies from the next battle.",
+ "La fuerza de la magia de los enemigos, también la de sus curas; 100% es como en el juego. El daño fijo no "
+ "cambia. Se aplica desde el siguiente combate."},
 {"Battle rewards",
  "Recompensas de combate"},
 {"In battle",
