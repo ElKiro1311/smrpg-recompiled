@@ -175,6 +175,7 @@ static void boot(const char *root) {
     dispatch_init();
     { extern void smrpg_movie_fit_init(void); smrpg_movie_fit_init(); }  // (SMRPG: hle/movie_fit.c, before it runs)
     { extern void smrpg_field_motion_init(void); smrpg_field_motion_init(); }  // (SMRPG: hle/field_motion.c, the same)
+    { extern void smrpg_camera_steps_init(void); smrpg_camera_steps_init(); }  // (SMRPG: hle/camera_steps.c, the same)
     { extern void smrpg_slow_hooks_init(void); smrpg_slow_hooks_init(); }  // (SMRPG: hle/slow_hooks.c, the same)
 
     uint32_t stack_size = 0x100000;
