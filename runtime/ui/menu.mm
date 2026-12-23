@@ -341,6 +341,12 @@ void menu_apply_window_requests(void *win) {
     }
 }
 
+// (SMRPG) a display mode's refresh rate as SDL has it, a fraction (59.940 is not 60)
+static float mode_hz(const SDL_DisplayMode *m) {
+    return m->refresh_rate_denominator > 0 ? (float)m->refresh_rate_numerator / (float)m->refresh_rate_denominator
+                                           : m->refresh_rate;
+}
+
 // (SMRPG) The window's monitor (main thread)
 static void refresh_display_info(SDL_Window *w) {
     SDL_DisplayID d = SDL_GetDisplayForWindow(w);
@@ -355,15 +361,15 @@ static void refresh_display_info(SDL_Window *w) {
         int k = 0;
         while (k < di.n && !(di.w[k] == mw && di.h[k] == mh)) k++;
         if (k < di.n) {
-            if (m->refresh_rate > di.hz[k]) di.hz[k] = m->refresh_rate;
+            if (mode_hz(m) > di.hz[k]) di.hz[k] = mode_hz(m);
         } else {
-            di.w[di.n] = mw, di.h[di.n] = mh, di.hz[di.n] = m->refresh_rate, di.n++;
+            di.w[di.n] = mw, di.h[di.n] = mh, di.hz[di.n] = mode_hz(m), di.n++;
         }
     }
     SDL_free(modes);
     if (const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(d)) {
         float pd = dm->pixel_density > 0 ? dm->pixel_density : 1;
-        di.desk_w = (int)lroundf(dm->w * pd), di.desk_h = (int)lroundf(dm->h * pd), di.desk_hz = dm->refresh_rate;
+        di.desk_w = (int)lroundf(dm->w * pd), di.desk_h = (int)lroundf(dm->h * pd), di.desk_hz = mode_hz(dm);
     }
     SDL_Rect u;
     if (SDL_GetDisplayUsableBounds(d, &u)) di.usable_w = u.w, di.usable_h = u.h;
@@ -374,8 +380,8 @@ static void refresh_display_info(SDL_Window *w) {
         char list[1024];
         int k = 0;
         for (int i = 0; i < di.n && k < (int)sizeof list - 32; i++)
-            k += snprintf(list + k, sizeof list - k, "%s%dx%d@%.0f", i ? ", " : "", di.w[i], di.h[i], di.hz[i]);
-        LOG("[window] monitor %dx%d@%.0f (usable area %dx%d); modes: %s\n", di.desk_w, di.desk_h, di.desk_hz, di.usable_w,
+            k += snprintf(list + k, sizeof list - k, "%s%dx%d@%.3f", i ? ", " : "", di.w[i], di.h[i], di.hz[i]);
+        LOG("[window] monitor %dx%d@%.3f (usable area %dx%d); modes: %s\n", di.desk_w, di.desk_h, di.desk_hz, di.usable_w,
             di.usable_h, list);
     }
     pthread_mutex_lock(&g_disp_lock);
@@ -443,11 +449,11 @@ extern "C" void menu_apply_window_mode_now(void *win) {
     SDL_GetWindowPosition(w, &x, &y);
     SDL_GetWindowSize(w, &px, &py);
     SDL_WindowFlags f = SDL_GetWindowFlags(w);
-    const SDL_DisplayMode *fm = SDL_GetWindowFullscreenMode(w);
-    LOG("[window] %s: %dx%d pixels (%dx%d at %d,%d), %s%s%s\n",
+    const SDL_DisplayMode *fm = SDL_GetWindowFullscreenMode(w), *cm = SDL_GetCurrentDisplayMode(d);
+    LOG("[window] %s: %dx%d pixels (%dx%d at %d,%d), %s%s%s, screen @%.3f\n",
         mode == WIN_FULLSCREEN ? "full screen" : mode == WIN_BORDERLESS ? "borderless" : "window", pw, ph, px, py, x, y,
         (f & SDL_WINDOW_FULLSCREEN) ? "full screen" : "not full screen", (f & SDL_WINDOW_BORDERLESS) ? ", no frame" : "",
-        fm && (f & SDL_WINDOW_FULLSCREEN) ? " (exclusive mode)" : "");
+        fm && (f & SDL_WINDOW_FULLSCREEN) ? " (exclusive mode)" : "", cm ? mode_hz(cm) : 0.0f);
     refresh_display_info(w);
 }
 

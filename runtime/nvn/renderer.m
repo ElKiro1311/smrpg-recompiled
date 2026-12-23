@@ -525,7 +525,8 @@ void renderer_sync(void) {
 }
 
 // (the slow-frame log, slowframe.h; the game thread) running totals: no heap imports here (the heap is shared once)
-void renderer_slow_counters(uint64_t *submits, uint64_t *gpu_wait_ns, uint64_t *imports) {
+void renderer_slow_counters(uint64_t *submits, uint64_t *gpu_wait_ns, uint64_t *present_ns, uint64_t *imports) {
+    *present_ns = 0;  // (not timed on Metal)
     static mach_timebase_info_data_t tb;
     if (!tb.denom) mach_timebase_info(&tb);
     *submits = __atomic_load_n(&submit_seq, __ATOMIC_RELAXED);

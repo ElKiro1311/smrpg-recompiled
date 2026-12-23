@@ -23,6 +23,7 @@
 #include "../renderer.h"
 #include "../pace.h"
 #include "../shader_prep.h"
+#include "../slowframe.h"
 #include "../stereo.h"
 #include "vk_leia.h"
 #include "vk_flicker.h"
@@ -1662,14 +1663,12 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
     renderer_submit();
     pp_mark(PP_SUBMIT);
     static const float black[4] = {0, 0, 0, 1};
-    uint64_t t0 = SDL_GetTicksNS();
+    uint64_t t0 = SDL_GetTicksNS(), fence0 = __atomic_load_n(&g_vk_frame_waits[0], __ATOMIC_RELAXED);
     bool have = vk_frame_begin(black);
     pp_mark(PP_ACQUIRE);
-    uint64_t nd = SDL_GetTicksNS() - t0;
-    if (nd > 30000000) {
-        static int warned;
-        if (warned++ < 20) LOG("[vk] acquire blocked %llums\n", (unsigned long long)(nd / 1000000));
-    }
+    // the wait for the screen alone: vk_frame_begin less its wait for the GPU's fence ([slow] and fps lines)
+    uint64_t nd = SDL_GetTicksNS() - t0, fence = __atomic_load_n(&g_vk_frame_waits[0], __ATOMIC_RELAXED) - fence0;
+    slow_note_screen_wait(nd > fence ? nd - fence : 0);
     if (have) {
         double dw = g_vk.sc_extent.width, dh = g_vk.sc_extent.height;
         extern void widescreen_frame_end(uint64_t frame);
@@ -1901,10 +1900,10 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         perf_meter_log_tick();
     }
     if (now - last_fps_time >= fps_iv) {
-        extern const char *game_level_name(void);
+        const char *screen = slow_screen_text();  // (every window, printed or not: each starts from the last)
         if (last_fps_time > 0)
-            LOG("[vk] t=%.1f frame %llu %.1f fps max %.0fms level %s (%s%s)\n", now, (unsigned long long)frame,
-                frames / (now - last_fps_time), max_gap * 1000.0, game_level_name(), renderer_stats(), pp_text());
+            LOG("[vk] t=%.1f frame %llu %.1f fps max %.0fms level %s (%s%s%s)\n", now, (unsigned long long)frame,
+                frames / (now - last_fps_time), max_gap * 1000.0, slow_place(), renderer_stats(), screen, pp_text());
         max_gap = 0;
         frames = 0;
         last_fps_time = now;

@@ -4,6 +4,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#ifndef _WIN32
+#include <pthread.h>  // (plat_thread_cpu_ns_of)
+#endif
 
 #ifdef _WIN32
 #include "platform/win_compat.h"
@@ -64,6 +67,12 @@ int plat_thread_realtime_check(uint64_t period_ns);  // (the calling thread, aft
 int plat_cpu_count(void);  // logical cores this process may run on (its affinity mask); 0 if unknown
 void plat_thread_guest(int prio);  // a guest thread's host scheduling class from its Switch priority (lower = more urgent)
 uint64_t plat_thread_cpu_ns(void);  // the calling thread's CPU time so far (user + system; diagnostics)
+// Another thread's, which hasn't ended (0: can't read it): a Windows thread handle, else its pthread_t
+#ifdef _WIN32
+uint64_t plat_thread_cpu_ns_of(uintptr_t thread);
+#else
+uint64_t plat_thread_cpu_ns_of(pthread_t thread);
+#endif
 // The calling thread is one of the frame's critical threads: on Windows, no power throttling (EcoQoS) for it and, on a
 // hybrid CPU, a preference for the performance cores (selected CPU sets; LARECOMP_PCORE=0: off). Elsewhere a no-op.
 enum { PLAT_PERF_GAME, PLAT_PERF_RENDER, PLAT_PERF_VSYNC };

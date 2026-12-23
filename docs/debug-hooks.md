@@ -181,7 +181,7 @@ chosen, before anything reads the switches.
 |---|---|---|
 | `LARECOMP_FPS_INTERVAL` | seconds | How often the fps line is logged (default 2). |
 | `LARECOMP_LOG_HITCH_MS` | ms | Log every gap between presents longer than this. |
-| `LARECOMP_SLOW_FRAME_MS` | ms | Log a `[slow]` line for frames slower than this, with what the renderer did (default 50, 0 off). During a load (not in play or within 2 s of a level change), only frames of 200 ms or more get a line, marked `(load)`; shorter ones are only counted. Each line also reports time in disk reads (with MB), image creation, texture uploads, save commits and sound / video decoder opens when it is 5 ms or more. |
+| `LARECOMP_SLOW_FRAME_MS` | ms | Frames slower than this get a `[slow]` line (0: no `[slow]` lines). Unset, the limit is 1.5 times the frame time aimed at (25 ms at 60 FPS), and 50 ms in the 2 s after a scene load. See "Stutters in the log" below. |
 | `LARECOMP_HANG_DUMP` | seconds | Write a `[hang]` dump when the game or renderer is stuck this long (default 30, 0 off). |
 | `LARECOMP_LOG_FILES` | 1 | Log each game file read: every file a read covers (the game reads in aligned blocks, so the file before or after the one it wants can show up too). |
 | `LARECOMP_LOG_LEVELREQ` | 1 | Log each level change request (level and spawn point). |
@@ -198,6 +198,33 @@ chosen, before anything reads the switches.
 | `LARECOMP_DUMP_SHADERS` | 1 | Write each program's game shader code to `build/shaders/` (Metal). |
 | `LARECOMP_SAVE_MSL` | 1 | Write translated shaders to `build/msl/` (Metal) or `build/glsl/` (Vulkan), with the source pc as comments. |
 | `LARECOMP_HLE_SKIP` | text | Turn off the host replacement of game functions whose name contains this text. |
+
+### Stutters in the log
+
+Always on (`runtime/nvn/slowframe.c`, `runtime/hle/slow_hooks.c`); they only write.
+
+- `[scene] d01f1b`: the map's scene changed (battle backgrounds and the menu scenes loaded over the map don't replace
+  it). In a battle, `d01f1b/battle-12`: the encounter number (10001 and up: the monster book).
+- `[slow] frame N T ms in <scene>:` a slow frame, `(load)` within 2 s of a scene load, at most 20 a minute. `gpu wait`:
+  waits for the GPU's fence (any thread); `screen wait`: waiting for the window's image (`vk_frame_begin`, its fence
+  wait left out); `present`: inside `vkQueuePresentKHR`; `threads`: the three game threads that used most CPU since the
+  previous frame. Disk reads, image creation, texture uploads, save commits and sound / video decoder opens appear when
+  they take 5 ms or more.
+- The threads' CPU times are read, and the `[slow]` line written, on a thread of the log's own: reading them on the
+  frame's thread cost too much at times. So a `[slow]` line can come after lines logged just after its frame. With every
+  core busy that thread may get there late: `threads (over N frames)` then covers N frames, and a slow frame still
+  waiting when the next one comes is written without its threads.
+- `[gc] N ms (who)`: a garbage collection: `automatic`, or asked for by the game (`leaving battle`, `leaving the map`,
+  `building textures`, `changing language`), or the main thread's part of `Resources.UnloadUnusedAssets` (with who
+  called it and how long after the call it was done; `the engine's own`: no call from the game).
+- `[vk] ... level <scene> (... wait Nms, ... screen wait Nms, present Nms, acquire blocked N ...)`: per window of the fps
+  line; `wait` is the GPU's fence, `acquire blocked` the frames that waited more than 30 ms for the window's image.
+- `[window]`: the screen's refresh rate has three decimals (59.940 is not 60).
+
+The game hooks behind them: entry hooks in the generated code (`tools/patches.py` `SMRPG_LOG_ENTRIES`, so the game code
+has to be built again when they change) on `SceneManager.LoadSceneAsync` (`rt_log_scene`),
+`BattleManager.setup_encounter` (`rt_log_battle`) and `Resources.UnloadUnusedAssets` (`rt_log_unload`), and
+`hle_override` wrappers on IL2CPP's collector event handler and on the unload operation's main-thread part.
 
 ## Rendering (shared)
 

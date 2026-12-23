@@ -6,6 +6,7 @@
 
 #include "hle.h"
 #include "kernel.h"
+#include "nvn/slowframe.h"  // (kernel_top_threads)
 #ifdef _WIN32
 #include "platform/windows_threads.h"
 #endif
@@ -240,6 +241,9 @@ static uint64_t next_thread_id = 0x50;
 // thread the same way.
 volatile int g_rt_unwind;
 static KThread *g_threads;  // every thread of this boot (g_klock)
+// Held while kernel_top_threads reads the threads without g_klock, and where they are joined and freed (a reboot).
+// Taken before g_klock, never with it held.
+static pthread_mutex_t g_times_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void rt_unwind_point(void) {
     if (__builtin_expect(g_rt_unwind, 0) && t_cur) longjmp(t_cur->unwind, 1);
@@ -376,14 +380,16 @@ static void thread_start(KThread *t) {
     t->host = guest_thread_create(thread_main, t, 256u << 20);
     if (!t->host) FATAL("Could not create a game thread.\n");
     t->started = true;
+    bool made = true;
 #else
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 256ull << 20);  // guest recursion runs on the host stack
     t->started = true;
-    pthread_create(&t->host, &attr, thread_main, t);
+    bool made = !pthread_create(&t->host, &attr, thread_main, t);
     pthread_attr_destroy(&attr);
 #endif
+    __atomic_store_n(&t->timed, made, __ATOMIC_RELEASE);  // (host is set: kernel_top_threads may ask about it)
 }
 
 KThread *kernel_create_main_thread(uint64_t entry, uint64_t stack_size, int prio) {
@@ -1149,6 +1155,7 @@ void kernel_stop_threads(void (*idle)(void)) {
         usleep(2000);
     }
     int n = 0;
+    pthread_mutex_lock(&g_times_lock);  // (no handle is closed while kernel_top_threads asks about it)
     for (KThread *t = g_threads; t; t = t->anext)
         if (t->started) {
 #ifdef _WIN32
@@ -1158,7 +1165,52 @@ void kernel_stop_threads(void (*idle)(void)) {
 #endif
             n++;
         }
+    pthread_mutex_unlock(&g_times_lock);
     LOG("[reboot] %d guest threads stopped in %llums\n", n, (unsigned long long)((plat_now_ns() - t0) / 1000000));
+}
+
+// SMRPG: the name the game gave a thread (nn::os::SetThreadName): ThreadType* at TLS+0x1f8, name at +0x1a0 (0: none)
+static uint64_t thread_name_at(const KThread *t) {
+    uint64_t tt = *(volatile uint64_t *)(uintptr_t)(t->tlr + 0x1f8), np = 0;
+    if (tt >= GUEST_LO && tt < GUEST_HI) np = *(volatile uint64_t *)(uintptr_t)(tt + 0x1a0);
+    return np >= GUEST_LO && np < GUEST_HI ? np : 0;
+}
+
+// (the slow-frame log's own thread, nvn/slowframe.h; once per frame) who used the CPU since the last call. It asks
+// without g_klock, which the game's threads need for every wait.
+int kernel_top_threads(SlowThread *top, int n) {
+    const KThread *best[8];
+    int have = 0;
+    if (n > 8) n = 8;
+    pthread_mutex_lock(&g_times_lock);
+    pthread_mutex_lock(&g_klock);
+    KThread *first = g_threads;  // (new threads go in front of it: the list from here on stays as it is)
+    pthread_mutex_unlock(&g_klock);
+    for (KThread *t = first; t; t = t->anext) {
+        if (!__atomic_load_n(&t->timed, __ATOMIC_ACQUIRE) || t->finished) continue;
+        uint64_t cpu = plat_thread_cpu_ns_of(t->host);
+        if (cpu <= t->log_cpu_ns) continue;  // (idle, or its time couldn't be read)
+        uint64_t used = cpu - t->log_cpu_ns;
+        t->log_cpu_ns = cpu;
+        int i = have < n ? have : n;
+        for (; i > 0 && top[i - 1].ns < used; i--)
+            if (i < n) top[i].ns = top[i - 1].ns, best[i] = best[i - 1];
+        if (i < n) {
+            top[i].ns = used, best[i] = t;
+            if (have < n) have++;
+        }
+    }
+    for (int i = 0; i < have; i++) {
+        uint64_t np = thread_name_at(best[i]);
+        const char *s = np ? (const char *)(uintptr_t)np : "";
+        size_t k = 0;
+        for (; k < 32 && s[k]; k++)  // (one line, commas between threads)
+            top[i].name[k] = (unsigned char)s[k] >= 32 && s[k] != ',' && s[k] != 127 ? s[k] : '_';
+        top[i].name[k] = 0;
+        if (!k) snprintf(top[i].name, sizeof top[i].name, "thread %llu", (unsigned long long)best[i]->id);
+    }
+    pthread_mutex_unlock(&g_times_lock);
+    return have;
 }
 
 // (diagnostics) every guest thread and what it waits on, with the guest frame chain (x29 / x30 pairs on the guest
@@ -1181,11 +1233,8 @@ void kernel_dump_threads(const char *prefix) {
             (unsigned long long)t->wait_mutex, t->wait_tag,
             t->in_sync_wait ? " in WaitSynchronization" : "", t->cancel ? " (cancel pending)" : "",
             waiting ? (unsigned long long)((now - t->wait_since) / 1000000) : 0ull);
-        {  // SMRPG: the name the game gave it (nn::os::SetThreadName): ThreadType* at TLS+0x1f8, name at +0x1a0
-            uint64_t tt = *(volatile uint64_t *)(uintptr_t)(t->tlr + 0x1f8), np = 0;
-            if (tt >= GUEST_LO && tt < GUEST_HI) np = *(volatile uint64_t *)(uintptr_t)(tt + 0x1a0);
-            if (np >= GUEST_LO && np < GUEST_HI) LOG("%s   name \"%.32s\"\n", prefix, (const char *)(uintptr_t)np);
-        }
+        uint64_t np = thread_name_at(t);
+        if (np) LOG("%s   name \"%.32s\"\n", prefix, (const char *)(uintptr_t)np);
         if (t->calls_n) {  // (SMRPG) its last calls to the host
             char p2[64];
             snprintf(p2, sizeof p2, "%s   ", prefix);
@@ -1295,6 +1344,7 @@ static void *hang_watch(void *arg) {
 // Reboot, step 2 (threads stopped): a fresh kernel. Kernel objects are leaked rather than freed: host statics
 // can still point at some (vi.c's vsync event, signalled by its host timer thread).
 void kernel_reset(void) {
+    pthread_mutex_lock(&g_times_lock);
     pthread_mutex_lock(&g_klock);
     for (KThread *t = g_threads, *next; t; t = next) {
         next = t->anext;
@@ -1318,6 +1368,7 @@ void kernel_reset(void) {
     next_thread_id = 0x50;
     g_rt_unwind = 0;
     pthread_mutex_unlock(&g_klock);
+    pthread_mutex_unlock(&g_times_lock);
 }
 
 void kernel_init(void) {

@@ -1,12 +1,18 @@
 // Slow-frame log: see slowframe.h.
 #include "slowframe.h"
 
+#include <ctype.h>
+#include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../platform.h"
 #include "../rt.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #define ADD(v, n) __atomic_fetch_add(&(v), (n), __ATOMIC_RELAXED)
 #define GET(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
@@ -14,6 +20,7 @@
 static uint64_t n_pipes, pipe_ns, n_hits, n_progs, prog_ns, n_tr, tr_ns, n_uploads, upload_bytes, n_hashes;
 static uint64_t n_disk, disk_ns, disk_bytes, n_img, img_ns, n_ut, ut_ns;
 static uint64_t n_save, save_ns, n_snd, snd_ns, n_vid, vid_ns;
+static uint64_t screen_ns, n_blocked;
 
 void slow_note_build(const char *what, uint64_t ns) {
     if (!strncmp(what, "pipeline", 8)) ADD(n_pipes, 1), ADD(pipe_ns, ns);
@@ -35,9 +42,61 @@ ShaderInfo *slow_translate(const uint8_t *code, size_t max_size, int stage, cons
     return r;
 }
 
+// ---- where the game is: the map's scene and the battle
+static char scene[40] = "-", place[2][64] = {"-", "-"};  // (two: the render thread reads while the game thread writes)
+static int place_at, battle;
+static uint64_t scene_at;  // the last scene load asked for (0: none yet)
+
+const char *slow_place(void) { return place[__atomic_load_n(&place_at, __ATOMIC_ACQUIRE)]; }
+
+static void place_update(void) {
+    char p[64];
+    if (battle) snprintf(p, sizeof p, "%s/battle-%d", scene, battle);
+    else snprintf(p, sizeof p, "%s", scene);
+    if (!strcmp(p, slow_place())) return;
+    int i = !place_at;
+    memcpy(place[i], p, sizeof p);
+    __atomic_store_n(&place_at, i, __ATOMIC_RELEASE);
+    LOG("[scene] %s\n", p);
+}
+
+void slow_note_scene(const char *path, uint64_t now) {
+    const char *c = strrchr(path, '/');
+    c = c ? c + 1 : path;
+    char name[sizeof scene];
+    size_t n = 0;
+    for (; *c && strcmp(c, ".unity") && n < sizeof name - 1; c++)  // (one word: log_triage.py reads "level <word>")
+        name[n++] = isalnum((unsigned char)*c) || *c == '_' || *c == '-' || *c == '.' ? *c : '_';
+    name[n] = 0;
+    if (!n) return;
+    scene_at = now;
+    // (loaded over the map, which stays: battle backgrounds, the root scene and two menus)
+    if (!strncmp(name, "btl", 3) || !strcmp(name, "game") || !strcmp(name, "monsterbook") || !strcmp(name, "soundplayer"))
+        return;
+    memcpy(scene, name, n + 1);
+    battle = 0;
+    place_update();
+}
+
+void slow_note_battle(int encounter) {
+    if (encounter <= 0) return;
+    battle = encounter;
+    place_update();
+}
+
+void slow_note_gc(uint64_t ns, const char *who) {
+    LOG("[gc] %llu ms (%s)\n", (unsigned long long)((ns + 500000) / 1000000), who);
+}
+
+void slow_note_screen_wait(uint64_t ns) {
+    ADD(screen_ns, ns);
+    if (ns > 30000000) ADD(n_blocked, 1);
+}
+
 typedef struct {
     uint64_t pipes, pipe_ns, hits, progs, prog_ns, tr, tr_ns, uploads, up_bytes, hashes, imports, submits, wait_ns, rcpu, gcpu;
-    uint64_t rqw, blocked, present;  // (the game thread's own: waits for the render thread, vsync / pacer waits, presents)
+    uint64_t screen, present;  // (waits for the window's image, time inside the present call)
+    uint64_t rqw, blocked;     // (the game thread's own: waits for the render thread, vsync / pacer waits)
     uint64_t disk_n, disk_ns, disk_bytes, img_n, img_ns, ut_n, ut_ns, save_n, save_ns, snd_n, snd_ns, vid_n, vid_ns;
 } Snap;
 
@@ -51,52 +110,147 @@ static void snap(Snap *s, uint64_t gcpu) {
     s->img_n = GET(n_img), s->img_ns = GET(img_ns), s->ut_n = GET(n_ut), s->ut_ns = GET(ut_ns);
     s->save_n = GET(n_save), s->save_ns = GET(save_ns), s->snd_n = GET(n_snd), s->snd_ns = GET(snd_ns);
     s->vid_n = GET(n_vid), s->vid_ns = GET(vid_ns);
-    renderer_slow_counters(&s->submits, &s->wait_ns, &s->imports);
+    renderer_slow_counters(&s->submits, &s->wait_ns, &s->present, &s->imports);
+    s->screen = GET(screen_ns);
     s->rcpu = rq_render_cpu_ns();
     s->gcpu = gcpu;
-    extern __thread uint64_t g_rq_wait_ns, g_blocked_ns, g_present_ns;  // (rqueue.c, kernel.c: this thread's)
-    s->rqw = g_rq_wait_ns, s->blocked = g_blocked_ns, s->present = g_present_ns;
+    extern __thread uint64_t g_rq_wait_ns, g_blocked_ns;  // (rqueue.c, kernel.c: this thread's)
+    s->rqw = g_rq_wait_ns, s->blocked = g_blocked_ns;
 }
 
 static uint64_t d(uint64_t a, uint64_t b) { return a > b ? a - b : 0; }  // (a backend total reset at a reboot: 0)
 
-#define LOAD_NS 2000000000ull       // a level change: its next 2 s are loading / fading in (measured: up to ~1 s)
-#define LOAD_SLOW_NS 200000000ull   // during a load only frames this slow get a line (marked "(load)")
+const char *slow_screen_text(void) {
+    static uint64_t last_screen, last_present, last_blocked;
+    static char text[96];
+    uint64_t submits, wait, present, imports, screen = GET(screen_ns), blocked = GET(n_blocked);
+    renderer_slow_counters(&submits, &wait, &present, &imports);
+    snprintf(text, sizeof text, ", screen wait %.0fms, present %.0fms, acquire blocked %llu", d(screen, last_screen) / 1e6,
+             d(present, last_present) / 1e6, (unsigned long long)d(blocked, last_blocked));
+    last_screen = screen, last_present = present, last_blocked = blocked;
+    return text;
+}
+
+// ---- who used the CPU: read on a thread of the log's own
+// Asking for ~30 threads' CPU times takes about 0.01 ms, but 1 time in 100 0.04 ms or more (measured), too much for the
+// frame's thread. It only hands each frame over; this thread, woken right then, reads the times since the frame before
+// and, for a slow frame, puts them into its line and writes it. With every core busy it may get there frames later:
+// the line then says over how many ("threads (over 3 frames)").
+#define LINE_BYTES 1536
+static pthread_mutex_t reader_lock = PTHREAD_MUTEX_INITIALIZER;
+static char waiting_line[LINE_BYTES];
+static int waiting_at;              // (where in it the threads go; 0: no line waiting)
+static uint64_t handed, read_upto;  // frames handed over (reader_lock), and read
+#ifdef _WIN32
+static HANDLE wake;  // (an event: waking a thread through a winpthreads condition variable costs far more at times)
+#else
+static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
+#endif
+
+static void write_line(const char *line, int at, const SlowThread *top, int n, uint64_t frames) {
+    char who[256] = "", head[48] = ", threads: ";
+    if (frames > 1) snprintf(head, sizeof head, ", threads (over %llu frames): ", (unsigned long long)frames);
+    int k = 0;
+    for (int i = 0; i < n; i++)
+        k += snprintf(who + k, sizeof who - k, "%s%s %.0f ms", i ? ", " : head, top[i].name, top[i].ns / 1e6);
+    LOG("%.*s%s%s\n", at, line, who, line + at);
+}
+
+static void *reader(void *arg) {
+    (void)arg;
+    static char line[LINE_BYTES];
+#ifdef _WIN32
+    // (no wake-up boost: with it Windows may run this thread at once in the frame thread's place, and the frame pays for
+    // the read after all - 1 wake in 100 over 0.05 ms, hundreds of ms with every core busy; without: 0.02 ms, measured)
+    SetThreadPriorityBoost(GetCurrentThread(), TRUE);
+#endif
+    for (;;) {
+#ifdef _WIN32
+        WaitForSingleObject(wake, INFINITE);
+        pthread_mutex_lock(&reader_lock);
+#else
+        pthread_mutex_lock(&reader_lock);
+        while (handed == read_upto) pthread_cond_wait(&wake, &reader_lock);
+#endif
+        uint64_t upto = handed;
+        int at = waiting_at;
+        if (at) memcpy(line, waiting_line, sizeof line), waiting_at = 0;
+        pthread_mutex_unlock(&reader_lock);
+        if (upto == read_upto) continue;  // (woken for a frame already read)
+        SlowThread top[3];
+        int n = kernel_top_threads(top, 3);
+        if (at) write_line(line, at, top, n, upto - read_upto);
+        __atomic_store_n(&read_upto, upto, __ATOMIC_RELEASE);
+    }
+    return NULL;
+}
+
+static bool reader_start(void) {
+#ifdef _WIN32
+    wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!wake) return false;
+#endif
+    pthread_t t;
+    if (pthread_create(&t, NULL, reader, NULL)) return false;
+    pthread_detach(t);
+    return true;
+}
+
+// (the game thread, every frame) line: this frame's [slow] line, the threads to go at `at`; at 0: no line
+static void hand_over(const char *line, int at) {
+    static int on = -1;
+    if (on < 0) on = reader_start();
+    if (!on) {
+        if (at) LOG("%s\n", line);
+        return;
+    }
+    pthread_mutex_lock(&reader_lock);
+    if (at) {
+        // (the reader hasn't taken the slow frame before: that line goes without its threads)
+        if (waiting_at) LOG("%s\n", waiting_line);
+        memcpy(waiting_line, line, strlen(line) + 1);
+        waiting_at = at;
+    }
+    handed++;
+    pthread_mutex_unlock(&reader_lock);
+#ifdef _WIN32
+    SetEvent(wake);
+#else
+    pthread_cond_signal(&wake);
+#endif
+}
+
+void slow_flush(void) {
+    while (__atomic_load_n(&read_upto, __ATOMIC_ACQUIRE) < handed) sched_yield();  // (a 1 ms sleep is 15 on Windows)
+}
+
+#define LOAD_NS 2000000000ull       // a scene load: its next 2 s are loading / fading in (measured: up to ~1 s)
+#define LOAD_LIMIT_NS 50000000ull   // during those, a frame this slow is a slow one
 #define WINDOW_NS 60000000000ull    // the rate limit's period
 #define LINES_PER_WINDOW 20
 #define EXTRA_LOG_NS 5000000ull     // (the added counters: only reported above 5 ms)
 
-// The level now, compared with the one seen last: a change starts a load window. False: not in play (title, file
-// select, the start screen, a reboot) - loading as well.
-static bool level_check(uint64_t now, uint64_t *changed_at, char *name, size_t n) {
-    extern const char *game_level_name(void);
-    extern int game_in_play(void);
-    static char last[64];
-    const char *lv = game_level_name();
-    if (strncmp(lv, last, sizeof last - 1)) {
-        snprintf(last, sizeof last, "%s", lv);
-        *changed_at = now;
-    }
-    if (name) snprintf(name, n, "%s", last);
-    return game_in_play() != 0;
-}
-
 void slow_frame_present(uint64_t now, uint64_t gcpu) {
-    static int64_t limit = -1;  // ns (0: off)
-    if (limit < 0) {
+    static bool fighting;
+    extern bool rt_battle_vsync_60(void);  // (hle/battle_rate.c: true while a battle lasts)
+    bool in_battle = rt_battle_vsync_60();
+    if (fighting && !in_battle && battle) battle = 0, place_update();
+    fighting = in_battle;
+    static int64_t forced = -2;  // LARECOMP_SLOW_FRAME_MS in ns (-1: not set; 0: off)
+    if (forced == -2) {
         const char *e = getenv("LARECOMP_SLOW_FRAME_MS");
-        limit = (e ? atoll(e) : 50) * 1000000ll;
-        if (limit < 0) limit = 0;
+        forced = e ? atoll(e) * 1000000ll : -1;
+        if (e && forced < 0) forced = 0;
     }
-    if (!limit) return;
-    static uint64_t last, frames, changed_at, win_start, win_lines, win_busy, win_load;
+    if (!forced) return;
+    static uint64_t last, win_start, win_lines, win_busy, win_load;
     static Snap prev;
     Snap cur;
     snap(&cur, gcpu);
+    char b[LINE_BYTES];
+    int threads_at = 0;  // (a [slow] line: where the threads go, added by the log's thread)
     uint64_t gap = last ? now - last : 0;
     last = now;
-    frames++;
-    if (!(frames & 15)) level_check(now, &changed_at, NULL, 0);  // (sampled: a level change starts a load window)
     if (win_start && now - win_start >= WINDOW_NS) {
         if (win_busy || win_load) {
             char s[160] = "";
@@ -108,21 +262,20 @@ void slow_frame_present(uint64_t now, uint64_t gcpu) {
         }
         win_start = win_lines = win_busy = win_load = 0;
     }
-    if (gap > (uint64_t)limit) {
-        char lv[64];
-        bool play = level_check(now, &changed_at, lv, sizeof lv);
-        bool load = !play || now - changed_at < LOAD_NS;
+    extern volatile uint64_t g_vsync_period_ns;  // (hle/vi.c: the frame time aimed at; 0 before the first vsync)
+    uint64_t target = g_vsync_period_ns ? g_vsync_period_ns : 16666667;
+    bool load = !scene_at || now - scene_at < LOAD_NS;
+    uint64_t limit = forced > 0 ? (uint64_t)forced : load ? LOAD_LIMIT_NS : target + target / 2;
+    if (gap > limit) {
         if (!win_start) win_start = now;
-        if (load && gap < LOAD_SLOW_NS) win_load++;
-        else if (win_lines >= LINES_PER_WINDOW) {
+        if (win_lines >= LINES_PER_WINDOW) {
             if (load) win_load++;
             else win_busy++;
         } else {
             win_lines++;
             extern uint64_t renderer_present_count(void);
-            char b[1024];
             int n = snprintf(b, sizeof b, "[slow] frame %llu %llu ms in %s%s:", (unsigned long long)renderer_present_count(),
-                             (unsigned long long)(gap / 1000000), lv, load ? " (load)" : "");
+                             (unsigned long long)(gap / 1000000), slow_place(), load ? " (load)" : "");
             const char *sep = " ";
 #define PART(...) do { if (n < (int)sizeof b) n += snprintf(b + n, sizeof b - n, __VA_ARGS__); sep = ", "; } while (0)
             uint64_t v = d(cur.pipes, prev.pipes), hits = d(cur.hits, prev.hits);
@@ -145,14 +298,16 @@ void slow_frame_present(uint64_t now, uint64_t gcpu) {
             v = d(cur.submits, prev.submits);
             PART("%s%llu submission%s", sep, (unsigned long long)v, v == 1 ? "" : "s");
             PART("%sgpu wait %.0f ms", sep, d(cur.wait_ns, prev.wait_ns) / 1e6);
+            PART("%sscreen wait %.0f ms", sep, d(cur.screen, prev.screen) / 1e6);
             // (render cpu 0: no render thread - that work is the game thread's)
             if (prev.rcpu) PART("%srender cpu %.0f ms", sep, d(cur.rcpu, prev.rcpu) / 1e6);
             PART("%sgame cpu %.0f ms", sep, d(cur.gcpu, prev.gcpu) / 1e6);
-            // where the rest went: this thread waiting for the render thread, for a vsync / the pacer, in presents;
+            threads_at = n < (int)sizeof b ? n : (int)sizeof b - 1;
+            // where the rest went: this thread waiting for the render thread, for a vsync / the pacer; the present call;
             // and the longest wait the render thread itself reported (rqueue.c rq_watch: nextDrawable, a GPU wait)
             PART("%squeue wait %.0f ms", sep, d(cur.rqw, prev.rqw) / 1e6);
             PART("%svsync/pace wait %.0f ms", sep, d(cur.blocked, prev.blocked) / 1e6);
-            if (d(cur.present, prev.present) >= 1000000) PART("%spresent %.0f ms", sep, d(cur.present, prev.present) / 1e6);
+            PART("%spresent %.0f ms", sep, d(cur.present, prev.present) / 1e6);
             extern uint64_t rq_render_longest(const char **what);
             const char *rw = NULL;
             uint64_t rwn = rq_render_longest(&rw);
@@ -172,8 +327,8 @@ void slow_frame_present(uint64_t now, uint64_t gcpu) {
             if ((ev = d(cur.vid_ns, prev.vid_ns)) >= EXTRA_LOG_NS)
                 PART("%svideo decoder %.0f ms (%llu)", sep, ev / 1e6, (unsigned long long)d(cur.vid_n, prev.vid_n));
 #undef PART
-            LOG("%s\n", b);
         }
     }
+    hand_over(b, threads_at);  // (every frame: the threads' times are read between one frame and the next)
     prev = cur;
 }

@@ -45,7 +45,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # (path, the line its addresses start after: patches.py's first part is Link's Awakening's)
 SOURCES = (('tools/game_overrides.c', None), ('tools/patches.py', '# ---- SMRPG'),
            ('runtime/hle/movie_fit.c', None), ('runtime/hle/battle_rate.c', None), ('runtime/hle/il2cpp_catch.c', None),
-           ('runtime/hle/field_motion.c', None), ('runtime/hle/field_jump.c', None))
+           ('runtime/hle/field_motion.c', None), ('runtime/hle/field_jump.c', None), ('runtime/hle/slow_hooks.c', None))
 TOKEN = re.compile(r'(?<![0-9A-Za-z_])(?:0x|f_)(70[0-9a-f]{8})(?![0-9a-fA-F])')  # (a suffix such as ull is fine)
 BASE = vm.MAIN_BASE
 

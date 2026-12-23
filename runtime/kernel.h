@@ -49,6 +49,9 @@ struct KThread {
     jmp_buf unwind;
     bool started, finished;
     KThread *anext;        // every thread of this boot (g_klock)
+    // (kernel_top_threads) its CPU time when last read; timed: host is set, so it can be read
+    uint64_t log_cpu_ns;
+    bool timed;
     // (diagnostics: kernel_dump_threads) when the current kernel wait began; the handles of a WaitSynchronization
     uint64_t wait_since;
     uint64_t sync_handles;

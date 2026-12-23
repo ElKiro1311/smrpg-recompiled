@@ -1046,6 +1046,12 @@ SMRPG_CHEAT_ENTRIES = {
     0x7001b7d840: (0xa9bd7bfd, 'rt_cheat_one_target', 'BattleAnim.is_very_just_hit: no perfect-hit spread'),
     0x7001891360: (0xa9bd7bfd, 'rt_cheat_skip_stats', 'GlobalWork.register_action_command_result: forced perfects not in the save'),
 }
+# Entry hooks that only watch, for the slow-frame log (runtime/hle/slow_hooks.c): the call, then the game's own code.
+SMRPG_LOG_ENTRIES = {
+    0x70017b5130: (0xa9bd7bfd, 'rt_log_scene', 'SceneManager.LoadSceneAsync: the scene being loaded'),
+    0x7001cd1950: (0xa9bc7bfd, 'rt_log_battle', 'BattleManager.setup_encounter: the battle'),
+    0x7001798a70: (0xa9be7bfd, 'rt_log_unload', 'Resources.UnloadUnusedAssets: who asks'),
+}
 CHEAT_SPEED_SITE = 0x7002195814  # FieldCharacter.UpdatePlayerDirectionMove: fmul s0, s11, s8 (speed x direction)
 CHEAT_SPEED_ENTRY = 0x7002195410  # ... its first instruction: str d12, [sp, #-0x70]! (x30 = the caller's return address)
 CHEAT_SPEED_CALLER = 0x700219d69c  # ... the return address of the one call from FieldCharacter.UpdatePlayerMove (walking)
@@ -1097,6 +1103,12 @@ def _cheat_entry(gen, a, word=None, fn=None, what=None):
     w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
     assert w == word, hex(w)
     return ('{ extern int %s(Cpu *); if (%s(c)) return; } %s  /* %#x: a cheat (%s) */' % (fn, fn, _cheat_code(gen, a), a, what))
+
+
+def _log_entry(gen, a, word=None, fn=None, what=None):
+    w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+    assert w == word, hex(w)
+    return '{ extern void %s(Cpu *); %s(c); } %s  /* %#x: the log (%s) */' % (fn, fn, _cheat_code(gen, a), a, what)
 
 
 def _cheat_before(gen, a, word=None, pre=None, what=None):
@@ -1184,6 +1196,7 @@ SMRPG_PATCHES[SMRPG_GATE_ENTRY] = _gate_entry
 SMRPG_PATCHES.update({a: _gate_flow for a in SMRPG_GATE_FLOWS})
 import functools as _ft
 SMRPG_PATCHES.update({a: _ft.partial(_cheat_entry, word=w, fn=f, what=t) for a, (w, f, t) in SMRPG_CHEAT_ENTRIES.items()})
+SMRPG_PATCHES.update({a: _ft.partial(_log_entry, word=w, fn=f, what=t) for a, (w, f, t) in SMRPG_LOG_ENTRIES.items()})
 SMRPG_PATCHES[CHEAT_SPEED_SITE] = _cheat_speed
 SMRPG_PATCHES[CHEAT_SPEED_ENTRY] = _ft.partial(_cheat_speed_enter, caller=CHEAT_SPEED_CALLER)
 SMRPG_PATCHES[CHEAT_ELITE_SITE] = _cheat_elite
@@ -1374,6 +1387,8 @@ def smrpg_patches(version):
         out[at(a)] = functools.partial(_gate_flow, word=word)
     for a, (word, fn, what) in SMRPG_CHEAT_ENTRIES.items():
         out[at(a)] = functools.partial(_cheat_entry, word=word, fn=fn, what=what)
+    for a, (word, fn, what) in SMRPG_LOG_ENTRIES.items():
+        out[at(a)] = functools.partial(_log_entry, word=word, fn=fn, what=what)
     out[at(CHEAT_SPEED_SITE)] = _cheat_speed
     out[at(CHEAT_SPEED_ENTRY)] = functools.partial(_cheat_speed_enter, caller=at(CHEAT_SPEED_CALLER))
     out[at(CHEAT_ELITE_SITE)] = _cheat_elite

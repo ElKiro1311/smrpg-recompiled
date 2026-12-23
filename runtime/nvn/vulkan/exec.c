@@ -1064,7 +1064,9 @@ void vk_prof_frame(uint64_t frame, uint64_t present_ns) {
 }
 
 // (the slow-frame log, slowframe.h; the game thread) running totals this file keeps anyway
-void renderer_slow_counters(uint64_t *submits, uint64_t *gpu_wait_ns, uint64_t *imports) {
+void renderer_slow_counters(uint64_t *submits, uint64_t *gpu_wait_ns, uint64_t *present_ns, uint64_t *imports) {
+    extern uint64_t g_vk_frame_waits[4];  // (device.c: [2], the time inside vkQueuePresentKHR)
+    *present_ns = __atomic_load_n(&g_vk_frame_waits[2], __ATOMIC_RELAXED);
     *submits = __atomic_load_n(&cum_submits, __ATOMIC_RELAXED);
     *gpu_wait_ns = __atomic_load_n(&cum_wait, __ATOMIC_RELAXED);
     *imports = (uint64_t)__atomic_load_n(&gc_imported, __ATOMIC_RELAXED);

@@ -123,6 +123,13 @@ uint64_t plat_thread_cpu_ns(void) {
     struct timespec ts;
     return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 ? (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec : 0;
 }
+uint64_t plat_thread_cpu_ns_of(pthread_t thread) {  // (no pthread_getcpuclockid here)
+    thread_basic_info_data_t info;
+    mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT;
+    if (thread_info(pthread_mach_thread_np(thread), THREAD_BASIC_INFO, (thread_info_t)&info, &n) != KERN_SUCCESS) return 0;
+    return ((uint64_t)info.user_time.seconds + info.system_time.seconds) * 1000000000ull +
+           ((uint64_t)info.user_time.microseconds + info.system_time.microseconds) * 1000ull;
+}
 
 void plat_sleep_until_ns(uint64_t t) {
     if (!tb.denom) mach_timebase_info(&tb);

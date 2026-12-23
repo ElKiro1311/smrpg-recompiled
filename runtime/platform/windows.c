@@ -158,14 +158,15 @@ static BOOL CALLBACK tsc_calibrate(PINIT_ONCE o, PVOID p, PVOID *c) {
     return TRUE;
 }
 #endif
-uint64_t plat_thread_cpu_ns(void) {
+uint64_t plat_thread_cpu_ns(void) { return plat_thread_cpu_ns_of((uintptr_t)GetCurrentThread()); }
+uint64_t plat_thread_cpu_ns_of(uintptr_t thread) {
 #if defined(__x86_64__) || defined(_M_X64)
     InitOnceExecuteOnce(&tsc_once, tsc_calibrate, NULL, NULL);
     ULONG64 cyc;
-    if (tsc_per_ns > 0 && QueryThreadCycleTime(GetCurrentThread(), &cyc)) return (uint64_t)((double)cyc / tsc_per_ns);
+    if (tsc_per_ns > 0 && QueryThreadCycleTime((HANDLE)thread, &cyc)) return (uint64_t)((double)cyc / tsc_per_ns);
 #endif
     FILETIME c, e, k, u;
-    if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return 0;
+    if (!GetThreadTimes((HANDLE)thread, &c, &e, &k, &u)) return 0;
     uint64_t kt = ((uint64_t)k.dwHighDateTime << 32) | k.dwLowDateTime, ut = ((uint64_t)u.dwHighDateTime << 32) | u.dwLowDateTime;
     return (kt + ut) * 100;  // (100 ns units)
 }
