@@ -56,6 +56,9 @@
 #include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/Support/raw_ostream.h"
 
+// (no path with the player's name in build.log, nor in what Python, clang and lld leave in .builder)
+#include "../../runtime/log_redact.c"
+
 LLD_HAS_DRIVER(mingw)
 
 #ifndef GAMELIB_ID
@@ -231,11 +234,29 @@ struct Log {
         va_end(ap);
         if (n > (int)sizeof b - 2) n = (int)sizeof b - 2;
         b[n++] = '\n';
+        b[n] = 0;
+        char out[sizeof b];
+        n = (int)rt_redact_str(out, sizeof out - 1, b);
+        if (n && out[n - 1] != '\n') out[n++] = '\n';
         std::lock_guard<std::mutex> g(m);
         DWORD w;
-        if (h != INVALID_HANDLE_VALUE) WriteFile(h, b, (DWORD)n, &w, NULL);
+        if (h != INVALID_HANDLE_VALUE) WriteFile(h, out, (DWORD)n, &w, NULL);
     }
 } g_log;
+
+// A compiler's or linker's messages, as their .log file keeps them (the window's message keeps the real paths)
+std::string redacted(const std::string &s) {
+    std::vector<char> out(s.size() * 6 + 64);  // (a mark can be longer than the name it replaces)
+    return std::string(out.data(), rt_redact_str(out.data(), out.size(), s.c_str()));
+}
+// The logs in a folder that something else wrote: the generator (Python) writes its own
+void redact_logs(const std::wstring &dir) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*.log").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do rt_redact_file(u8(dir + L"\\" + fd.cFileName).c_str()); while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
 
 // ------------------------------------------------------------------ la CPU (CPUID)
 std::string cpu_level() {
@@ -477,6 +498,7 @@ int py_gen(const Paths &P, const char *name, const char *base, const std::wstrin
     std::wstring wn = wide(name), nso = P.game + L"\\exefs\\" + wn, out = P.work + L"\\" + wn;
     std::wstring rc = P.work + L"\\gen_" + wn + L".rc";
     DeleteFileW(lp(rc).c_str());
+    struct Clean { const std::wstring &p; ~Clean() { rt_redact_file(u8(p).c_str()); } } clean{log};  // (after err)
     std::string code =
         "import sys, runpy\n"
         "_gt = " + pystr(P.py + L"\\gen\\tools") + "\n"
@@ -527,6 +549,7 @@ int py_gen(const Paths &P, const char *name, const char *base, const std::wstrin
 int py_overrides(const Paths &P, const std::wstring &out, std::string &err) {
     std::wstring log = P.work + L"\\overrides.log", rc = P.work + L"\\overrides.rc";
     DeleteFileW(lp(rc).c_str());
+    struct Clean { const std::wstring &p; ~Clean() { rt_redact_file(u8(p).c_str()); } } clean{log};  // (after err)
     std::string code =
         "import sys\n"
         "_gt = " + pystr(P.py + L"\\gen\\tools") + "\n"
@@ -784,7 +807,7 @@ void compile_worker(const std::shared_ptr<Build> &bs) {
         if (!ok) {
             if (sha.empty()) diag = "could not read " + u8(u.src);
             if (diag.empty()) diag = "clang did not say why";
-            write_file(b.P.work + L"\\" + wide(u.stem) + L".log", diag);
+            write_file(b.P.work + L"\\" + wide(u.stem) + L".log", redacted(diag));
             std::lock_guard<std::mutex> g(b.qm);
             if (!b.failed) {
                 b.failed = true;
@@ -825,8 +848,9 @@ extern "C" __declspec(dllexport) int build_game_code(const wchar_t *dest, int jo
     P.mingw_lib = P.tools + L"\\mingw\\lib";
     P.src = P.dest + L"\\gamelib-src";
     P.implib = P.dest + L"\\smrpg-recomp.dll.a";
+    rt_redact_file(u8(P.dest + L"\\build.log").c_str());  // (an earlier version's lines, before adding to them)
     g_log.open(P.dest + L"\\build.log");
-    struct Close { ~Close() { g_log.close(); } } close_log;
+    struct Close { const std::wstring &work; ~Close() { redact_logs(work); g_log.close(); } } close_log{P.work};
     auto step = [&](double f, const wchar_t *s) { if (progress) progress(ctx, f, s); };
     auto cancelled = [&] { return cancel && *cancel; };
 
@@ -1121,7 +1145,7 @@ extern "C" __declspec(dllexport) int build_game_code(const wchar_t *dest, int jo
     bool linked = link_lib(P, objs, tmp, diag);
     g_log("link: %.1f s", (GetTickCount() - tl) / 1000.0);
     if (!linked) {
-        write_file(P.work + L"\\link.log", diag);
+        write_file(P.work + L"\\link.log", redacted(diag));
         // (something that was kept is bad, a corrupted object or a wrong chunk count: next time, everything from
         // scratch)
         DeleteFileW(lp(P.work + L"\\gen.key").c_str());

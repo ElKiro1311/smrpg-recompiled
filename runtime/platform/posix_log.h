@@ -13,6 +13,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../log_redact.h"
+
 #define SESSION_LOG_BACKUPS 5
 
 static void session_log_backup(const char *dir, const char *name) {
@@ -90,7 +92,7 @@ static void session_log_open(const char *dir, char *path_out, size_t n) {
     time_t now = time(NULL);
     char when[64];
     strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    fprintf(stderr, "[log] %s, pid %d%s\n", when, (int)getpid(), append ? " (restarted)" : "");
+    rt_logf("[log] %s, pid %d%s\n", when, (int)getpid(), append ? " (restarted)" : "");
 }
 
 // The open-file limit: a macOS app starts with 256 (Linux usually 1024). Raised toward the hard limit (at most
@@ -101,7 +103,7 @@ static void session_log_open(const char *dir, char *path_out, size_t n) {
 static void raise_open_file_limit(void) {
     struct rlimit rl;
     if (getrlimit(RLIMIT_NOFILE, &rl)) {
-        fprintf(stderr, "[fd] open-file limit unknown (%s)\n", strerror(errno));
+        rt_logf("[fd] open-file limit unknown (%s)\n", strerror(errno));
         return;
     }
     rlim_t before = rl.rlim_cur, want = 10240;
@@ -109,7 +111,7 @@ static void raise_open_file_limit(void) {
     if (before != RLIM_INFINITY && before < want) {
         rl.rlim_cur = want;
         if (setrlimit(RLIMIT_NOFILE, &rl)) {
-            fprintf(stderr, "[fd] open-file limit %llu, could not raise it to %llu (%s)\n", (unsigned long long)before,
+            rt_logf("[fd] open-file limit %llu, could not raise it to %llu (%s)\n", (unsigned long long)before,
                     (unsigned long long)want, strerror(errno));
             return;
         }
@@ -117,6 +119,6 @@ static void raise_open_file_limit(void) {
     getrlimit(RLIMIT_NOFILE, &rl);
     char hard[32] = "unlimited";
     if (rl.rlim_max != RLIM_INFINITY) snprintf(hard, sizeof hard, "%llu", (unsigned long long)rl.rlim_max);
-    fprintf(stderr, "[fd] open-file limit %llu (was %llu, hard limit %s)\n", (unsigned long long)rl.rlim_cur,
+    rt_logf("[fd] open-file limit %llu (was %llu, hard limit %s)\n", (unsigned long long)rl.rlim_cur,
             (unsigned long long)before, hard);
 }

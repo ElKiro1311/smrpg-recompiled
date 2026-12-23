@@ -119,3 +119,4 @@ int main(void) {
     puts("PASS: IPC, mapping, mixing, permission, renewal, stop, stall, focus/menu, reconnect, unsupported, reset");
     return 0;
 }
+#include "../runtime/log_redact.c"  // (what LOG writes through; last: it includes windows.h)

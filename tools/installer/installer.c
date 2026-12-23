@@ -52,6 +52,8 @@
 #include <wchar.h>
 #include <cpuid.h>
 #include <zstd.h>
+// (no path with the player's name in install.log, nor in what RecompLauncher's setup step reads and keeps)
+#include "../../runtime/log_redact.c"
 
 #ifndef INSTALLER_VERSION
 #define INSTALLER_VERSION "0.0.0"
@@ -119,12 +121,13 @@ static void logf_(const char *fmt, ...) {
     va_start(ap, fmt);
     n += vsnprintf(line + n, sizeof line - n - 2, fmt, ap);
     va_end(ap);
-    if (n > (int)sizeof line - 2) n = (int)sizeof line - 2;
-    if (n > 0 && line[n - 1] != '\n') line[n++] = '\n';
+    char out[sizeof line];
+    n = (int)rt_redact_str(out, sizeof out - 1, line);  // (the screen keeps the real paths; the log does not)
+    if (n > 0 && out[n - 1] != '\n') out[n++] = '\n';
     EnterCriticalSection(&g_cs);
     if (g_log != INVALID_HANDLE_VALUE) {
         DWORD w;
-        WriteFile(g_log, line, (DWORD)n, &w, NULL);
+        WriteFile(g_log, out, (DWORD)n, &w, NULL);
     }
     LeaveCriticalSection(&g_cs);
 }
@@ -134,6 +137,7 @@ static void open_log(const wchar_t *dest) {
     swprintf(p, 1200, L"%ls\\install.log", dest);
     EnterCriticalSection(&g_cs);
     if (g_log != INVALID_HANDLE_VALUE) CloseHandle(g_log);
+    rt_redact_file(u8(p));  // (an earlier version's lines, before adding to them)
     g_log = CreateFileW(p, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     LeaveCriticalSection(&g_cs);
     logf_("==== installer %s", INSTALLER_VERSION);
@@ -147,7 +151,10 @@ static void progress_out(const char *line) {
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
     if (!g_progress || !h || h == INVALID_HANDLE_VALUE) return;
     DWORD w;
-    WriteFile(h, line, (DWORD)strlen(line), &w, NULL);
+    char out[4096];
+    size_t n = rt_redact_str(out, sizeof out - 1, line);
+    if (n && out[n - 1] != '\n') out[n++] = '\n';  // (cut: still one line)
+    WriteFile(h, out, (DWORD)n, &w, NULL);
 }
 static void progress_line(bool step, double frac, const wchar_t *en) {
     static DWORD last_t;
@@ -1135,7 +1142,7 @@ static int cmp_rel(const void *a, const void *b) { return strcmp(((const PFile *
 static int pack(const wchar_t *dir, const wchar_t *out) {
     wchar_t me[1200];
     GetModuleFileNameW(NULL, me, 1200);
-    if (!CopyFileW(me, out, FALSE)) { fwprintf(stderr, L"the installer could not be copied to %ls\n", out); return 1; }
+    if (!CopyFileW(me, out, FALSE)) { rt_logf("the installer could not be copied to %s\n", u8(out)); return 1; }
     HANDLE o = CreateFileW(out, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     LARGE_INTEGER end = {0}, zero = {0};
     if (o == INVALID_HANDLE_VALUE || !SetFilePointerEx(o, zero, &end, FILE_END)) return 1;
@@ -1154,13 +1161,13 @@ static int pack(const wchar_t *dir, const wchar_t *out) {
     for (int i = 0; i < n; i++) {
         HANDLE f = CreateFileW(fl[i].abs, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
         LARGE_INTEGER fs;
-        if (f == INVALID_HANDLE_VALUE || !GetFileSizeEx(f, &fs)) { fwprintf(stderr, L"could not read %ls\n", fl[i].abs); return 1; }
+        if (f == INVALID_HANDLE_VALUE || !GetFileSizeEx(f, &fs)) { rt_logf("could not read %s\n", u8(fl[i].abs)); return 1; }
         uint8_t *src = (uint8_t *)malloc((size_t)fs.QuadPart + 1);
         DWORD got = 0;
         if (!src || (fs.QuadPart && (!ReadFile(f, src, (DWORD)fs.QuadPart, &got, NULL) || got != (DWORD)fs.QuadPart))) return 1;
         CloseHandle(f);
         size_t rl = strlen(fl[i].rel);
-        if (!rl || rl >= 1024) { fprintf(stderr, "path too long: %s\n", fl[i].rel); return 1; }
+        if (!rl || rl >= 1024) { rt_logf("path too long: %s\n", fl[i].rel); return 1; }
         uint16_t pl = (uint16_t)rl;
         uint64_t size = (uint64_t)fs.QuadPart, comp = 0;
         LARGE_INTEGER here;
@@ -1173,7 +1180,7 @@ static int pack(const wchar_t *dir, const wchar_t *out) {
         while (w) {
             ZSTD_outBuffer zo = {ob, outcap, 0};
             size_t r = ZSTD_compressStream2(cc, &zo, &zi, ZSTD_e_end);
-            if (ZSTD_isError(r)) { fprintf(stderr, "zstd: %s\n", ZSTD_getErrorName(r)); return 1; }
+            if (ZSTD_isError(r)) { rt_logf("zstd: %s\n", ZSTD_getErrorName(r)); return 1; }
             w = write_all(o, ob, zo.pos);
             comp += zo.pos;
             if (r == 0) break;
@@ -1181,14 +1188,14 @@ static int pack(const wchar_t *dir, const wchar_t *out) {
         LARGE_INTEGER after, at = {.QuadPart = here.QuadPart + 2 + pl + 8};
         w = w && SetFilePointerEx(o, zero, &after, FILE_CURRENT) && SetFilePointerEx(o, at, NULL, FILE_BEGIN) &&
             write_all(o, &comp, 8) && SetFilePointerEx(o, after, NULL, FILE_BEGIN);
-        if (!w) { fprintf(stderr, "could not write %ls (error %lu)\n", out, GetLastError()); return 1; }
+        if (!w) { rt_logf("could not write %s (error %lu)\n", u8(out), GetLastError()); return 1; }
         free(src);
         count++, bytes += comp;
-        printf("%6.1f MB -> %6.1f MB  %s\n", size / 1e6, comp / 1e6, fl[i].rel);
+        rt_outf("%6.1f MB -> %6.1f MB  %s\n", size / 1e6, comp / 1e6, fl[i].rel);
     }
     uint8_t t[32];
     memcpy(t, &start, 8), memcpy(t + 8, &count, 8), memcpy(t + 16, &bytes, 8), memcpy(t + 24, PACK_MAGIC, 8);
-    if (!write_all(o, t, 32) || !CloseHandle(o)) { fprintf(stderr, "%ls could not be finished\n", out); return 1; }
+    if (!write_all(o, t, 32) || !CloseHandle(o)) { rt_logf("%s could not be finished\n", u8(out)); return 1; }
     printf("%llu files, %.1f MB compressed\n", (unsigned long long)count, bytes / 1e6);
     return n > 0 ? 0 : 1;
 }
@@ -2004,8 +2011,8 @@ static int check_game_cli(const wchar_t *picked) {
         swprintf(romfs, 1300, L"%ls\\romfs", root);
         ok = is_dir(romfs) || fail(L"The romfs folder is missing next to exefs.");
     }
-    if (ok) printf("ok: %s (Super Mario RPG %s)\n", u8(root), GAME_VERSIONS[g_version].label);
-    else printf("error: %s\n", u8(g_error));
+    if (ok) rt_outf("ok: %s (Super Mario RPG %s)\n", u8(root), GAME_VERSIONS[g_version].label);
+    else rt_outf("error: %s\n", u8(g_error));
     fflush(stdout);
     return ok ? 0 : 1;
 }
@@ -2013,6 +2020,7 @@ static int check_game_cli(const wchar_t *picked) {
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
     (void)prev, (void)cmdline;
     InitializeCriticalSection(&g_cs);
+    rt_redact_init();
     int argc = 0;
     wchar_t check[1200] = L"";  // (--check-game)
     bool relaunched = false;  // (--sin-cfg: this is already the copy opened without Control Flow Guard)

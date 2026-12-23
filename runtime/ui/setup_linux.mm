@@ -27,6 +27,7 @@
 #include <mutex>
 #include <string>
 
+#include "log_redact.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_vulkan.h"
@@ -97,7 +98,7 @@ static void start_setup(const std::string &folder) {
     g_result = -1, g_running = true, g_cancel = 0;
     g_folder = folder;
     g_t0 = now_s();
-    fprintf(stderr, "[setup] setting up from %s\n", folder.empty() ? "the copy kept in the data folder" : folder.c_str());
+    rt_logf("[setup] setting up from %s\n", folder.empty() ? "the copy kept in the data folder" : folder.c_str());
     pthread_t th;
     std::string *arg = new std::string(folder);
     if (pthread_create(&th, NULL, setup_thread, arg) == 0) {
@@ -165,7 +166,7 @@ static void SDLCALL on_pick(void *, const char *const *files, int) {
         g_pick_open = false;
     }
     if (!files) {  // (no folder window at all: neither xdg-desktop-portal nor zenity on this desktop)
-        fprintf(stderr, "[setup] no folder window: %s\n", SDL_GetError());
+        rt_logf("[setup] no folder window: %s\n", SDL_GetError());
         std::lock_guard<std::mutex> l(g_pick_lock);
         g_pick_error = tr("A folder window couldn't be opened: your desktop needs its file chooser "
                           "(xdg-desktop-portal) or zenity for that. Type the folder's path instead.");
@@ -331,7 +332,7 @@ static bool menu_write(const std::string &run, std::string &why) {
         snprintf(b, sizeof b, tr("The shortcut could not be written (%s)."), strerror(errno));
         return why = b, false;
     }
-    fprintf(stderr, "[setup] the applications menu's entry: %s/smrpg-recomp.desktop, starting %s\n", apps.c_str(),
+    rt_logf("[setup] the applications menu's entry: %s/smrpg-recomp.desktop, starting %s\n", apps.c_str(),
             run.c_str());
     return true;
 }
@@ -415,8 +416,8 @@ extern "C" void setup_linux_menu_refresh(void) {
     if (access(icon_to.c_str(), F_OK) != 0 && rt_resource("icon.png", "docs/icon/icon_512.png", icon, sizeof icon) &&
         mkdir_p(dir_of(icon_to)) && copy_bytes(icon, icon_to))
         utimensat(AT_FDCWD, (data + "/icons/hicolor").c_str(), NULL, 0);
-    if (write_file(path, text)) fprintf(stderr, "[setup] the applications menu's entry now starts %s\n", run.c_str());
-    else fprintf(stderr, "[setup] the applications menu's entry couldn't follow this program (%s)\n", strerror(errno));
+    if (write_file(path, text)) rt_logf("[setup] the applications menu's entry now starts %s\n", run.c_str());
+    else rt_logf("[setup] the applications menu's entry couldn't follow this program (%s)\n", strerror(errno));
 }
 
 // ------------------------------------------------------------------ fonts, controllers
@@ -783,7 +784,7 @@ extern "C" bool setup_linux_run(bool have_copy) {
             if (result == 0) page = READY, ready_t0 = now_s(), touched = false;
             else page = result == 2 ? CANCELLED : FAILED;
             g_focus_page = true;
-            fprintf(stderr, "[setup] %s\n", result == 0 ? "the game is ready" : result == 2 ? "cancelled" : "failed");
+            rt_logf("[setup] %s\n", result == 0 ? "the game is ready" : result == 2 ? "cancelled" : "failed");
         }
         {  // a folder just chosen (folder window, typed in, dropped): the setup starts on it
             std::string picked;

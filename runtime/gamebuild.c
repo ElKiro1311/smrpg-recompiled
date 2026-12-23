@@ -3,6 +3,7 @@
 #include "gamebuild.h"
 #include "build_cache.h"
 
+#include <dirent.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -43,12 +44,28 @@ static PlatProc g_procs[MAX_PROCS];
 static int g_nprocs;
 static bool g_quitting;
 
+// The compilers, the generator and the linker write their .log files themselves: once they have ended, the player's
+// name is taken out of them (log_redact.h). Not before: what the player reads of them keeps the real paths.
+static char g_logs_dir[1100];
+static void redact_logs(void) {
+    DIR *d = g_logs_dir[0] ? opendir(g_logs_dir) : NULL;
+    for (struct dirent *e; d && (e = readdir(d));) {
+        size_t n = strlen(e->d_name);
+        char path[1400];
+        if (n > 4 && !strcmp(e->d_name + n - 4, ".log") &&
+            snprintf(path, sizeof path, "%s" SEP "%s", g_logs_dir, e->d_name) < (int)sizeof path)
+            rt_redact_file(path);
+    }
+    if (d) closedir(d);
+}
+
 static void end_all(void) {
     pthread_mutex_lock(&g_plock);
     g_quitting = true;
     for (int i = 0; i < g_nprocs; i++) plat_proc_kill(g_procs[i]);
     g_nprocs = 0;
     pthread_mutex_unlock(&g_plock);
+    redact_logs();
 }
 
 static PlatProc spawn_proc(char **argv, const char *log, bool generator) {
@@ -359,7 +376,7 @@ static PlatProc start_compile(const Tools *t, const Unit *u) {
 }
 
 // ------------------------------------------------------------------ the build
-bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size_t why_size) {
+static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, size_t why_size) {
     uint64_t t0 = plat_now_ns();
     static bool registered;
     if (!registered) registered = true, atexit(end_all);
@@ -710,5 +727,13 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     LOG("[gamebuild] reused %d objects, compiled %d objects\n", reused, compiled);
     LOG("[gamebuild] %s in %.0fs\n", ok ? "done" : cancelled ? "cancelled" : "failed", (double)(plat_now_ns() - t0) / 1e9);
     if (ok && o->progress) o->progress(1, "Finishing...");
+    return ok;
+}
+
+bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size_t why_size) {
+    snprintf(g_logs_dir, sizeof g_logs_dir, "%s" SEP ".gamebuild", game_dir);
+    redact_logs();  // (left by a build that was cut short)
+    bool ok = run_build(game_dir, o, why, why_size);
+    redact_logs();
     return ok;
 }

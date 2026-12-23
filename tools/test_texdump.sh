@@ -35,14 +35,15 @@ clang -std=c11 -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter $DEF
     -c "${WROOT}/runtime/nvn/vulkan/texpack.c" -o "${WOUT}/obj/texpack_main.o"
 clang -std=c11 -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter $DEFS -I"${WROOT}/tools" $INCS \
     -c "${WROOT}/tools/test_texdump.c" -o "${WOUT}/obj/test.o"
+clang -std=gnu11 -O2 -c "${WROOT}/runtime/log_redact.c" -o "${WOUT}/obj/log_redact.o"
 
-clang "${WOUT}/obj/test.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_main${EXE}"
-clang "${WOUT}/obj/test.o" "${WOUT}/obj/texpack_small.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_small${EXE}"
-clang "${WOUT}/obj/test.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_off${EXE}"
-clang "${WOUT}/obj/test.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_race${EXE}"
-clang "${WOUT}/obj/test.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_many${EXE}"
-clang "${WOUT}/obj/test.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_marks${EXE}"
-clang "${WOUT}/obj/test.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_bigquit${EXE}"
+clang "${WOUT}/obj/test.o" "${WOUT}/obj/log_redact.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_main${EXE}"
+clang "${WOUT}/obj/test.o" "${WOUT}/obj/log_redact.o" "${WOUT}/obj/texpack_small.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_small${EXE}"
+clang "${WOUT}/obj/test.o" "${WOUT}/obj/log_redact.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_off${EXE}"
+clang "${WOUT}/obj/test.o" "${WOUT}/obj/log_redact.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_race${EXE}"
+clang "${WOUT}/obj/test.o" "${WOUT}/obj/log_redact.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_many${EXE}"
+clang "${WOUT}/obj/test.o" "${WOUT}/obj/log_redact.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_marks${EXE}"
+clang "${WOUT}/obj/test.o" "${WOUT}/obj/log_redact.o" "${WOUT}/obj/texpack_main.o" -L/c/msys64/ucrt64/lib -lSDL3 -o "${WOUT}/test_texdump_bigquit${EXE}"
 [ "${1:-}" = build ] && exit 0
 
 fail=0

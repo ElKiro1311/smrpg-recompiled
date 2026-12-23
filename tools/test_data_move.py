@@ -25,7 +25,7 @@ elif sys.platform == 'darwin':
     flags = [f'-I{brew}/include', f'-L{brew}/lib', '-lSDL3']
 extra = {'macos': ['-framework', 'CoreFoundation'], 'linux': ['-pthread', '-ldl'],
          'windows': ['-D_FILE_OFFSET_BITS=64', '-D_POSIX_THREAD_SAFE_FUNCTIONS', '-D_CRT_RAND_S',
-                     '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX', '-lwinmm', '-lole32', '-lshell32', '-lcomdlg32', '-luuid', '-ladvapi32']}[plat]
+                     '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX', '-lwinmm', '-lole32', '-lshell32', '-lcomdlg32', '-luuid', '-ladvapi32', '-lpdh']}[plat]
 NOTES = ('.lasrecomp_move_to', '.lasrecomp_move_from', '.lasrecomp_incomplete')
 ENTRIES = ('save', 'rando', 'larecomp.ini', 'fonts', 'cache', 'extracted')
 
@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as directory:
     S = Path(directory).resolve()
     exe = S / ('data-move-test.exe' if os.name == 'nt' else 'data-move-test')
     subprocess.run(shlex.split(os.environ.get('CC', 'clang')) +
-                   ['-std=gnu11', '-Iruntime', 'runtime/paths.c', f'runtime/platform/{plat}.c',
+                   ['-std=gnu11', '-Iruntime', 'runtime/paths.c', 'runtime/log_redact.c', f'runtime/platform/{plat}.c',
                     'tools/test_data_move.c', '-o', str(exe)] + flags + extra, cwd=ROOT, check=True)
     start, home = S / 'start', S / 'home'
     start.mkdir()

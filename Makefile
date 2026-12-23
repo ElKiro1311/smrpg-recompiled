@@ -372,7 +372,7 @@ LAUNCHER_ZIP := build/dist/SMRPG-Recomp-$(APP_VER)$(if $(filter 1,$(WITH_STREAML
 INST_LIBS  := -static -lzstd -lcomctl32 -lcomdlg32 -lole32 -luuid -lshell32 -luser32 -lgdi32
 BUILDER    := build/builder
 # (-fno-exceptions and NDEBUG, as LLVM release: its safety net jumps with longjmp, with no destructors in between)
-$(BUILDER)/builder.dll: tools/installer/game_builder.cpp $(GAMELIB_SRCS) Makefile
+$(BUILDER)/builder.dll: tools/installer/game_builder.cpp runtime/log_redact.c runtime/log_redact.h $(GAMELIB_SRCS) Makefile
 	@mkdir -p $(dir $@) build/tmp-builder  # (the temporary files, outside what is distributed)
 	TMP="$$(cygpath -w build/tmp-builder)" TEMP="$$(cygpath -w build/tmp-builder)" \
 	$(CXX) -O2 -std=c++17 -fno-exceptions -DNDEBUG -Wall -Wno-unused-function -shared $(PATHMAP) \

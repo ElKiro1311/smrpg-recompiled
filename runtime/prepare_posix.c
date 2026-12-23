@@ -32,6 +32,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "log_redact.h"
 #include "app_name.h"
 #include "game_addresses.h"
 #include "gamebuild.h"
@@ -191,7 +192,7 @@ static bool copy_root(const char *picked, char *out, size_t n, char *why, size_t
             if (k == 1) {
                 snprintf(t, sizeof t, "%s/%s", full, names[0]);
                 snprintf(full, sizeof full, "%s", t);
-                fprintf(stderr, "[prepare] Found the game's files in %s\n", full);
+                rt_logf("[prepare] Found the game's files in %s\n", full);
             } else if (k > 1) {
                 if (why && wn) {
                     char list[4 * (NAME_MAX + 3) + 8] = "";
@@ -253,7 +254,7 @@ static bool check_exefs(const char *root, char *why, size_t n) {
     char id[33];
     for (int i = 0; i < 16; i++) snprintf(id + 2 * i, 3, "%02x", nso[0x40 + i]);
     const GameVersion *v = game_version_by_build_id(nso + 0x40);
-    fprintf(stderr, "[prepare] exefs/main: build ID %s (%s)\n", id, v ? v->label : "unknown version");
+    rt_logf("[prepare] exefs/main: build ID %s (%s)\n", id, v ? v->label : "unknown version");
     if (!v) {
         snprintf(why, n, setup_tr("Your copy is another version of the game (build %.16s): " APP_NAME " works with "
                  "versions 1.0.0 and 1.0.1 of the game."), id);
@@ -295,7 +296,7 @@ static void walk_romfs(Walk *w, const char *rel, int depth) {
     snprintf(dir, sizeof dir, "%s/romfs%s%s", w->root, *rel ? "/" : "", rel);
     DIR *d = opendir(dir);
     if (!d) {
-        fprintf(stderr, "[prepare] %s could not be read: %s\n", dir, strerror(errno));
+        rt_logf("[prepare] %s could not be read: %s\n", dir, strerror(errno));
         w->error = true;
         return;
     }
@@ -315,7 +316,7 @@ static void walk_romfs(Walk *w, const char *rel, int depth) {
                 snprintf(g, sizeof g, "romfs/%s", r);
                 if (!glist_add(w->files, g, (uint64_t)st.st_size)) w->error = true;
             } else if (!game_romfs_exefs_copy(w->root, r, (uint64_t)st.st_size) && ++w->other <= 10) {
-                fprintf(stderr, "[prepare] RomFS: %s (%llu bytes) is not a file of %s: not used\n", r,
+                rt_logf("[prepare] RomFS: %s (%llu bytes) is not a file of %s: not used\n", r,
                         (unsigned long long)st.st_size, game_version()->label);
             }
         }
@@ -461,7 +462,7 @@ static bool clear_copy(const char *had, char *why, size_t n) {
     for (int i = 1; i < 3; i++)
         if (!remove_tree(sub[i], &k))
             return snprintf(why, n, setup_tr("%s/%s could not be removed (%s)."), where, sub[i], strerror(errno)), false;
-    if (k) fprintf(stderr, "[prepare] the copy in " DEST " was %s: its %d files removed\n", had, k);
+    if (k) rt_logf("[prepare] the copy in " DEST " was %s: its %d files removed\n", had, k);
     return true;
 }
 
@@ -539,7 +540,7 @@ static int put_copy(const char *root, const GList *files, double f0, double f1, 
                 copy_status(&c);
                 continue;
             }
-            fprintf(stderr, "[prepare] no hard links from the copy to %s (%s): copying\n", DEST, strerror(errno));
+            rt_logf("[prepare] no hard links from the copy to %s (%s): copying\n", DEST, strerror(errno));
             link_ok = false;  // (another drive, or a file system without them: everything left is copied)
         }
         if (!space_checked) {  // (the room for what is left, and for the game code built after it)
@@ -565,7 +566,7 @@ static int put_copy(const char *root, const GList *files, double f0, double f1, 
         if (!r) return snprintf(why, n, setup_tr("%s could not be copied to %s (%s)."), src, dst, strerror(errno)), 0;
         copied++;
     }
-    fprintf(stderr, "[prepare] %s: %d files linked, %d copied, %d already there\n", DEST, linked, copied, kept);
+    rt_logf("[prepare] %s: %d files linked, %d copied, %d already there\n", DEST, linked, copied, kept);
     remove(SOURCE);
     progress(true, f1, "%s", setup_tr("Your copy of the game is in place"));
     return 1;
@@ -645,7 +646,7 @@ int prepare_run(const char *game, const PrepareCb *cb, void *ud, volatile int *c
     if (!*rt_data_root()) rt_paths_init();
     char data[PATH_MAX];
     if (!getcwd(data, sizeof data)) snprintf(data, sizeof data, ".");
-    fprintf(stderr, "[prepare] " APP_NAME " " APP_VERSION ": the copy %s, the data folder %s\n", game ? root : "(the one kept "
+    rt_logf("[prepare] " APP_NAME " " APP_VERSION ": the copy %s, the data folder %s\n", game ? root : "(the one kept "
             "in " DEST ")", data);
     char cut[PATH_MAX];
     if (!game && copy_source(cut, sizeof cut)) {  // (a copy cut short: it goes on from the folder it came from)
@@ -654,7 +655,7 @@ int prepare_run(const char *game, const PrepareCb *cb, void *ud, volatile int *c
         if (access(t, R_OK) != 0 || !copy_root(cut, root, sizeof root, NULL, 0))
             return failed(setup_tr("Your copy of the game was only partly put in place, from %s, which can't be found "
                                    "now: choose your copy again (what was put in place is kept)."), cut);
-        fprintf(stderr, "[prepare] the copy from %s was cut short: it goes on from there\n", root);
+        rt_logf("[prepare] the copy from %s was cut short: it goes on from there\n", root);
         game = root;
     }
     if (!game) {
@@ -670,7 +671,7 @@ int prepare_run(const char *game, const PrepareCb *cb, void *ud, volatile int *c
     snprintf(m, sizeof m, DEST "/exefs/main");
     uint8_t ia[0x20], ib[0x20];
     bool same = !game || !main_id(root, ia) || (main_id(DEST, ib) && !memcmp(ia, ib, sizeof ia));
-    if (!same) fprintf(stderr, "[prepare] the copy is another version than the one in " DEST ": it is put in place again\n");
+    if (!same) rt_logf("[prepare] the copy is another version than the one in " DEST ": it is put in place again\n");
     if (same && access(m, R_OK) == 0 && is_dir(DEST "/romfs") && gamelib_present(DEST)) {
         progress(true, 1, "%s", setup_tr("Already built"));
         return 0;
@@ -710,14 +711,14 @@ int prepare_run(const char *game, const PrepareCb *cb, void *ud, volatile int *c
 // process and what it started, as before (the launcher ends the tree).
 static void cli_progress(void *ud, double f, const char *text, int step) {
     (void)ud;
-    printf("progress %.3f %s\n", f, text);
+    rt_outf("progress %.3f %s\n", f, text);
     fflush(stdout);
-    if (step) fprintf(stderr, "[prepare] %s\n", text);
+    if (step) rt_logf("[prepare] %s\n", text);
 }
 
 static int failed_cli(const char *why) {
-    fprintf(stderr, "[prepare] failed: %s\n", why);
-    printf("error: %s\n", why);
+    rt_logf("[prepare] failed: %s\n", why);
+    rt_outf("error: %s\n", why);
     fflush(stdout);
     return 1;
 }
@@ -732,8 +733,8 @@ static int check_game_cli(const char *picked) {
         snprintf(p, sizeof p, "%s/romfs", root);
         if (!(ok = is_dir(p))) snprintf(why, sizeof why, "The romfs folder is missing next to exefs in %s.", root);
     }
-    if (ok) printf("ok: %s\n", root);
-    else printf("error: %s\n", why);
+    if (ok) rt_outf("ok: %s\n", root);
+    else rt_outf("error: %s\n", why);
     fflush(stdout);
     return ok ? 0 : 1;
 }

@@ -1,4 +1,5 @@
 // LAS Recomp entry: load modules, set up the kernel, run nn::init::Start on the main thread.
+#include "log_redact.h"
 #include "app_name.h"
 #include <SDL3/SDL.h>
 #include <stdbool.h>
@@ -224,7 +225,7 @@ static void log_startup_info(void) {
     char ram[32] = "RAM unknown";
     if (si.ram && tenths % 10) snprintf(ram, sizeof ram, "%llu.%llu GB RAM", tenths / 10, tenths % 10);
     else if (si.ram) snprintf(ram, sizeof ram, "%llu GB RAM", tenths / 10);
-    fprintf(stderr, "[info] " APP_NAME " " APP_VERSION " (base %s), %s, %s%s, %s%s%s\n", larecomp_version(),
+    rt_logf("[info] " APP_NAME " " APP_VERSION " (base %s), %s, %s%s, %s%s%s\n", larecomp_version(),
             si.os[0] ? si.os : "unknown OS",
             si.cpu[0] ? si.cpu : "unknown CPU", cores, ram, si.package ? ", " : "", si.package ? si.package : "");
 }
@@ -242,7 +243,7 @@ static void build_cli_progress(double f, const char *step) {
     if (k == last && !strcmp(step, last_step)) return;
     last = k;
     snprintf(last_step, sizeof last_step, "%s", step);
-    printf("progress %.3f %s\n", f, step);
+    rt_outf("progress %.3f %s\n", f, step);
     fflush(stdout);
 }
 static int build_game_cli(const char *game_dir) {
@@ -253,7 +254,7 @@ static int build_game_cli(const char *game_dir) {
     GameBuildOpts o = {build_cli_progress, jobs, NULL};
     char why[256] = "";
     if (!gamebuild_run(game_dir, &o, why, sizeof why)) {
-        printf("error %s%s\n", why, gamebuild_cfg_stopped() ? " (Windows exploit protection, \"Control Flow Guard\", "
+        rt_outf("error %s%s\n", why, gamebuild_cfg_stopped() ? " (Windows exploit protection, \"Control Flow Guard\", "
                                                                "stopped the generator)"
                                  : gamebuild_killed() ? " (the system killed a compiler: not enough memory)" : "");
         fflush(stdout);
@@ -339,7 +340,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--build-game")) {
             static char dir[1024];
             if (!realpath(argv[i + 1], dir)) {  // (before rt_paths_init: the path is relative to where we started)
-                printf("error the folder %s does not exist\n", argv[i + 1]);
+                rt_outf("error the folder %s does not exist\n", argv[i + 1]);
                 return 1;
             }
             rt_paths_init();

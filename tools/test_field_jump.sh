@@ -15,6 +15,6 @@ if command -v cygpath >/dev/null 2>&1; then WINTMP=$(cygpath -w "$PWD/$OUT/tmp" 
 TMPDIR="$PWD/$OUT/tmp" TMP="$WINTMP" TEMP="$WINTMP" export TMPDIR TMP TEMP
 CC=${CC:-clang}
 $CC -O2 -w -Iruntime -D_FILE_OFFSET_BITS=64 tools/test_field_jump.c \
-    runtime/hle/field_jump.c runtime/hle/minigame_rate.c -o "$OUT/test_field_jump"
+    runtime/hle/field_jump.c runtime/hle/minigame_rate.c runtime/log_redact.c -o "$OUT/test_field_jump"
 "$OUT/test_field_jump" basic
 LARECOMP_MINIGAME_60=0 "$OUT/test_field_jump" mg60off

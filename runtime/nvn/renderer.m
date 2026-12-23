@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <SDL3/SDL_timer.h>
 
+#include "log_redact.h"
 #include "maxwell/shader.h"
 #include "nvn.h"
 #include "renderer.h"
@@ -2650,7 +2651,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     if (!cp->ready) { stat_skipped++; return; }
     static int trace = -1;
     if (trace < 0) trace = getenv("LARECOMP_TRACE_CS") != NULL;
-#define CST(x) do { if (trace) { fprintf(stderr, "[cs] %s\n", x); fflush(stderr); } } while (0)
+#define CST(x) do { if (trace) { rt_logf("[cs] %s\n", x); fflush(stderr); } } while (0)
     CST("end_pass");
     end_pass();
     td_flush_shader_textures(5, cp->si);

@@ -9,6 +9,7 @@
 // Elsewhere, or when the data folder is not the program's own: the release's page opens in the browser.
 // LARECOMP_NO_UPDATE_CHECK=1: no check (test runs, which set LARECOMP_NO_LAUNCHER or LARECOMP_INPUT, make none either).
 // LARECOMP_UPDATE_JSON=<file>: (test) that file instead of GitHub's answer.
+#include "log_redact.h"
 #include "../app_name.h"
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -127,14 +128,14 @@ static void *check_thread(void *) {
     bool pre = body.find("\"prerelease\": true") != std::string::npos || body.find("\"prerelease\":true") != std::string::npos;
     if (tag.empty() || pre || !newer(tag.c_str(), APP_VERSION) || page.rfind("https://github.com/" UPDATE_REPO "/", 0)) {
         g_state = U_CLOSED;
-        if (!tag.empty()) fprintf(stderr, "[update] latest release %s: nothing to offer (this build %s)\n", tag.c_str(), APP_VERSION);
+        if (!tag.empty()) rt_logf("[update] latest release %s: nothing to offer (this build %s)\n", tag.c_str(), APP_VERSION);
         return NULL;
     }
     std::string skipped;
     read_file(skip_file(), skipped, 256);
     while (!skipped.empty() && (skipped.back() == '\n' || skipped.back() == '\r' || skipped.back() == ' ')) skipped.pop_back();
     if (skipped == tag) {
-        fprintf(stderr, "[update] %s is out; the player chose not to be told about it again\n", tag.c_str());
+        rt_logf("[update] %s is out; the player chose not to be told about it again\n", tag.c_str());
         g_state = U_CLOSED;
         return NULL;
     }
@@ -155,7 +156,7 @@ static void *check_thread(void *) {
         }
         at = end;
     }
-    fprintf(stderr, "[update] %s is out (this build %s)%s\n", tag.c_str(), APP_VERSION,
+    rt_logf("[update] %s is out (this build %s)%s\n", tag.c_str(), APP_VERSION,
             url.empty() ? "" : sha.empty() ? ", installer without a checksum: only its page" : ", with its installer");
     pthread_mutex_lock(&g_lock);
     g_tag = tag, g_page = page;
@@ -200,7 +201,7 @@ static void fail(const char *why) {
     pthread_mutex_lock(&g_lock);
     g_error = why;
     pthread_mutex_unlock(&g_lock);
-    fprintf(stderr, "[update] %s\n", why);
+    rt_logf("[update] %s\n", why);
     g_state = U_FAILED;
 }
 
@@ -225,11 +226,13 @@ static void *download_thread(void *) {
         if (g_cancel) {
             plat_proc_kill(p);
             remove(part.c_str());
+            rt_redact_file(log.c_str());  // (curl's messages name the files it writes, under the user's TEMP)
             g_state = U_CLOSED;
             return NULL;
         }
         SDL_Delay(200);
     }
+    rt_redact_file(log.c_str());  // (curl's messages name the files it writes, under the user's TEMP)
     struct stat st;
     if (r != 0 || stat(part.c_str(), &st) != 0 || (size && (unsigned long long)st.st_size != size)) {
         remove(part.c_str());

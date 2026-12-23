@@ -1,4 +1,5 @@
 // macOS host layer (runtime/platform.h).
+#include "log_redact.h"
 #include "../app_name.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <crt_externs.h>
@@ -76,6 +77,7 @@ void plat_system_info(PlatSysInfo *si) {
 }
 
 void plat_init(void) {
+    rt_redact_init();  // (the names no log carries: before the first line and the crash handler)
     log_to_file_in_app();
     raise_open_file_limit();
 }
@@ -235,7 +237,7 @@ void plat_print_backtrace(void) {
     void *bt[64];
     int n = backtrace(bt, 64);
     char **syms = backtrace_symbols(bt, n);
-    for (int i = 0; i < n; i++) fprintf(stderr, "  %s\n", syms[i]);
+    for (int i = 0; i < n; i++) rt_logf("  %s\n", syms[i]);
 }
 
 static void crash_handler(int sig, siginfo_t *si, void *ctx) {

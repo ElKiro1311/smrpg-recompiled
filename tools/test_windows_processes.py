@@ -16,6 +16,7 @@ harness = r'''
 #include <assert.h>
 #include <stdio.h>
 #include "platform.h"
+#define rt_logf(...) fprintf(stderr, __VA_ARGS__)  // (log_redact.h: the log itself is not under test)
 static bool reject_job;
 static BOOL assign_job(HANDLE job, HANDLE process) {
     if (reject_job) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }

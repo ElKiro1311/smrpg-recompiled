@@ -10,6 +10,7 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #endif
+#include "log_redact.h"
 #include "../app_name.h"
 #include <SDL3/SDL.h>
 #include <ctype.h>
@@ -83,7 +84,7 @@ static void save_png(id<MTLTexture> tex, const char *path) {
         CGImageDestinationAddImage(dest, img, NULL);
         CGImageDestinationFinalize(dest);
         CFRelease(dest);
-    } else fprintf(stderr, "[launcher] can't write %s\n", path);
+    } else rt_logf("[launcher] can't write %s\n", path);
     CFRelease(url), CGImageRelease(img), CGContextRelease(ctx), CGColorSpaceRelease(cs);
 }
 #endif
@@ -153,7 +154,7 @@ static void *update_thread(void *) {
         if (tag_rank(tag) > best_rank) best_rank = tag_rank(tag), best = tag;
         at = q2;
     }
-    if (!best.empty()) fprintf(stderr, "[launcher] update available: %s (this build %s)\n", best.c_str(), LARECOMP_VERSION);
+    if (!best.empty()) rt_logf("[launcher] update available: %s (this build %s)\n", best.c_str(), LARECOMP_VERSION);
     pthread_mutex_lock(&g_update_lock);
     g_update_tag = best;
     pthread_mutex_unlock(&g_update_lock);
@@ -199,7 +200,7 @@ static int count_files(const std::string &dir, int depth = 0, uint64_t *bytes = 
             if (bytes) *bytes += (uint64_t)st.st_size;
             if (check && !game_romfs_check_file(check->check, p.c_str() + check->base, (uint64_t)st.st_size) &&
                 check->odd++ < ROMFS_ODD_LOGGED)
-                fprintf(stderr, "[launcher] romfs: not one of the game's files: %s (%llu bytes)\n", p.c_str() + check->base,
+                rt_logf("[launcher] romfs: not one of the game's files: %s (%llu bytes)\n", p.c_str() + check->base,
                         (unsigned long long)st.st_size);
         }
     }
@@ -243,7 +244,7 @@ static std::string check_copied_files(const std::string &root) {
         int missing = game_romfs_check_end(check.check);
         g_romfs_missing = missing;
         if (check.copies)
-            fprintf(stderr, "[launcher] romfs: %d %s of the game code at the root, ignored\n", check.copies,
+            rt_logf("[launcher] romfs: %d %s of the game code at the root, ignored\n", check.copies,
                     check.copies == 1 ? "copy" : "copies");
         if (check.odd > ROMFS_ODD_LOGGED)
             fprintf(stderr, "[launcher] romfs: %d more files that aren't the game's\n", check.odd - ROMFS_ODD_LOGGED);
@@ -362,7 +363,7 @@ static void find_game(const std::string &dir, int depth, std::string &exefs, std
 static bool build_id_ok(const std::string &exefs) {
     char label[32];
     const char *v = game_release_label(exefs.c_str(), label, sizeof label);
-    fprintf(stderr, "[launcher] game files: %s\n", v ? (std::string("version ") + v).c_str() : "an unsupported version");
+    rt_logf("[launcher] game files: %s\n", v ? (std::string("version ") + v).c_str() : "an unsupported version");
     return v != NULL;
 }
 
@@ -428,7 +429,7 @@ static bool build_game_code(void) {
     g_build_frac = 0;
     bool ok = gamebuild_run(g_root.c_str(), &o, why, sizeof why);
     if (!ok) {
-        fprintf(stderr, "[launcher] game code: %s\n", why);
+        rt_logf("[launcher] game code: %s\n", why);
         if (g_cancel_build) set_job("Compilation cancelled. Completed files are kept.");
         else if (gamebuild_cfg_stopped())
             set_job("The game code didn't build", true,
@@ -461,7 +462,7 @@ static void *extract_thread(void *) {
     if (exefs.empty() || romfs.empty()) { set_failure(unusable ? FAIL_UNUSABLE : FAIL_NOT_FOUND); goto done; }
     if (!build_id_ok(exefs)) { set_failure(FAIL_VERSION); goto done; }
     if (int have = count_files(romfs); have < ROMFS_FILES) {  // (an incomplete copy: refused before copying it)
-        fprintf(stderr, "[launcher] %s: %d of %d romfs files\n", romfs.c_str(), have, (int)ROMFS_FILES);
+        rt_logf("[launcher] %s: %d of %d romfs files\n", romfs.c_str(), have, (int)ROMFS_FILES);
         set_failure(FAIL_MISSING, have);
         goto done;
     }
@@ -515,7 +516,7 @@ done:
 static const char *const PICKER_FAILED = "Couldn't open a folder window";
 static std::string picker_hint(const char *what) {
     std::string err = SDL_GetError();
-    fprintf(stderr, "[launcher] %s window: %s\n", what, err.c_str());
+    rt_logf("[launcher] %s window: %s\n", what, err.c_str());
 #ifdef __linux__
     return std::string("" APP_NAME " opens the ") + what + " window through your desktop's file chooser "
            "(xdg-desktop-portal) or zenity. Install either one, then try again.";
@@ -1520,7 +1521,7 @@ extern "C" void launcher_run(const char *root) {
         g_src = t;
         g_busy = true;
         extract_thread(NULL);
-        fprintf(stderr, "[launcher] setup: %s -> %s\n", g_job.c_str(), check_game_files(g_root).empty() ? "READY" : "NOT READY");
+        rt_logf("[launcher] setup: %s -> %s\n", g_job.c_str(), check_game_files(g_root).empty() ? "READY" : "NOT READY");
         exit(0);
     }
     if (const char *t = getenv("LARECOMP_LAUNCHER_SETUP")) {  // (test) <folder>: Set up started on the start screen
@@ -1550,13 +1551,13 @@ extern "C" void launcher_run(const char *root) {
         bool ok = rt_remove_game_files(g_root.c_str());
         game_files_changed();
         status = check_game_files(g_root);
-        fprintf(stderr, "[launcher] delete %.1f GB: %s -> %s\n", gb, ok ? "ok" : "refused", status.c_str());
+        rt_logf("[launcher] delete %.1f GB: %s -> %s\n", gb, ok ? "ok" : "refused", status.c_str());
         if (!status.empty()) { g_bg = 0; page = SETUP; }
     }
     if (g_onedrive < 0) {  // (once per launch: a "Title screen" reboot keeps it)
         const char *t = getenv("LARECOMP_TEST_ONEDRIVE");
         g_onedrive = t ? atoi(t) != 0 : plat_onedrive_synced(rt_data_root());
-        if (g_onedrive) fprintf(stderr, "[launcher] the data folder is synced by OneDrive%s: %s\n",
+        if (g_onedrive) rt_logf("[launcher] the data folder is synced by OneDrive%s: %s\n",
                                 g_settings.onedrive_kept ? " (kept there)" : "", rt_data_root());
     }
     // the shader preparation of every later start: in the background (first setups and updates do theirs above)
@@ -1583,7 +1584,7 @@ extern "C" void launcher_run(const char *root) {
         }
         if (g_prep_wait && !g_bg_prep) {
             g_prep_wait = false, play = true;
-            fprintf(stderr, "[launcher] shader preparation %s: playing\n", g_prep_skip ? "skipped" : "done");
+            rt_logf("[launcher] shader preparation %s: playing\n", g_prep_skip ? "skipped" : "done");
         }
         if (play) break;
         menu_apply_window_requests(win);  // (the Video tab's Fullscreen)

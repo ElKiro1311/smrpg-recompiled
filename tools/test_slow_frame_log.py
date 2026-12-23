@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory(dir=ROOT / 'build') as directory:  # (the compi
     path['TMP'] = path['TEMP'] = path['TMPDIR'] = directory
     exe = Path(directory) / ('smrpg-recomp.exe' if os.name == 'nt' else 'slow-frame-test')
     subprocess.run(shlex.split(compiler) + ['-std=gnu11', '-O1', '-Iruntime', 'runtime/nvn/slowframe.c',
-                                            'tools/test_slow_frame_log.c', '-o', str(exe), '-lpthread'],
+                                            'runtime/log_redact.c', 'tools/test_slow_frame_log.c', '-o', str(exe), '-lpthread'],
                    cwd=ROOT, check=True, env=path)
     failed = 0
     for name, value, want in (('the default limits', None, PLAYING),

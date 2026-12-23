@@ -1,5 +1,6 @@
 // Linux host layer (runtime/platform.h). x86-64 and aarch64.
 #define _GNU_SOURCE
+#include "log_redact.h"
 #include "../app_name.h"
 #include <SDL3/SDL.h>
 #include <dlfcn.h>
@@ -65,7 +66,7 @@ static int g_uffd = -1, g_pagemap = -1;
 static uint64_t g_wt_lo, g_wt_hi, g_wt_page;
 
 static void wt_off(const char *why) {
-    fprintf(stderr, "[plat] no page write tracking: %s (%s)\n", why, strerror(errno));
+    rt_logf("[plat] no page write tracking: %s (%s)\n", why, strerror(errno));
     if (g_pagemap >= 0) close(g_pagemap);
     if (g_uffd >= 0) close(g_uffd);  // (unregisters the window)
     g_pagemap = g_uffd = -1;
@@ -103,8 +104,8 @@ static void wt_init(uint64_t lo, uint64_t hi) {
 void plat_write_tracking_off(const char *why) {
     if (g_uffd < 0 && g_pagemap < 0) return;
     const char *e = getenv("LARECOMP_WRITE_TRACKING");
-    if (e && atoi(e)) { fprintf(stderr, "[plat] page write tracking kept on (LARECOMP_WRITE_TRACKING=1): %s\n", why); return; }
-    fprintf(stderr, "[plat] page write tracking off: %s\n", why);
+    if (e && atoi(e)) { rt_logf("[plat] page write tracking kept on (LARECOMP_WRITE_TRACKING=1): %s\n", why); return; }
+    rt_logf("[plat] page write tracking off: %s\n", why);
     if (g_pagemap >= 0) close(g_pagemap);
     if (g_uffd >= 0) close(g_uffd);
     g_pagemap = g_uffd = -1;
@@ -175,7 +176,7 @@ static int soft_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, int
         if (mprotect((void *)(uintptr_t)(g_soft_lo + p * SOFT_PAGE), (q - p) * SOFT_PAGE, PROT_READ)) {
             static int warned;
             if (warned++ < 5)
-                fprintf(stderr, "[plat] soft tracking: mprotect %llx +%llu pages failed: %s\n",
+                rt_logf("[plat] soft tracking: mprotect %llx +%llu pages failed: %s\n",
                         (unsigned long long)(g_soft_lo + p * SOFT_PAGE), (unsigned long long)(q - p), strerror(errno));
         }
         atomic_fetch_add(&g_soft_protects, 1);
@@ -230,7 +231,7 @@ void plat_release(uint64_t addr, uint64_t size) {
     uint64_t a = (addr + pg - 1) & ~(pg - 1), e = (addr + size) & ~(pg - 1);  // (whole host pages only: platform.h)
     static int nlog;
     if (a < e && madvise((void *)(uintptr_t)a, e - a, MADV_DONTNEED) && nlog++ < 8)
-        fprintf(stderr, "[plat] release %llx+%llx failed: %s\n", (unsigned long long)a, (unsigned long long)(e - a),
+        rt_logf("[plat] release %llx+%llx failed: %s\n", (unsigned long long)a, (unsigned long long)(e - a),
                 strerror(errno));
 }
 
@@ -392,6 +393,7 @@ void plat_system_info(PlatSysInfo *si) {
 }
 
 void plat_init(void) {
+    rt_redact_init();  // (the names no log carries: before the first line and the crash handler)
     log_to_file_without_terminal();
     raise_open_file_limit();
     require_cpu();
@@ -485,10 +487,10 @@ void plat_print_backtrace(void) {
         if (!s && ours) s = rt_host_fn_name(pc, &off);
         const char *mod = di.dli_fname ? (strrchr(di.dli_fname, '/') ? strrchr(di.dli_fname, '/') + 1 : di.dli_fname) : "?";
         uint64_t moff = pc - (uint64_t)(uintptr_t)di.dli_fbase;
-        if (s && ours) fprintf(stderr, "  #%-2d %016llx %s+%llx (lasrecomp+%llx)\n", i, (unsigned long long)pc, s,
+        if (s && ours) rt_logf("  #%-2d %016llx %s+%llx (lasrecomp+%llx)\n", i, (unsigned long long)pc, s,
                                (unsigned long long)off, (unsigned long long)moff);
-        else if (s) fprintf(stderr, "  #%-2d %016llx %s+%llx (%s)\n", i, (unsigned long long)pc, s, (unsigned long long)off, mod);
-        else fprintf(stderr, "  #%-2d %016llx %s+%llx\n", i, (unsigned long long)pc, mod, (unsigned long long)moff);
+        else if (s) rt_logf("  #%-2d %016llx %s+%llx (%s)\n", i, (unsigned long long)pc, s, (unsigned long long)off, mod);
+        else rt_logf("  #%-2d %016llx %s+%llx\n", i, (unsigned long long)pc, mod, (unsigned long long)moff);
     }
 }
 

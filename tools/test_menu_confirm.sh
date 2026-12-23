@@ -20,6 +20,6 @@ FLAGS="-O2 -w -Iruntime -Iruntime/nvn -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAF
     -DNOMINMAX"
 $CC $FLAGS -Drt_game_menu_poll=real_menu_poll -Drt_game_menu_current=real_menu_current \
     -Drt_game_menu_name=real_menu_name -c runtime/hle/game_menu.c -o "$OUT/game_menu.o"
-$CC $FLAGS tools/test_menu_confirm.c runtime/hle/menu_confirm.c "$OUT/game_menu.o" -o "$OUT/test_menu_confirm" -lSDL3
+$CC $FLAGS tools/test_menu_confirm.c runtime/hle/menu_confirm.c runtime/log_redact.c "$OUT/game_menu.o" -o "$OUT/test_menu_confirm" -lSDL3
 unset LARECOMP_PAD_TYPE LARECOMP_INPUT
 "$OUT/test_menu_confirm"

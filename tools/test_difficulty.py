@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as directory:
     directory = Path(directory)
     exe = directory / ('difficulty-test.exe' if os.name == 'nt' else 'difficulty-test')
     subprocess.run(shlex.split(os.environ.get('CC', 'clang')) +
-                   ['-std=gnu11', '-Iruntime', 'runtime/settings.c', 'runtime/cosmetic_colour.c', 'tools/test_difficulty.c',
+                   ['-std=gnu11', '-Iruntime', 'runtime/settings.c', 'runtime/log_redact.c', 'runtime/cosmetic_colour.c', 'tools/test_difficulty.c',
                     '-o', str(exe), '-lm'], cwd=ROOT, check=True)
     ini = directory / 'test.ini'
     env = dict(os.environ, LARECOMP_SETTINGS=str(ini))

@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as tmp:
     exe=tmp/('cache-test.exe' if os.name=='nt' else 'cache-test')
     cxx=shlex.split(os.environ.get('CXX','clang++'))
     subprocess.run(cxx+['-x','c++','-std=c++17','-pthread','-Iruntime',
-                        'runtime/build_cache.cpp','tools/test_build_cache.cpp',
+                        'runtime/build_cache.cpp','runtime/log_redact.c','tools/test_build_cache.cpp',
                         '-o',str(exe)],cwd=root,check=True)
     data = tmp/'data'
     if os.name == 'nt':

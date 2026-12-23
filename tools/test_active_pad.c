@@ -115,3 +115,4 @@ int main(void) {
     puts("PASS: press / stick on port 2 takes the game's pad and holds stay held; drift and in-use guard; unplug fallback");
     return 0;
 }
+#include "../runtime/log_redact.c"  // (what LOG writes through; last: it includes windows.h)

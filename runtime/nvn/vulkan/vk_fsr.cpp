@@ -23,6 +23,7 @@
 #include "../../../third_party/amd-fsr/upscalers/include/ffx_upscale.h"
 #include "../../../third_party/amd-fsr/api/include/vk/ffx_api_vk.h"
 #include "vk_fsr.h"
+#include "log_redact.h"
 #include "../../ui/tr.h"
 
 static void flog(const char *fmt, ...) {  // (a single write per line, like rt_log)
@@ -34,7 +35,7 @@ static void flog(const char *fmt, ...) {  // (a single write per line, like rt_l
     if (n < 0) return;
     if (n > (int)sizeof b - 2) n = (int)sizeof b - 2;
     b[n++] = '\n';
-    fwrite(b, 1, (size_t)n, stderr);
+    rt_logf("%.*s", n, b);  // (log_redact.h)
 }
 
 static struct {

@@ -4,6 +4,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "log_redact.h"
 #include "hle.h"
 #include "kernel.h"
 #include "nvn/slowframe.h"  // (kernel_top_threads)
@@ -744,7 +745,7 @@ out:
 
 // ------------------------------------------------------------------ debug output
 static void debug_string(uint64_t p, uint64_t len) {
-    fprintf(stderr, "[guest] %.*s", (int)len, (const char *)(uintptr_t)p);
+    rt_logf("[guest] %.*s", (int)len, (const char *)(uintptr_t)p);
     if (len && ((const char *)(uintptr_t)p)[len - 1] != '\n') fputc('\n', stderr);
 }
 

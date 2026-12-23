@@ -1,4 +1,5 @@
 // Windows host layer (runtime/platform.h).
+#include "log_redact.h"
 #include "../app_name.h"
 #include <windows.h>
 #include <psapi.h>
@@ -271,7 +272,7 @@ static BOOL CALLBACK pcore_init(PINIT_ONCE o, PVOID p, PVOID *c) {
                         "allows %d + %d: no CPU sets (the affinity decides), power throttling off\n", all_p, all_e, ok_p, ok_e);
     } else {
         pcore_how = " (performance-core CPU sets)";
-        fprintf(stderr, "[pcore] hybrid CPU: %d performance + %d efficiency logical processors%s; game/render/vsync "
+        rt_logf("[pcore] hybrid CPU: %d performance + %d efficiency logical processors%s; game/render/vsync "
                         "threads prefer the %d performance ones, power throttling off\n", all_p, all_e,
                 filter && (ok_p != all_p || ok_e != all_e) ? " (affinity-limited)" : "", ok_p);
     }
@@ -291,7 +292,7 @@ void plat_thread_perf_core(int role) {
     static volatile LONG logged;  // (once per role: a reboot's new game thread applies the same, quietly)
     static const char *const names[] = {"game", "render", "vsync"};
     if (role < 0 || role > 2 || (InterlockedOr(&logged, 1 << role) & (1 << role))) return;
-    fprintf(stderr, "[pcore] %s thread: power throttling %s%s%s\n", names[role], thr ? "off" : "unchanged (refused)",
+    rt_logf("[pcore] %s thread: power throttling %s%s%s\n", names[role], thr ? "off" : "unchanged (refused)",
             pcore_how, sets ? "" : " (CPU sets refused)");
 }
 
@@ -589,6 +590,7 @@ void plat_system_info(PlatSysInfo *si) {
 }
 
 void plat_init(void) {
+    rt_redact_init();  // (the names no log carries: before the first line and the crash handler)
     { extern void plat_sampler_start(void); plat_sampler_start(); }  // (debug: LARECOMP_SAMPLE, at the end of this file)
     {   // (SMRPG: "Restart the game", plat_spawn_self) the previous copy ends first: its caches and settings, written
         char pid[24];
@@ -778,7 +780,7 @@ void plat_print_backtrace(void) {
         uint64_t pc = (uint64_t)(uintptr_t)bt[i], off = 0;
         const char *s = plat_symbol(pc, &off);
         if (!s) s = rt_host_fn_name(pc, &off);
-        if (s) fprintf(stderr, "  #%-2d %016llx %s+%llx\n", i, (unsigned long long)pc, s, (unsigned long long)off);
+        if (s) rt_logf("  #%-2d %016llx %s+%llx\n", i, (unsigned long long)pc, s, (unsigned long long)off);
         else fprintf(stderr, "  #%-2d %016llx lasrecomp+%llx\n", i, (unsigned long long)pc,
                      (unsigned long long)(pc - exe));
     }
@@ -892,7 +894,7 @@ static PlatProc spawn_child(const char *const argv[], const char *log_path, bool
         }
     }
     if (!ok) ok = CreateProcessW(app, wcmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &si, &pi);
-    if (!ok) fprintf(stderr, "[plat] could not start %s (error %lu)\n", argv[0], GetLastError());
+    if (!ok) rt_logf("[plat] could not start %s (error %lu)\n", argv[0], GetLastError());
     CloseHandle(log);
     if (!ok) return 0;
     // A separate job per helper: cancelling one compiler also stops its children immediately,
@@ -910,7 +912,7 @@ static PlatProc spawn_child(const char *const argv[], const char *log_path, bool
         !AssignProcessToJobObject(job, pi.hProcess)) {
         // A restricted parent job can prevent assignment. Still run the helper, as before jobs were added;
         // cancellation can stop this process only in that case, not its descendants.
-        fprintf(stderr, "[plat] could not supervise %s (error %lu); starting without a job\n", argv[0], GetLastError());
+        rt_logf("[plat] could not supervise %s (error %lu); starting without a job\n", argv[0], GetLastError());
         if (job) CloseHandle(job);
         job = NULL;
     }
@@ -1078,7 +1080,7 @@ bool plat_launch_detached(const char *exe, const char *args) {
                              NULL, &si, &pi);
     if (!ok) ok = CreateProcessW(wexe, wcmd, NULL, NULL, FALSE, CREATE_NEW_PROCESS_GROUP, NULL, NULL, &si, &pi);
     if (!ok) {
-        fprintf(stderr, "[plat] %s could not be started (error %lu)\n", exe, GetLastError());
+        rt_logf("[plat] %s could not be started (error %lu)\n", exe, GetLastError());
         return false;
     }
     CloseHandle(pi.hThread);
@@ -1234,8 +1236,10 @@ static void smp_write(const char *path) {
             GetModuleFileNameA(m, name, sizeof name);
             va -= (uint64_t)(uintptr_t)m;  // (the loader rewrites ImageBase in the loaded header: the file's is read later)
         }
-        for (char *c = name; *c; c++) if (*c == ' ') *c = '?';  // (one field)
-        fprintf(f, "%lu %s 0x%llx %u\n", (unsigned long)smp_tab[i].tid, name, (unsigned long long)va, smp_tab[i].n);
+        char kept[MAX_PATH + 16];  // (a module under the user's AppData: an overlay's)
+        rt_redact_str(kept, sizeof kept, name);
+        for (char *c = kept; *c; c++) if (*c == ' ') *c = '?';  // (one field)
+        fprintf(f, "%lu %s 0x%llx %u\n", (unsigned long)smp_tab[i].tid, kept, (unsigned long long)va, smp_tab[i].n);
     }
     fclose(f);
 }

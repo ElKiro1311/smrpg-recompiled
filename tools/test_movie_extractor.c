@@ -138,3 +138,4 @@ int main(int argc, char **argv) {
     movie_reset();
     puts("PASS: extractor source changes/failures and decoder destruction/reboot release packets, frames, queued output, scaler and RGBA");
 }
+#include "../runtime/log_redact.c"  // (what LOG writes through; last: it includes windows.h)

@@ -124,3 +124,4 @@ int main(void) {
          "cancel kept for WaitSynchronization; atomic address arbiter updates");
     return 0;
 }
+#include "../runtime/log_redact.c"  // (what LOG writes through; last: it includes windows.h)

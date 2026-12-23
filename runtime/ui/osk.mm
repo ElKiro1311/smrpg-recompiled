@@ -11,6 +11,7 @@
 #include <atomic>
 #include <string>
 
+#include "log_redact.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "osk.h"
@@ -64,10 +65,10 @@ bool ui_input_text(const char *label, char *buf, size_t size, ImGuiInputTextFlag
     static int in_view;
     if (test) in_view_id = id, in_view = 10;
     if (in_view_id == id && in_view > 0 && in_view--) ImGui::SetScrollHereY(0.5f);
-    if (test) fprintf(stderr, "[osk] test: %s field %s\n", test == 2 ? "typing in" : "cursor on", label);
+    if (test) rt_logf("[osk] test: %s field %s\n", test == 2 ? "typing in" : "cursor on", label);
     static std::string last;  // (test runs: what the field holds, as it changes)
     const char *tf = getenv("LARECOMP_FIELD_FOCUS");
-    if (tf && !strncmp(tf, label, strlen(label)) && tf[strlen(label)] == ':' && last != buf) { last = buf; fprintf(stderr, "[osk] test: %s = \"%s\"%s\n", label, buf, g.ActiveId == id ? " (typing)" : ""); }
+    if (tf && !strncmp(tf, label, strlen(label)) && tf[strlen(label)] == ':' && last != buf) { last = buf; rt_logf("[osk] test: %s = \"%s\"%s\n", label, buf, g.ActiveId == id ? " (typing)" : ""); }
     s_cancelled_now = false;
     if (s.done && s.done_field == id && ImGui::GetFrameCount() - s.done_frame <= 1) {
         if (s.done > 0) r = true;

@@ -2,6 +2,7 @@
 // Generated source and logs survive interruption, but are removed after successful publication.
 #include "build_cache.h"
 #include "cache_sha256.h"
+#include "log_redact.h"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -370,7 +371,7 @@ extern "C" bool build_cache_publish(BuildCache *c, const char *name, const char 
         fs::remove(c->root / "previous-id", ec);
         try { finish(c); }
         catch (const std::exception &e) { // The installed library is already good; cleanup can be retried with Clear.
-            fprintf(stderr, "[gamebuild] cache cleanup: %s\n", e.what());
+            rt_logf("[gamebuild] cache cleanup: %s\n", e.what());
             build_cache_failed(c);
         }
         return true;

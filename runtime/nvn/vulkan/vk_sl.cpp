@@ -41,6 +41,7 @@
 #include "../../../third_party/nvidia-streamline/include/sl_pcl.h"
 #include "../../../third_party/nvidia-streamline/include/sl_reflex.h"
 #include "../../settings.h"
+#include "log_redact.h"
 #include "../../ui/tr.h"
 #include "vk.h"
 #include "vk_sl.h"
@@ -58,7 +59,7 @@ static void flog(const char *fmt, ...) {  // (a single write per line, like rt_l
     if (n < 0) return;
     if (n > (int)sizeof b - 2) n = (int)sizeof b - 2;
     b[n++] = '\n';
-    fwrite(b, 1, (size_t)n, stderr);
+    rt_logf("%.*s", n, b);  // (log_redact.h)
 }
 
 namespace {

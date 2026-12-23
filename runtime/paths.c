@@ -1,4 +1,5 @@
 // Data root and shipped resources (runtime/paths.h).
+#include "log_redact.h"
 #include "app_name.h"
 #include <SDL3/SDL.h>
 #include <dirent.h>
@@ -96,7 +97,7 @@ static bool writable(const char *dir) {
 }
 
 static void fail(const char *msg) {
-    fprintf(stderr, "%s\n", msg);
+    rt_logf("%s\n", msg);
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "" APP_NAME "", msg, NULL);
     exit(1);
 }
@@ -217,7 +218,7 @@ static bool pointer_root(const char *home, char *out, size_t n) {
     join(p, sizeof p, home, POINTER_FILE);
     if (!read_line(p, out, n)) return false;
     if (in_app(out)) {
-        fprintf(stderr, "[paths] %s points into the app (%s): ignored\n", p, out);
+        rt_logf("[paths] %s points into the app (%s): ignored\n", p, out);
         return false;
     }
     return true;
@@ -263,7 +264,7 @@ static bool remove_entries(const char *dir) {
 // An unfinished copy (MARK_PARTIAL) in dir removed: what a move had put there
 static void remove_partial(const char *dir) {
     char p[1100];
-    fprintf(stderr, "[paths] removing an unfinished copy of the data in %s\n", dir);
+    rt_logf("[paths] removing an unfinished copy of the data in %s\n", dir);
     remove_entries(dir);
     join(p, sizeof p, dir, NOTE_FROM);
     remove(p);
@@ -288,7 +289,7 @@ static void finish_moves(const char *root, void (*progress)(int, double)) {
     join(note, sizeof note, root, NOTE_FROM);
     if (read_line(note, other, sizeof other)) {
         if (!overlap(root, other) && is_dir(other)) {
-            fprintf(stderr, "[paths] removing the old copy of the data in %s\n", other);
+            rt_logf("[paths] removing the old copy of the data in %s\n", other);
             join(p, sizeof p, other, NOTE_TO);
             remove(p);  // (first: that folder can never undo this move)
             for (size_t i = 0; i < N_ENTRIES; i++) {
@@ -325,7 +326,7 @@ void rt_paths_init(void) {
                                                   {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 2, "Quit"}};
             const SDL_MessageBoxData box = {SDL_MESSAGEBOX_WARNING, NULL, "" APP_NAME "", msg, 3, b, NULL};
             int k = 2;
-            if (!SDL_ShowMessageBox(&box, &k)) fprintf(stderr, "%s\n", msg);
+            if (!SDL_ShowMessageBox(&box, &k)) rt_logf("%s\n", msg);
             if (k == 2) exit(1);
             if (k == 1) {  // (the data there stays; the start screen can switch back to it)
                 char p[1100];
@@ -347,7 +348,7 @@ void rt_paths_init(void) {
         fail(msg);
     }
     if (!getcwd(g_root, sizeof g_root)) snprintf(g_root, sizeof g_root, "%s", root);
-    fprintf(stderr, "[paths] data: %s\n", g_root);
+    rt_logf("[paths] data: %s\n", g_root);
     if (!g_dev && !(env && *env)) finish_moves(g_root, NULL);
 }
 
@@ -386,12 +387,12 @@ static bool game_dir_want(char *want, size_t n) {
 static bool game_dir_ok(const char *game_dir) {
     char want[1100], got[1100];
     if (is_link(game_dir)) {
-        fprintf(stderr, "[paths] %s is a link (symlink / junction): its game files are not ours to delete\n", game_dir);
+        rt_logf("[paths] %s is a link (symlink / junction): its game files are not ours to delete\n", game_dir);
         return false;
     }
     if (!game_dir_want(want, sizeof want) || !resolve(game_dir, got, sizeof got)) return false;
     if (!path_eq(want, got)) {
-        fprintf(stderr, "[paths] %s resolves to %s, not the data folder's %s\n", game_dir, got, want);
+        rt_logf("[paths] %s resolves to %s, not the data folder's %s\n", game_dir, got, want);
         return false;
     }
     return true;
@@ -401,14 +402,14 @@ bool rt_remove_game_file(const char *game_dir, const char *name) {
     bool known = false;
     for (size_t i = 0; i < sizeof GAME_FILES / sizeof *GAME_FILES; i++) known |= !strcmp(name, GAME_FILES[i]);
     if (!known || !game_dir_ok(game_dir)) {
-        fprintf(stderr, "[paths] refusing to delete %s/%s (not app-created game files in the data root)\n", game_dir, name);
+        rt_logf("[paths] refusing to delete %s/%s (not app-created game files in the data root)\n", game_dir, name);
         return false;
     }
     char p[1100];
     snprintf(p, sizeof p, "%s" SEP "%s", game_dir, name);
     if (!exists(p) && !is_link(p)) return true;
     if (is_link(p)) {
-        fprintf(stderr, "[paths] refusing to delete %s (a link)\n", p);
+        rt_logf("[paths] refusing to delete %s (a link)\n", p);
         return false;
     }
     // the entry itself must resolve inside <data root>/extracted too (belt and braces: neither it nor game_dir is a link)
@@ -416,7 +417,7 @@ bool rt_remove_game_file(const char *game_dir, const char *name) {
     size_t wl = game_dir_want(want, sizeof want) ? strlen(want) : 0;
     if (!wl || !resolve(p, got, sizeof got) || strlen(got) <= wl || !path_prefix(got, want, wl) ||
         (got[wl] != '/' && got[wl] != '\\')) {
-        fprintf(stderr, "[paths] refusing to delete %s (resolves outside %s)\n", p, wl ? want : "the data folder");
+        rt_logf("[paths] refusing to delete %s (resolves outside %s)\n", p, wl ? want : "the data folder");
         return false;
     }
     return is_dir(p) ? plat_remove_tree(p) : remove(p) == 0;  // (plat_remove_tree doesn't follow links inside)
@@ -424,7 +425,7 @@ bool rt_remove_game_file(const char *game_dir, const char *name) {
 
 bool rt_remove_game_files(const char *game_dir) {
     if (!game_dir_ok(game_dir)) {
-        fprintf(stderr, "[paths] refusing to delete game files in %s (not <data root>/extracted)\n", game_dir);
+        rt_logf("[paths] refusing to delete game files in %s (not <data root>/extracted)\n", game_dir);
         return false;
     }
     bool ok = true;
@@ -738,7 +739,7 @@ bool rt_data_use(const char *to, char *err, size_t n) {
         snprintf(err, n, "Couldn't save the data folder's location in %s.", g_home);
         return false;
     }
-    fprintf(stderr, "[paths] data folder: %s from the next start\n", to);
+    rt_logf("[paths] data folder: %s from the next start\n", to);
     return true;
 }
 
@@ -760,7 +761,7 @@ bool rt_data_move(const char *to, void (*progress)(int step, double frac), char 
     join(q, sizeof q, from, NOTE_TO);
     bool ok = m.buf && m.buf2 && write_line(p, from) && write_line(q, abs_to);
     if (!ok) move_fail(&m, "Couldn't write to", abs_to);
-    fprintf(stderr, "[paths] moving the data (%.2f GB) from %s to %s\n", m.total / 1e9, from, abs_to);
+    rt_logf("[paths] moving the data (%.2f GB) from %s to %s\n", m.total / 1e9, from, abs_to);
     for (int step = 0; step < 2 && ok; step++) {  // copy, then check every file of the copy
         m.step = step, m.done = 0;
         moved(&m, 0);
@@ -782,13 +783,13 @@ bool rt_data_move(const char *to, void (*progress)(int step, double frac), char 
     }
     if (ok && !point_to(abs_to)) ok = false, snprintf(err, n, "Couldn't save the data folder's location in %s.", g_home);
     if (!ok) {
-        fprintf(stderr, "[paths] move failed: %s\n", err);
+        rt_logf("[paths] move failed: %s\n", err);
         remove_partial(abs_to);
         join(q, sizeof q, from, NOTE_TO);
         remove(q);
         return false;
     }
-    fprintf(stderr, "[paths] data moved to %s\n", abs_to);
+    rt_logf("[paths] data moved to %s\n", abs_to);
     finish_moves(abs_to, progress);  // (the old copy; interrupted, the next start finishes it)
     return true;
 }
@@ -796,7 +797,7 @@ bool rt_data_move(const char *to, void (*progress)(int step, double frac), char 
 void rt_paths_restart(void) {
     fprintf(stderr, "[paths] restarting\n");
     fflush(stderr);
-    if (chdir(g_start) != 0) fprintf(stderr, "[paths] can't go back to %s\n", g_start);  // (not the old data folder:
+    if (chdir(g_start) != 0) rt_logf("[paths] can't go back to %s\n", g_start);  // (not the old data folder:
     plat_exec(NULL);                                                                     //  dev mode there)
 }
 

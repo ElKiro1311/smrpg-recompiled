@@ -36,6 +36,7 @@
 #include "../../../third_party/amd-fsr/framegeneration/include/ffx_framegeneration.h"
 #include "../../../third_party/amd-fsr/framegeneration/include/vk/ffx_api_framegeneration_vk.h"
 #include "vk_fg.h"
+#include "log_redact.h"
 #include "../../ui/tr.h"
 
 extern "C" void vk_queue_lock(void);    // (record.c) the game queue
@@ -51,7 +52,7 @@ static void flog(const char *fmt, ...) {  // (a single write per line, like rt_l
     if (n < 0) return;
     if (n > (int)sizeof b - 2) n = (int)sizeof b - 2;
     b[n++] = '\n';
-    fwrite(b, 1, (size_t)n, stderr);
+    rt_logf("%.*s", n, b);  // (log_redact.h)
 }
 
 namespace {

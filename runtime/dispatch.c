@@ -5,6 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "log_redact.h"
 #include "gamelib.h"
 #include "hle.h"
 
@@ -332,7 +333,7 @@ bool rt_fault_watch(uint64_t fa, uint64_t pc) {
             last_frame = fr, last_pc = pc;
             uint64_t lo = 0;
             const char *ls = host_sym(lr, &lo);
-            fprintf(stderr, "[watch] frame %llu +%#llx pc %s lr %s+%llx\n", (unsigned long long)fr,
+            rt_logf("[watch] frame %llu +%#llx pc %s lr %s+%llx\n", (unsigned long long)fr,
                     (unsigned long long)(fa - g_watch_lo), host_sym(pc, NULL) ? host_sym(pc, NULL) : "?", ls ? ls : "?", (unsigned long long)lo);
         }
         static char seen[64][48];
@@ -345,7 +346,7 @@ bool rt_fault_watch(uint64_t fa, uint64_t pc) {
         for (int i = 0; i < nseen; i++) found |= !strcmp(seen[i], key);
         if (!found && nseen < 64) {
             snprintf(seen[nseen++], 48, "%s", key);
-            fprintf(stderr, "[watch] +%#llx by %s\n", fa - g_watch_lo, nm);
+            rt_logf("[watch] +%#llx by %s\n", fa - g_watch_lo, nm);
         }
     }
     plat_protect(watch_page, PLAT_PAGE, PLAT_PROT_RW);
@@ -356,7 +357,7 @@ void rt_fault_report(const char *what, uint64_t fa, uint64_t pc, uint64_t lr) {
     rt_crash_fault(what, fa, pc);
     uint64_t po = 0, lo = 0;
     const char *ps = host_sym(pc, &po), *ls = host_sym(lr, &lo);
-    fprintf(stderr, "\n*** %s accessing %#llx\n    host pc %llx (%s+%llx)\n    host lr %llx (%s)\n", what,
+    rt_logf("\n*** %s accessing %#llx\n    host pc %llx (%s+%llx)\n    host lr %llx (%s)\n", what,
             (unsigned long long)fa, (unsigned long long)pc, ps ? ps : "?", (unsigned long long)po,
             (unsigned long long)lr, ls ? ls : "?");
     // SMRPG (diagnostics): LARECOMP_CRASH_HOLD=<s> keeps the process alive that many seconds before the dump and the

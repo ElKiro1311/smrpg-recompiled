@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "log_redact.h"
 #include "imgui.h"
 #include "imgui_internal.h"  // (SetKeyOwner, NavCursorVisible)
 
@@ -173,7 +174,7 @@ static bool test_press(const char *label) {
         }
     }
     if (q.empty() || renderer_present_count() < q.front().at || (q.front().label != label && q.front().label != tr(label))) return false;
-    fprintf(stderr, "[menu] test: pressed \"%s\" on frame %llu\n", label, (unsigned long long)renderer_present_count());
+    rt_logf("[menu] test: pressed \"%s\" on frame %llu\n", label, (unsigned long long)renderer_present_count());
     q.erase(q.begin());
     return true;
 }
