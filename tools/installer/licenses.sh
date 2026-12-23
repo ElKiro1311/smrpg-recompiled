@@ -91,7 +91,8 @@ build/gen-venv/Scripts/python.exe -I - "$(cygpath -w "$D/sources/installer-sourc
 import glob, sys, zipfile
 fs = sorted(glob.glob('tools/installer/*')) + ['LICENSE', 'Makefile', 'docs/icon/icon.ico',
                                                   'runtime/game_addresses/romfs_files.h',  # (installer.c includes it)
-                                                  'runtime/log_redact.c', 'runtime/log_redact.h']  # (and these)
+                                                  'runtime/log_redact.c', 'runtime/log_redact.h',  # (and these)
+                                                  'runtime/platform/win_machine.h']
 with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
     for f in fs:
         z.write(f, 'installer-source/' + f.replace('\\', '/'))

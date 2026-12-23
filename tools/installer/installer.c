@@ -17,6 +17,7 @@
 // not put there again), and the build keeps what is already compiled. Installing over an earlier installation updates
 // it: the saves (save/) and the settings (larecomp.ini) stay.
 // Log: <folder>\install.log (and the program's when building, <folder>\build.log).
+// On a PC with an ARM processor it says so and does none of this (ARM_NOTICE; SMRPG_SETUP_ON_ARM=1 tries anyway).
 //
 // Packing (`make installer`): installer.exe --pack <program folder> <output.exe>: this .exe, followed by every file of
 // the folder compressed with zstd and an index at the end.
@@ -54,6 +55,7 @@
 #include <zstd.h>
 // (no path with the player's name in install.log, nor in what RecompLauncher's setup step reads and keeps)
 #include "../../runtime/log_redact.c"
+#include "../../runtime/platform/win_machine.h"  // (the PC's real processor: ARM)
 
 #ifndef INSTALLER_VERSION
 #define INSTALLER_VERSION "0.0.0"
@@ -99,6 +101,7 @@ static volatile LONG g_cancel;
 static HWND g_wnd;
 static HMODULE g_builder;  // builder.dll, once loaded (it stays: see leave)
 static bool g_cfg_blocked;   // Control Flow Guard forced and it could not be removed (cfg_active): no building
+static bool g_arm_stop;      // an ARM PC: no setup at all (arm_stops_setup)
 #define WM_APP_PROGRESS (WM_APP + 1)
 #define WM_APP_DONE (WM_APP + 2)
 
@@ -217,6 +220,31 @@ static bool fail(const wchar_t *fmt, ...) {  // the reason, for whoever is insta
         LeaveCriticalSection(&g_cs);
     }
     return false;
+}
+
+// ======================================================================== ARM PCs
+// The setup does not work on a PC with an ARM processor yet (issue #27: Windows emulates this program there, the game
+// code generator carries an emulator of its own, and the build died halfway with 0xC00000FF). It is looked at first,
+// before anything is created, copied or removed. SMRPG_SETUP_ON_ARM=1 goes on as before, and install.log says so. Only
+// the setup stops: a game set up on another PC and copied there is not looked at.
+#define EXIT_ARM 4  // (recomplauncher.json's exit_codes)
+static const wchar_t ARM_NOTICE[] =
+    L"This PC has an ARM processor (a Snapdragon, for example), and the game can't be set up on it yet. You can set it "
+    L"up on a PC with an Intel or AMD processor and copy the whole folder here.";
+
+static bool arm_pc(void) { return win_native_machine() == IMAGE_FILE_MACHINE_ARM64; }
+
+static bool arm_stops_setup(void) {
+    wchar_t e[4];
+    return arm_pc() && !(GetEnvironmentVariableW(L"SMRPG_SETUP_ON_ARM", e, 4) == 1 && e[0] == L'1');
+}
+
+// The windowless setup's "error: " line. Unlike the others, in the player's language: it is not a fault to report but
+// what the player has to do, and RecompLauncher shows it to them.
+static void arm_error_line(void) {
+    char line[1200];
+    snprintf(line, sizeof line, "error: %s\n", u8(tr(ARM_NOTICE)));
+    progress_out(line);
 }
 
 // ======================================================================== files
@@ -1485,6 +1513,8 @@ static DWORD WINAPI install_thread(void *arg) {
     if (check_dest(g_dest, g_game)) {
         open_log(g_dest);
         logf_("game: %s; destination: %s", u8(g_game), u8(g_dest));
+        logf_("this PC's processor: %s", arm_pc() ? "arm64 (SMRPG_SETUP_ON_ARM=1: going on with the setup, which is "
+                                                     "not expected to work on it)" : "x64");
         bool desk = false, start = false, already = false;
         Game game;
         memset(&game, 0, sizeof game);
@@ -1588,6 +1618,12 @@ static void layout(HWND w) {
         HWND c = GetDlgItem(w, L[i].id);
         SetWindowPos(c, NULL, S(L[i].x), S(L[i].y), S(L[i].cx), S(L[i].cy), SWP_NOZORDER | SWP_NOACTIVATE);
         if (L[i].f) SendMessageW(c, WM_SETFONT, (WPARAM)*L[i].f, TRUE);
+    }
+    if (g_arm_stop) {  // (the notice, whole: in the progress bar's room too, and in the window's main font)
+        HWND s = GetDlgItem(w, ID_STATUS);
+        ShowWindow(GetDlgItem(w, ID_PROG), SW_HIDE);
+        SetWindowPos(s, NULL, S(20), S(290), S(490), S(76), SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(s, WM_SETFONT, (WPARAM)g_font, TRUE);
     }
 }
 
@@ -1802,12 +1838,19 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         show_free_space(w);
         describe_game(w);
         suggest_game(w);  // (an installation in the proposed folder: the update)
-        DragAcceptFiles(w, TRUE);
+        if (g_arm_stop) {  // (said as soon as the window opens: there is nothing to install here, only to close it)
+            static const int fields[] = {ID_GAME, ID_GAME_B, ID_DEST, ID_DEST_B, ID_LINKS};
+            for (size_t i = 0; i < sizeof fields / sizeof *fields; i++) EnableWindow(GetDlgItem(w, fields[i]), FALSE);
+            SetDlgItemTextW(w, ID_STATUS, tr(ARM_NOTICE));
+            SetDlgItemTextW(w, ID_GO, tr(L"Close"));
+            g_failed = true;  // (in red, like a failure)
+        }
+        DragAcceptFiles(w, !g_arm_stop);
         if (g_capture[0]) {  // (SMRPG_CAPTURA_MS: how long to wait before the screenshot; 1500 ms)
             wchar_t ms[16] = L"";
             GetEnvironmentVariableW(L"SMRPG_SCREENSHOT_MS", ms, 16);
             SetTimer(w, 2, ms[0] ? (UINT)_wtoi(ms) : 1500, NULL);
-        } else if (g_auto) PostMessageW(w, WM_COMMAND, ID_GO, 0);
+        } else if (g_auto && !g_arm_stop) PostMessageW(w, WM_COMMAND, ID_GO, 0);  // (ARM: the notice stays to be read)
         return 0;
     }
     case WM_TIMER:
@@ -1861,7 +1904,9 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case ID_GO:
-            if (g_running) {
+            if (g_arm_stop) {
+                DestroyWindow(w);
+            } else if (g_running) {
                 if (MessageBoxW(w, tr(L"Cancel the installation? What was already done is kept: installing again goes on "
                                    L"from there."),
                                 APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES)
@@ -2066,7 +2111,12 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
         if (GetFileAttributesW(m) != INVALID_FILE_ATTRIBUTES) wcscpy(g_game, g_dest);
     }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    g_arm_stop = arm_stops_setup();  // (before install_thread, which creates the folder and writes its log)
     if (g_auto && g_hidden) {  // (tests, and RecompLauncher's setup step: no window)
+        if (g_arm_stop) {
+            arm_error_line();
+            return EXIT_ARM;
+        }
         install_thread(NULL);
         return leave(g_ok ? 0 : 1);
     }
@@ -2107,5 +2157,5 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
             DispatchMessageW(&msg);
         }
     }
-    return leave(g_ok || g_capture[0] ? 0 : 1);
+    return leave(g_ok || g_capture[0] ? 0 : g_arm_stop ? EXIT_ARM : 1);
 }

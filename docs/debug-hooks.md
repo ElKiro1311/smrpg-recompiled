@@ -375,6 +375,8 @@ the start screen's setup otherwise).
 | `LARECOMP_GAME_LIB` | file path | Load the game code library from this path first. |
 | `LARECOMP_GEN` | file path | Code generator to use instead of the bundled `lasgen`. |
 | `LARECOMP_CC` | file path | Compiler to use instead of the bundled zig. |
+| `SMRPG_SETUP_ON_ARM` | 1 | (Windows) On a PC with an ARM processor, run the setup anyway instead of saying it can't be done yet. |
+| `SMRPG_TEST_NATIVE_MACHINE` | `arm64`, `x64` | (Windows, tests) Take this as the PC's real processor, in the setup and in the log (`tools/test_arm_notice.py`). |
 
 ## Tool scripts
 

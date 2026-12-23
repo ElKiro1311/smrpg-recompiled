@@ -39,7 +39,8 @@
   },
   "exit_codes": {
     "0": "ok",
-    "3": "The game files or the game code are missing from the installation: run the setup again."
+    "3": "The game files or the game code are missing from the installation: run the setup again.",
+    "4": "This PC has an ARM processor (a Snapdragon, for example), and the game can't be set up on it yet. You can set it up on a PC with an Intel or AMD processor and copy the whole folder here."
   },
   "system": {
     "windows": { "version": "10", "graphics": { "vulkan": "1.3" } },

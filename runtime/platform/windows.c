@@ -16,6 +16,7 @@
 #include <wchar.h>
 
 #include "../platform.h"
+#include "win_machine.h"
 
 void rt_crash_explain(char *out, size_t n, const char *log_path);  // runtime/crash_explain.c
 
@@ -549,7 +550,9 @@ void plat_system_info(PlatSysInfo *si) {
     if (!rtl || rtl(&v) != 0) v.dwMajorVersion = 0;
     SYSTEM_INFO sys;
     GetNativeSystemInfo(&sys);
-    const char *arch = sys.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ? "x64"
+    // (SMRPG) on an ARM PC this x64 program is emulated and GetNativeSystemInfo says x64 too: the real processor
+    const char *arch = win_native_machine() == IMAGE_FILE_MACHINE_ARM64 ? "arm64"
+                     : sys.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ? "x64"
                      : sys.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64 ? "arm64" : "?";
     const char *name = v.dwMajorVersion != 10 ? "Windows" : v.dwBuildNumber >= 22000 ? "Windows 11" : "Windows 10";
     if (v.dwMajorVersion)  // (Windows 11 still says 10.0: build 22000 and later)

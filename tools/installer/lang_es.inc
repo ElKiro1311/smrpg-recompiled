@@ -262,3 +262,7 @@
  L"compilando (%zu de %zu archivos)"},
 {L"linking",
  L"enlazando"},
+{L"This PC has an ARM processor (a Snapdragon, for example), and the game can't be set up on it yet. You can set it "
+ L"up on a PC with an Intel or AMD processor and copy the whole folder here.",
+ L"Este PC tiene un procesador ARM (un Snapdragon, por ejemplo) y el juego todavía no se puede preparar en él. Puedes "
+ L"prepararlo en un PC con procesador Intel o AMD y copiar aquí la carpeta entera."},
