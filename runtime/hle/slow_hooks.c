@@ -13,11 +13,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "../game_addresses.h"
 #include "../hle.h"
 #include "../nvn/slowframe.h"
 #include "../platform.h"
+#include "scene_walk.h"
 
 // the game's functions, by their address in main 1.0.0 (smrpg_addr: the same one in the version being played)
 #define GC_EVENT smrpg_addr(0x70000c04f0ull)    // IL2CPP's on_gc_event(event)
@@ -109,6 +111,7 @@ static void gc_event(Cpu *c) {
 static void unload_op(Cpu *c) {
     uint64_t t0 = plat_now_ns();
     unloading = true;
+    smrpg_walk_forget();  // (scene_walk.c asks every class again)
     unload_orig(c);
     unloading = false;
     uint64_t t1 = plat_now_ns();
@@ -152,8 +155,14 @@ void rt_log_unload(Cpu *c) {
     asked[i].at = plat_now_ns();
 }
 
+// LARECOMP_GC_PLAIN=1 (test): the game's code as it was, without the functions written for speed (tools/patches.py
+// SMRPG_FAST and SMRPG_NATIVE). It is read on every call of one.
+int g_gc_plain;
+
 // (main.c, after dispatch_init: before the game runs)
 void smrpg_slow_hooks_init(void) {
+    g_gc_plain = getenv("LARECOMP_GC_PLAIN") != NULL;
+    smrpg_walk_init();
     uint64_t gc = GC_EVENT, unload = UNLOAD_OP;
     gcollect_at = GC_GCOLLECT;
     gc_event_orig = gc ? dispatch_lookup(gc) : NULL;

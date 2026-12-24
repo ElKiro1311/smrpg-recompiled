@@ -198,6 +198,7 @@ chosen, before anything reads the switches.
 | `LARECOMP_DUMP_SHADERS` | 1 | Write each program's game shader code to `build/shaders/` (Metal). |
 | `LARECOMP_SAVE_MSL` | 1 | Write translated shaders to `build/msl/` (Metal) or `build/glsl/` (Vulkan), with the source pc as comments. |
 | `LARECOMP_HLE_SKIP` | text | Turn off the host replacement of game functions whose name contains this text. |
+| `LARECOMP_GC_PLAIN` | any value | (Tests) Go back to how the game code was in the two walks over the game's memory that stop it at the end of a battle and on leaving a map: the plain translation of the garbage collector's mark loop (`tools/patches.py` `SMRPG_FAST`, translated for speed otherwise) and the game's own walk of each object's fields in `Resources.UnloadUnusedAssets`' search (`SMRPG_NATIVE`, `runtime/hle/scene_walk.c` otherwise). Both ways are in the build; `tools/test_scene_gc.py` covers them without the game. |
 
 ### Stutters in the log
 

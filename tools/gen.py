@@ -18,7 +18,7 @@ import unicorn as uc
 from unicorn import arm64_const as A
 
 from analyze import eh_frame_functions
-from lifter import Insn, Lifter, Unsupported, bits, emit_asm_batch, hx, sext
+from lifter import Insn, Lifter, Unsupported, bits, emit_asm_batch, emit_function_fast, hx, sext
 from nso import Nso, R_AARCH64_RELATIVE
 
 SCRATCH_MEM = 0x7300000000
@@ -48,6 +48,7 @@ class Module:
         self.words = struct.unpack(f'<{n.text[1] // 4}I', bytes(n.image[n.text[0]:n.text[0] + n.text[1]]))
         self.lifter = Lifter(base, simd)
         self.cache = {}
+        self.counted = {}  # {fast function: the size its file is cut by}
         self.stats = Counter()
         self.mu = None
 
@@ -358,6 +359,40 @@ class Module:
             out.append(f'    {sanitize(hle[entry])}(c);')
             out.append('}')
             return out
+        if entry in NATIVE:  # ours does the work (tools/patches.py SMRPG_NATIVE); the game's code if ours says no
+            spec = NATIVE.pop(entry)
+            try:
+                out = self.emit_function(entry, end, labels, tables, hle)
+            finally:
+                NATIVE[entry] = spec
+            word, ours, _what = spec
+            w = struct.unpack_from('<I', self.nso.image, entry - self.base)[0]
+            if w != word:
+                raise ValueError(f'native function {entry:#x}: instruction {w:#010x}, expected {word:#010x}')
+            # (the files are cut by size: the call is not counted, so that the other files stay as they were)
+            self.counted[entry] = sum(len(line) + 1 for line in out)
+            out.insert(out.index(f'    FN_ENTER({hx(entry)});') + 1,
+                       f'    {{ extern int {ours}(Cpu *); if ({ours}(c)) return; }}')
+            return out
+        if entry in FAST:  # written for speed (tools/patches.py SMRPG_FAST): the same results, registers in locals
+            word, jumps, _what = FAST[entry]
+            w = struct.unpack_from('<I', self.nso.image, entry - self.base)[0]
+            if w != word:
+                raise ValueError(f'fast function {entry:#x}: instruction {w:#010x}, expected {word:#010x}')
+            fast, refs = emit_function_fast(self.lifter, self.nso.image, entry, end, jumps, fname, self.in_text)
+            spec = FAST.pop(entry)  # the plain translation too: LARECOMP_GC_PLAIN=1 goes back to it
+            try:
+                plain = self.emit_function(entry, end, labels, tables, hle)
+            finally:
+                FAST[entry] = spec
+            # (the files are cut by size: counting only the plain translation keeps every other file as it was, so
+            # that a player's PC rebuilds one file of the game code and not all of them)
+            self.counted[entry] = sum(len(line) + 1 for line in plain)
+            plain[0] = f'static void {fname(entry)}_plain(Cpu *c) {{'
+            fast.insert(1, f'    {{ extern int g_gc_plain; if (__builtin_expect(g_gc_plain, 0)) '
+                           f'{{ {fname(entry)}_plain(caller_); return; }} }}')
+            self._refs |= refs
+            return plain + fast
         out.append(f'    FN_ENTER({hx(entry)});')
         batch = []
         refs = set()
@@ -489,6 +524,8 @@ class Module:
 # tools/patches.py, for the main module only (its sites are main addresses): loaded in main() once the game version
 # is known from the NSO's build ID (tools/game_addresses.py; an unknown build ID stops the generator)
 HOOKS, PATCHES = {}, {}
+NATIVE = {}  # {function: (first word, ours, what)}: functions the runtime does (scene_walk.c)
+FAST = {}  # {function: (first word, jump tables, what)}: functions emitted by lifter.emit_function_fast
 
 import json as _json
 import os as _os
@@ -537,7 +574,7 @@ def main():
     m = Module(args.name, args.nso, args.base, args.simd)
     seeds = set(int(s, 0) for s in args.seeds.split(',') if s.strip())  # (absolute addresses)
     if args.name == 'main':
-        global HOOKS, PATCHES
+        global HOOKS, PATCHES, FAST, NATIVE
         import game_addresses
         try:
             version = game_addresses.select_build_id(m.nso.build_id)
@@ -547,6 +584,8 @@ def main():
         HOOKS, PATCHES = patches.HOOKS, patches.PATCHES
         if getattr(game_addresses, 'GAME', 'las') != 'las':  # NOTE(SMRPG): the LAS hand-written
             PATCHES, HOOKS = patches.smrpg_patches(version), {}  # instruction patches/hooks are game-specific: SMRPG's own
+            FAST = patches.smrpg_fast(version)
+            NATIVE = patches.smrpg_native(version)
         label, build_id = game_addresses.VERSIONS[version]
         print(f'{args.name}: game version {label} (build {build_id[:16]}), address table {version}', file=sys.stderr)
     starts = m.boundaries()
@@ -658,7 +697,7 @@ def main():
                 lines = m.emit_function(a, end, labels, tables, hle)
                 r = getattr(m, '_refs', set())
                 m._refs = set()
-            n = sum(len(l) + 1 for l in lines)
+            n = m.counted.get(a) or sum(len(l) + 1 for l in lines)
             if n > args.big_fn and fns:  # (a big function gets a file of its own: they compile in parallel)
                 pending = (a, lines, r)
                 break

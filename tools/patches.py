@@ -1363,6 +1363,51 @@ SMRPG_PATCHES[0x70020a77a0] = _ft.partial(_worldmap_log_patch, phase='camera', e
 SMRPG_PATCHES[0x70020a7914] = _ft.partial(_worldmap_log_patch, phase='camera', event='end')
 
 
+# (issue #29) Functions written for speed (lifter.emit_function_fast): the same results as the plain translation with
+# the guest registers in host registers. {function: (first word, {BR: (base, jump table, entries)}, what it is)}
+SMRPG_FAST = {
+    # GC_mark_from: what every full collection spends its time in, with all the game's threads stopped
+    0x70000a49e0: (0xd103c3ff, {0x70000a4aec: (0x70000a4a78, 0x7002a8971a, 4)}, "the garbage collector's mark loop"),
+}
+
+
+def smrpg_fast(version):
+    """SMRPG_FAST for that game version (gen.py), every address where smrpg_<version>.h puts it."""
+    import game_addresses
+    table = game_addresses.smrpg_map(version)
+    if table is None:
+        return SMRPG_FAST
+
+    def at(a):
+        if a not in table:
+            raise SystemExit(f'patches.py: {a:#x} is not in smrpg_{version}.h (run tools/smrpg_versions.py)')
+        return table[a]
+
+    return {at(entry): (word, {at(br): (at(base), at(jt), n) for br, (base, jt, n) in jumps.items()}, what)
+            for entry, (word, jumps, what) in SMRPG_FAST.items()}
+
+
+# (issue #29) Functions whose work the runtime does (runtime/hle/scene_walk.c): the game's function starts by calling
+# ours, and goes on if it answers 0. {function: (first word, ours, what it is)}
+SMRPG_NATIVE = {
+    # il2cpp::vm::Liveness, the fields of an object: Resources.UnloadUnusedAssets walks every live object with it to
+    # find the assets still in use, with the game's thread stopped: the largest part of the stop leaving a scene
+    0x7000069634: (0xd101c3ff, "smrpg_walk_fields", "liveness: the fields of an object"),
+}
+
+
+def smrpg_native(version):
+    """SMRPG_NATIVE for that game version (gen.py), every address where smrpg_<version>.h puts it."""
+    import game_addresses
+    table = game_addresses.smrpg_map(version)
+    if table is None:
+        return SMRPG_NATIVE
+    for a in SMRPG_NATIVE:
+        if a not in table:
+            raise SystemExit(f'patches.py: {a:#x} is not in smrpg_{version}.h (run tools/smrpg_versions.py)')
+    return {table[a]: spec for a, spec in SMRPG_NATIVE.items()}
+
+
 def smrpg_patches(version):
     """SMRPG_PATCHES for that game version (gen.py): 1.0.0's as they are; for another one, each site and target where
     runtime/game_addresses/smrpg_<version>.h puts it (tools/smrpg_versions.py), a call's word the bl from the one to

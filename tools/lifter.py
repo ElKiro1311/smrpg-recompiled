@@ -5,6 +5,7 @@ either re-emitted as inline assembly (simd='asm', AArch64 hosts), with guest V r
 loaded from / stored to the Cpu struct around each batch, so their semantics are
 bit-exact by construction, or lowered to portable C (simd='c', tools/simd_c.py + runtime/simd.h).
 """
+import re
 import struct
 
 # Cpu struct offsets (must match runtime/cpu.h)
@@ -170,6 +171,7 @@ def is_ldst(w):
 class Lifter:
     def __init__(self, base, simd='asm'):
         self.base = base  # absolute load address of the module (guest == host)
+        self.prefetch = False  # True while emit_function_fast lifts: PRFM becomes a host prefetch
         if simd not in ('asm', 'c'):
             raise ValueError(f'simd={simd!r}')
         self.sc = None
@@ -475,7 +477,9 @@ class Lifter:
         elif opc == 1:
             parts = [f'uint64_t v = LD{nbits}(ea);']
             load = set_reg(1, rt, 'v')
-        elif size == 3:
+        elif size == 3:  # PRFM: dropped, except in a function written for speed (function_fast)
+            if self.prefetch:
+                return Insn('op', f'__builtin_prefetch((const void *)(uintptr_t)({ea}), 0, 3);')
             return Insn('op', '/* prfm */')
         elif size == 2 and opc == 3:
             raise Unsupported('ldst size2 opc3')
@@ -735,3 +739,106 @@ def emit_asm_batch(batch):
     clob += ['"cc"', '"memory"']
     body = '\\n\\t'.join(lines)
     return f'__asm__ volatile("{body}" :: {", ".join(ins)} : {", ".join(clob)});'
+
+
+# ---------------------------------------------------------------- functions written for speed
+
+# A fast function cannot touch what its copy of the guest state does not carry. (Exclusive pairs stay inside one
+# function, as the game's compiler writes them, so its own monitor is enough.)
+_FAST_REFUSED = ('c->v', 'c->tpidr', 'c->fpcr', 'c->fpsr', 'c->thread', 'rt_')
+
+
+def _fast_state(registers):
+    """The C that hands the guest state back to the caller's Cpu, and the one that reads it again. Only the registers
+    the function names: the others it never changes, so the caller's Cpu already holds them."""
+    save = ''.join(f'caller_->x[{n}] = c->x[{n}]; ' for n in registers) + 'caller_->sp = c->sp; caller_->nzcv = c->nzcv;'
+    load = ''.join(f'c->x[{n}] = caller_->x[{n}]; ' for n in registers) + 'c->sp = caller_->sp; c->nzcv = caller_->nzcv;'
+    return save, load
+
+
+def emit_function_fast(lifter, image, entry, end, jumps, fname, in_text):
+    """C for a hot function that uses integer registers only (SMRPG: the two walks over the heap of a scene
+    change, the garbage collector's marking and Resources.UnloadUnusedAssets' search for what is still in use).
+
+    The plain translation keeps every guest register in *c, so each instruction loads and stores memory. Here the
+    registers live in a Cpu on the host stack whose address never leaves the function, so the C compiler can keep
+    them in host registers. The caller's Cpu gets those the function names back before every call and on the way
+    out, and they are read again after every call. jumps: {BR address: (base, table address, entries)}, each target base + 4 * table byte; only
+    those and the branch targets get a label. Returns (lines, addresses of the functions referenced)."""
+    refs = set()
+    body = []
+    save, load = '<save>', '<load>'  # (filled in once every register the function names is known)
+
+    def call(address):
+        if in_text(address):
+            refs.add(address)
+            return f'{fname(address)}(caller_);'
+        return f'caller_->pc = {hx(address)}; rt_dispatch(caller_);'
+
+    def jump(target):
+        if entry <= target < end:
+            labels.add(target)
+            return f'goto L_{target:x};'
+        if not in_text(target):
+            return f'{save} caller_->pc = {hx(target)}; __attribute__((musttail)) return rt_dispatch(caller_);'
+        refs.add(target)
+        return f'{save} __attribute__((musttail)) return {fname(target)}(caller_);'
+
+    labels = set()
+    last = None
+    lifter.prefetch = True
+    try:
+        for a in range(entry, end, 4):
+            ins = lifter.lift(struct.unpack_from('<I', image, a - lifter.base)[0], a)
+            k = ins.kind
+            line = None
+            if k == 'op':
+                if any(word in ins.code for word in _FAST_REFUSED):
+                    raise Unsupported(f'fast function: {a:#x}: {ins.code}')
+                line = ins.code
+            elif k == 'trap':
+                line = f'{save} rt_udf(caller_, {hx(a)});'
+            elif k == 'b':
+                line = jump(ins.target)
+            elif k == 'bcond':
+                line = f'if ({ins.cond}) {{ {jump(ins.target)} }}'
+            elif k == 'bl':
+                line = f'c->x[30] = {hx(a + 4)}; {save} {call(ins.target)} {load}'
+            elif k == 'blr':
+                line = (f'caller_->pc = {ins.target}; c->x[30] = {hx(a + 4)}; {save} '
+                        f'rt_dispatch(caller_); {load}')
+            elif k == 'br':
+                if a in jumps:
+                    base, table, count = jumps[a]
+                    targets = sorted({base + 4 * image[table - lifter.base + i] for i in range(count)})
+                    if not all(entry <= t < end for t in targets):
+                        raise Unsupported(f'fast function: {a:#x}: jump table leaves the function')
+                    cases = ' '.join(f'case {hx(t)}: {jump(t)}' for t in targets)
+                    line = f'switch ({ins.target}) {{ {cases} default: {save} rt_udf(caller_, {hx(a)}); }}'
+                else:  # a tail call through a register
+                    line = (f'caller_->pc = {ins.target}; {save} '
+                            '__attribute__((musttail)) return rt_dispatch(caller_);')
+            elif k == 'ret':
+                line = f'{save} return;'
+            else:
+                raise Unsupported(f'fast function: {a:#x}: {k}')
+            body.append((a, line))
+            last = k
+    finally:
+        lifter.prefetch = False
+    if last not in ('b', 'br', 'ret', 'trap'):
+        body.append((None, jump(end)))
+    named = {int(n) for _, line in body for n in re.findall(r'c->x\[(\d+)\]', line)} | {0, 30}  # (FN_ENTER's)
+    save_c, load_c = _fast_state(sorted(named))
+    body = [(a, line.replace(save, save_c).replace(load, load_c)) for a, line in body]
+    out = [f'void {fname(entry)}(Cpu *caller_) {{',
+           '    Cpu own_, *c = &own_;',
+           '    own_.excl_addr = ~0ull;',
+           f'    {load_c}',
+           f'    FN_ENTER({hx(entry)});']
+    for a, line in body:
+        if a in labels:
+            out.append(f'L_{a:x}:;')
+        out.append('    ' + line)
+    out.append('}')
+    return out, refs
