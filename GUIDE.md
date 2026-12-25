@@ -19,8 +19,10 @@ earlier installation works too; the folder just above it works as well) and the 
 3. it builds the game code **on your PC and inside the installer itself**, without opening other processes:
    `builder\builder.dll` carries the generator (in a bundled Python), clang and lld, translates the game's program to C
    and compiles it into `extracted/lasgame.dll` for that PC's processor (with AVX2 if it has it; without it, it works
-   too); about 13 minutes with 16 threads (updating an installation, seconds). Nothing else is needed besides 64-bit
-   Windows 10 or 11;
+   too); about 13 minutes with 16 threads (an update that does not change the game code, seconds). Nothing else is
+   needed besides 64-bit Windows 10 or 11 on an Intel or AMD processor: on a PC with an ARM processor (a Snapdragon,
+   for example) the installer says that the game can't be set up there yet, and does nothing else (set it up on an Intel
+   or AMD PC and copy the whole folder over);
 4. it creates the shortcuts (desktop and Start menu) to `smrpg-recomp.exe --play`.
 
 It asks for about 11 GB free (4 if the copy is on the same drive) and a path of at most 110 characters (the game does
@@ -71,15 +73,16 @@ Testing the builder on its own: `tools/installer/test_builder.c`. Tests without 
   still shows behind the menu (for some settings the game draws a few more frames). It does not wait while you are typing
   a name or while something is loading. To have the game go on behind the menu, as before, turn off Video > **Pause the
   game while this panel is open**. Turn it off to watch what a setting costs while the game moves.
-- Menu > **Video**, the box on the right: at the top, what the game is using now (CPU, GPU, RAM, SSD, VRAM); above the
-  buttons, the impact of the selected setting on each of them (green, yellow, red, with figures); at the bottom, Save,
-  Undo, Reset and Restart (with a controller: Down from the last row).
+- Menu > **Video**, the box on the right: at the top, what the game is using (CPU, GPU, RAM, SSD, VRAM; while it waits,
+  the figures of the last second played, except RAM and VRAM, which go on being read); above the buttons, the impact of
+  the selected setting on each of them (green, yellow, red, with figures); at the bottom, Save, Undo, Reset and Restart
+  (with a controller: Down from the last row).
 - Keys and buttons: Menu > **Controls** says what each one does (on the keyboard: W A S D move, K talk / confirm, J jump /
   cancel, L items, I specials, Enter game menu); "Configure controls" changes them. "Jump with the talk button"
   makes the talk button also jump when there is nothing to talk to or use - but not in a minigame, where the talk
   button belongs to the minigame. "Confirm in the game's menus", on "As on the controller", makes the bottom button
   confirm and the right one go back in the game's menus and on the world map, with nothing changed on the field or in
-  battle.
+  battle (nor with a Nintendo controller, which confirms on the right).
 
 ## If something looks wrong
 
@@ -89,13 +92,13 @@ there). Save it and start the game again. `lasrecomp.log` is the log to attach t
 
 ## Cheats
 
-Menu > **Cheats**. Every option is off by default, takes effect at once and is saved with the other settings. Turning an
-option off gives the game's own behaviour back. Some of them need the game code built for this version (the first start
-after an update builds it again).
+Menu > **Cheats**. Every option is off by default, takes effect at once (the difficulty, from the next battle) and is
+saved with the other settings. Turning an option off gives the game's own behaviour back. Some of them need the game
+code built for this version (the first start after an update builds it again).
 
 - **Difficulty: Enemy HP / Enemy attack / Enemy magic attack**: 50% to 300% in steps of 25 (100% is the game's own), from
-  the next battle. The magic attack also raises enemies' healing spells. Some bosses with scripted phases never go below
-  their own HP, and one of them stops at 3999.
+  the next battle. The magic attack also counts for the enemies' healing spells. Some bosses with scripted phases never
+  go below their own HP, and one of them stops at 3999.
 - **Battle EXP / coins / Frog Coins**: x2, x3 or x4 on what a won battle gives (capped at 99,999 EXP and coins and 9,999
   Frog Coins; a battle that gives no Frog Coins still gives none).
 - **Timing indicator always shown**, **Action commands always perfect** (while on, they are not counted in the save's

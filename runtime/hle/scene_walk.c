@@ -66,7 +66,8 @@ typedef struct {
     WalkField f[];
 } Plan;
 
-// Per thread: the search runs on the game's main thread, so no locks. Forgotten at the start of each unload.
+// Per thread: the search runs on three of the game's threads, each with its own cache, so no locks. Forgotten at the
+// start of each unload.
 static __thread struct {
     Plan **table;
     size_t cap, used;

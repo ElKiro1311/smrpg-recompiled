@@ -19,7 +19,10 @@ vale una instalación anterior; la carpeta de justo encima también sirve) y la 
 3. construye el código del juego **en tu PC y dentro del propio instalador**, sin abrir otros procesos:
    `builder\builder.dll` lleva el generador (en un Python incluido), clang y lld, y traduce el programa del juego a C
    y lo compila en `extracted/lasgame.dll` para el procesador de ese PC (con AVX2 si lo tiene; si no, también funciona);
-   unos 13 minutos con 16 hilos (actualizar encima, segundos). No hace falta nada más que Windows 10 u 11 de 64 bits;
+   unos 13 minutos con 16 hilos (actualizar encima, segundos si el código del juego no cambia). No hace falta nada más
+   que Windows 10 u 11 de 64 bits en un procesador Intel o AMD: en un PC con procesador ARM (un Snapdragon, por ejemplo)
+   el instalador dice que el juego todavía no se puede preparar allí y no hace nada más (prepáralo en un PC Intel o AMD
+   y copia la carpeta entera);
 4. crea los accesos directos (escritorio y menú Inicio) a `smrpg-recomp.exe --play`.
 
 Pide unos 11 GB libres (4 si la copia está en la misma unidad) y una ruta de como mucho 110 caracteres (el juego no
@@ -72,15 +75,16 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
   viendo detrás (en algunos ajustes el juego dibuja unos fotogramas más). No espera mientras escribes un nombre ni
   mientras carga algo. Si prefieres que el juego siga por detrás del menú, como antes, desactiva Vídeo > **Pausar el
   juego con el panel abierto**. Desactívala para ver lo que gasta cada ajuste con el juego en marcha.
-- Menú > **Vídeo**, recuadro de la derecha: arriba, lo que gasta el juego ahora (CPU, GPU, RAM, SSD, VRAM);
-  encima de los botones, el impacto del ajuste elegido en cada uno (verde, amarillo, rojo, con cifras);
-  abajo, Guardar, Deshacer, Restablecer y Reiniciar (con mando: Abajo desde la última fila).
+- Menú > **Vídeo**, recuadro de la derecha: arriba, lo que gasta el juego (CPU, GPU, RAM, SSD, VRAM; mientras espera,
+  las cifras del último segundo jugado, salvo la RAM y la VRAM, que se siguen leyendo); encima de los botones, el
+  impacto del ajuste elegido en cada uno (verde, amarillo, rojo, con cifras); abajo, Guardar, Deshacer, Restablecer y
+  Reiniciar (con mando: Abajo desde la última fila).
 - Teclas y botones: Menú > **Controles** dice qué hace cada uno (con el teclado: W A S D moverse, K hablar / aceptar,
   J saltar / cancelar, L objetos, I especiales, Intro menú del juego); «Configurar controles» los cambia.
   «Saltar con el botón de hablar» hace que ese botón también salte cuando no hay nadie con quien hablar ni nada que usar,
   pero no en un minijuego, donde el botón de hablar es del minijuego. «Aceptar en los menús del juego», en «Como en el
   mando», hace que en los menús del juego y en el mapa del mundo el botón de abajo acepte y el de la derecha vuelva,
-  sin cambiar nada en el campo ni en el combate.
+  sin cambiar nada en el campo ni en el combate (ni con un mando de Nintendo, que acepta con el de la derecha).
 
 ## Si algo se ve mal
 
@@ -90,13 +94,14 @@ si no está). Guárdalo y vuelve a abrir el juego. `lasrecomp.log` es el registr
 
 ## Trucos
 
-Menú > **Trucos**. Todas las opciones vienen desactivadas, se aplican al instante y se guardan con los demás ajustes.
-Al desactivar una, el juego vuelve a su comportamiento normal. Algunas necesitan el código del juego compilado para esta
-versión (el primer arranque tras una actualización lo vuelve a compilar).
+Menú > **Trucos**. Todas las opciones vienen desactivadas, se aplican al instante (la dificultad, desde el siguiente
+combate) y se guardan con los demás ajustes. Al desactivar una, el juego vuelve a su comportamiento normal. Algunas
+necesitan el código del juego compilado para esta versión (el primer arranque tras una actualización lo vuelve a
+compilar).
 
 - **Dificultad: PV de los enemigos / Ataque de los enemigos / Ataque mágico enemigo**: de 50% a 300% de 25 en 25 (100% es
-  como en el juego), desde el siguiente combate. El ataque mágico también sube las curas de los enemigos. Algunos jefes
-  con fases guionizadas nunca bajan de sus propios PV, y uno de ellos se queda en 3999.
+  como en el juego), desde el siguiente combate. El ataque mágico cuenta también para las curas de los enemigos. Algunos
+  jefes con fases guionizadas nunca bajan de sus propios PV, y uno de ellos se queda en 3999.
 - **EXP de combate / Monedas de combate / Monedas rana de combate**: x2, x3 o x4 de lo que da un combate ganado (con
   tope de 99.999 de EXP y de monedas, y de 9.999 monedas rana; un combate que no da monedas rana sigue sin darlas).
 - **Indicador de tiempo siempre visible**, **Comandos de acción siempre perfectos** (mientras está activa, no se cuentan
