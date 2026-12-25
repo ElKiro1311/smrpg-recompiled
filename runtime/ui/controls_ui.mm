@@ -383,7 +383,8 @@ extern "C" void controls_tab_draw(float scale) {
                        "below.");
             opt_choice("Confirm in the game's menus", &g_settings.game_menu_confirm, names, 2, MENU_CONFIRM_GAME,
                        "In the pause menu, shops, saving and loading, on the world map and when answering a question, "
-                       "the bottom button confirms and the right one goes back. Nothing changes on the field or in "
+                       "the bottom button is the game's A (confirm) and the right one its B (back). B does not close "
+                       "every question, the inn's for one: pick an answer there. Nothing changes on the field or in "
                        "battle.");
         }
         opt_end();

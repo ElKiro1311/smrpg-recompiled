@@ -101,7 +101,8 @@ typedef struct {
     bool reverb;         // room reverb effect
     bool movie_audio;
     bool show_fps;
-    bool menu_pause;        // (SMRPG) the game waits while the settings panel is open (runtime/pause.c)
+    bool menu_pause;        // (SMRPG) the game waits while the settings panel is open (runtime/pause.c); off by default
+    bool menu_pause_chosen; // (the player set it: only then is menu_pause written to the settings file)
     bool battles_above_60;  // (SMRPG) battles above 60 (experimental: hle/battle_rate.c), at battle_fps_limit
     // World map above 60 FPS (experimental: real-time walk/camera; minigame hold released only there)
     bool world_map_above_60;

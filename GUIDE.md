@@ -68,21 +68,23 @@ Testing the builder on its own: `tools/installer/test_builder.c`. Tests without 
 - Installed: the "SMRPG Recomp" shortcut. From the repository: `play.cmd` (with the controls explained inside the file).
 - Menu: **Esc** or **F1** (also Home or Back + Start on a controller). Tabs: Controls, Video, Audio, Cheats, Quit. It is in
   Spanish when the game's language is Spanish (Spain or Latin America: Video > Game language) and in English otherwise.
-- With the menu open the game waits, as the console does on HOME: picture, music, effects and the save's play time. It goes
-  on where it was when you close it, and the key or button you close it with is not passed to the game. What you change
-  still shows behind the menu (for some settings the game draws a few more frames). It does not wait while you are typing
-  a name or while something is loading. To have the game go on behind the menu, as before, turn off Video > **Pause the
-  game while this panel is open**. Turn it off to watch what a setting costs while the game moves.
-- Menu > **Video**, the box on the right: at the top, what the game is using (CPU, GPU, RAM, SSD, VRAM; while it waits,
-  the figures of the last second played, except RAM and VRAM, which go on being read); above the buttons, the impact of
+- The game goes on behind the menu. There is an option, off by default, to make it wait, as the console does on HOME:
+  check Video > **Pause the game while this panel is open**. Then picture, music, effects and the save's play time stop
+  while the menu is open and go on where they were when you close it, and the key or button you close it with is not
+  passed to the game. What you change still shows behind the menu (for some settings the game draws a few more frames).
+  It does not wait while you are typing a name or while something is loading. It is off by default because in our tests,
+  closing the menu after several seconds left short stutters for one or two seconds.
+- Menu > **Video**, the box on the right: at the top, what the game is using (CPU, GPU, RAM, SSD, VRAM; while the game
+  waits, with that option on, the figures of the last second played, except RAM and VRAM, which go on being read); above the buttons, the impact of
   the selected setting on each of them (green, yellow, red, with figures); at the bottom, Save, Undo, Reset and Restart
   (with a controller: Down from the last row).
 - Keys and buttons: Menu > **Controls** says what each one does (on the keyboard: W A S D move, K talk / confirm, J jump /
   cancel, L items, I specials, Enter game menu); "Configure controls" changes them. "Jump with the talk button"
   makes the talk button also jump when there is nothing to talk to or use - but not in a minigame, where the talk
-  button belongs to the minigame. "Confirm in the game's menus", on "As on the controller", makes the bottom button
-  confirm and the right one go back in the game's menus and on the world map, with nothing changed on the field or in
-  battle (nor with a Nintendo controller, which confirms on the right).
+  button belongs to the minigame. "Confirm in the game's menus", on "As on the controller", makes the bottom button the
+  game's A (confirm) and the right one its B (back) in the game's menus and on the world map, with nothing changed on the
+  field or in battle (nor with a Nintendo controller, which confirms on the right). B does not close every question with
+  a choice (the inn's, for one): pick an answer there.
 
 ## If something looks wrong
 

@@ -1110,11 +1110,12 @@ static void tab_display_smrpg(void) {
     g_pm = perf_meter_now();
     opt_begin("##video", scale);
     opt_section("Game");
-    opt_toggle("Pause the game while this panel is open", &g_settings.menu_pause, true,
-               "The game waits, picture, sound and all, while this panel is open, and goes on where it was when you "
-               "close it. A setting you change here still shows behind it. Loading and name entry are not paused. "
-               "Off: the game goes on behind the panel. Turn it off to watch what a setting costs while the game "
-               "moves.");
+    if (opt_toggle("Pause the game while this panel is open", &g_settings.menu_pause, g_settings_defaults.menu_pause,
+                   "The game waits, picture, sound and all, while this panel is open, and goes on where it was when you "
+                   "close it. A setting you change here still shows behind it. Loading and name entry are not paused. "
+                   "Off (the default): the game goes on behind the panel. It is off because in our tests, closing the "
+                   "panel after several seconds left short stutters for one or two seconds."))
+        g_settings.menu_pause_chosen = true;
     {   // (the language of the game's text: runtime/services/am.c GetDesiredLanguage; Automatic = Windows's)
         static const char *langs[N_LANGUAGES] = {"Automatic (Windows')", "Japanese", "English (US)", "English (UK)",
                                                  "Spanish (Spain)", "Spanish (Latin America)", "French (France)",

@@ -165,9 +165,11 @@
 {"Confirm in the game's menus",
  "Aceptar en los menús del juego"},
 {"In the pause menu, shops, saving and loading, on the world map and when answering a question, the bottom button "
- "confirms and the right one goes back. Nothing changes on the field or in battle.",
+ "is the game's A (confirm) and the right one its B (back). B does not close every question, the inn's for one: "
+ "pick an answer there. Nothing changes on the field or in battle.",
  "En la pausa, las tiendas, guardar y cargar, el mapa del mundo y al responder a una pregunta, el botón de abajo "
- "acepta y el de la derecha vuelve. En el campo y en el combate no cambia nada."},
+ "es la A del juego (aceptar) y el de la derecha su B (volver). La B no cierra todas las preguntas, la de la "
+ "posada por ejemplo: ahí hay que elegir una respuesta. En el campo y en el combate no cambia nada."},
 {"No noticeable effect on any component.",
  "Sin efecto apreciable en ningún componente."},
 {"Measured: no noticeable change on any component.",
@@ -338,12 +340,13 @@
  "Pausar el juego con el panel abierto"},
 {"The game waits, picture, sound and all, while this panel is open, and goes on where it was when you "
  "close it. A setting you change here still shows behind it. Loading and name entry are not paused. "
- "Off: the game goes on behind the panel. Turn it off to watch what a setting costs while the game "
- "moves.",
+ "Off (the default): the game goes on behind the panel. It is off because in our tests, closing the "
+ "panel after several seconds left short stutters for one or two seconds.",
  "El juego espera, con su imagen, su sonido y todo, mientras este panel está abierto, y al cerrarlo sigue "
  "donde estaba. Un ajuste que cambies aquí se sigue viendo detrás. Las cargas y la escritura del nombre no "
- "se pausan. Desactivada: el juego sigue por detrás del panel. Desactívala para ver lo que gasta cada ajuste "
- "con el juego en marcha."},
+ "se pausan. Desactivada (como viene): el juego sigue por detrás del panel. Viene desactivada porque en "
+ "nuestras pruebas, al cerrar el panel tras varios segundos, quedaban tirones cortos durante uno o dos "
+ "segundos."},
 {"Game language",
  "Idioma del juego"},
 {"The language of the game's text (menus, dialogue) and of this menu. The game's own text changes the next time it "

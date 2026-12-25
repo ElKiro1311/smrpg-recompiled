@@ -6,6 +6,7 @@ not part of the automatic checks. Needs build/smrpg-recomp.exe, the player's own
          [--launcher <module with lanza(cmd, cwd=, env=, salida=)>] [--lock <folder taken while the game runs>]
          [--cache <shader cache to copy>] [--out build/test_pause] [walk battle sound cycles]
 
+The panel's pause is off by default: every run turns it on (menu_pause = 1), and the case "off" back off.
 Each case runs the game twice, without the panel and with it, and compares them:
   walk    walking with the stick held, the panel open 10 s in the middle: the same pictures at the same frames
   battle  the panel open 10 s in the middle of an attack: the battle goes on as without it
@@ -124,7 +125,8 @@ def run(a, name, place=None, inputs="", pause="", shots=(), env=None, frames=0, 
     make_save(a.save, os.path.join(base, "save", "save_0"), place)
     ini = os.path.join(base, "settings.ini")
     with open(ini, "w", encoding="utf-8", newline="\n") as f:
-        f.write("fps_limit = 60\nlanguage = en\nvolume = 1.00\nshader_wait = 1\n" + settings)
+        # (the pause is off by default: these runs turn it on; a later line in `settings` wins)
+        f.write("fps_limit = 60\nlanguage = en\nvolume = 1.00\nshader_wait = 1\nmenu_pause = 1\n" + settings)
     e = {k: v for k, v in os.environ.items() if not k.startswith(("LARECOMP_", "LASRECOMP_")) and k != "RECOMPLAUNCHER"}
     e.update({"LARECOMP_DATA_ROOT": data, "LARECOMP_SAVE_DIR": os.path.join(base, "save"), "LARECOMP_SETTINGS": ini,
               "LARECOMP_HIDDEN": "1", "LARECOMP_NO_AUDIO": "1", "LARECOMP_NO_MOVIE_AUDIO": "1",

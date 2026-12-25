@@ -62,6 +62,15 @@ int main(int argc, char **argv) {
         settings_save();
         return 0;
     }
+    // the panel's pause, <default> <expected>: a default of 1 stands for a later version that turns it on (the value
+    // set before settings_load is what it takes as the default)
+    if (argc == 4 && !strcmp(argv[1], "menu-pause")) {
+        if (atoi(argv[2])) g_settings.menu_pause = true;
+        settings_load();
+        assert(g_settings.menu_pause == (atoi(argv[3]) != 0));
+        settings_save();
+        return 0;
+    }
     assert(argc == 3);
     // "Confirm in the game's menus": as in the game without its line. The cases with an empty seed add the line
     // themselves (settings_load reads the file once per process).

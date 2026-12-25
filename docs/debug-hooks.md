@@ -158,7 +158,7 @@ Use it with `LARECOMP_INPUT` (to get into a save) and `LARECOMP_SAVE_DIR` (so th
 | `LARECOMP_WEATHER_PUSH` | 1 | Blizzard wind pushes Link, as the randomizer option will. |
 | `LARECOMP_MENU_AT` | frame | Open the overlay menu at that frame. |
 | `LARECOMP_MENU_TAB` | tab number | The tab the overlay menu opens on. |
-| `LARECOMP_PAUSE_TEST` | `frame:ms[:key[:shot]];...` | Open the panel once that frame was presented and, `ms` of real time later (no frames pass while the game waits), press `key` (an SDL key name, `F1` by default; `backstart`; `quit`: the window's close button; `away`: the window minimized 3 s and back, then `F1`). `key` `keyboard`: no panel; the game's name entry opens at that frame, typed and accepted 3 s later. `shot`: the window with the panel, halfway, to `build/<shot>.png`. |
+| `LARECOMP_PAUSE_TEST` | `frame:ms[:key[:shot]];...` | Open the panel once that frame was presented and, `ms` of real time later (no frames pass while the game waits, which it does only with `menu_pause = 1` in the settings file: off by default), press `key` (an SDL key name, `F1` by default; `backstart`; `quit`: the window's close button; `away`: the window minimized 3 s and back, then `F1`). `key` `keyboard`: no panel; the game's name entry opens at that frame, typed and accepted 3 s later. `shot`: the window with the panel, halfway, to `build/<shot>.png`. |
 | `LARECOMP_FONT` | font file | Use this file for the system fonts the game asks for (.ttf, .otf, .ttc, .bfttf). |
 
 ## Logging and diagnostics
