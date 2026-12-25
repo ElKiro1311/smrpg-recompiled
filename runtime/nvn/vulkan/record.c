@@ -583,6 +583,7 @@ static void submit_run(const void *p) {
         static int n;
         if (n++ < 20) LOG("[vk] vkQueueSubmit2 of submission %llu took %llu ms\n", (unsigned long long)a->seq, (unsigned long long)(dt / 1000000));
     }
+    if (r != VK_SUCCESS) vk_log_memory_failed("submit failed");  // (SMRPG, issue #37: before anything ends the process)
     if (r == VK_ERROR_DEVICE_LOST) { extern void vk_devlost_dump(void); vk_devlost_dump(); }
     VK_CHECK(r);
     atomic_store_explicit(&submitted, a->seq, memory_order_release);

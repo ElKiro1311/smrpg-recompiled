@@ -665,6 +665,15 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
 typedef struct { VkBuffer buf; VmaAllocation mem; uint8_t *ptr; uint64_t size, used, seq; bool pin; } Chunk;
 static Chunk *chunks;
 static int nchunks, active = -1;
+// (SMRPG, issue #37) the log's memory photo, which other threads take: chunks are never freed, so two sums each
+static _Atomic uint32_t ring_count, ring_sys_count;
+static _Atomic uint64_t ring_bytes, ring_sys_bytes;
+void vk_ring_count(uint32_t *n, uint64_t *bytes, uint32_t *sys_n, uint64_t *sys_bytes) {
+    *n = atomic_load(&ring_count);
+    *bytes = atomic_load(&ring_bytes);
+    *sys_n = atomic_load(&ring_sys_count);
+    *sys_bytes = atomic_load(&ring_sys_bytes);
+}
 
 static int new_chunk(uint64_t size) {
     chunks = realloc(chunks, (nchunks + 1) * sizeof *chunks);
@@ -733,11 +742,17 @@ static int new_chunk(uint64_t size) {
     }
     c->ptr = info.pMappedData;
     c->size = size;
+    VkMemoryPropertyFlags f;
+    vmaGetMemoryTypeProperties(g_vk.vma, info.memoryType, &f);
+    atomic_fetch_add(&ring_count, 1);
+    atomic_fetch_add(&ring_bytes, size);
+    if (!(f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
+        atomic_fetch_add(&ring_sys_count, 1);
+        atomic_fetch_add(&ring_sys_bytes, size);
+    }
     static bool spilled;  // (the first chunk in system memory: logged too)
     if (!nchunks || moved || (spill && !spilled)) {  // where the ring lives: device-local (resizable BAR) or system memory read across PCIe
         if (spill) spilled = true;
-        VkMemoryPropertyFlags f;
-        vmaGetMemoryTypeProperties(g_vk.vma, info.memoryType, &f);
         LOG("[vk] transient ring: memory type %u (%s%s%s)\n", info.memoryType, f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT ? "device-local " : "system memory ",
             f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT ? "host-visible " : "", f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT ? "cached" : "");
     }

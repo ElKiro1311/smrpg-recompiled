@@ -83,6 +83,20 @@ typedef struct {
     VkExtent2D hdr_extent;
 } VkG;
 void vk_log_memory(const char *why);  // (device.c: per-heap budget and use, at start and on allocation failures)
+// (SMRPG, issue #37: the same photo says who holds the memory)
+void vk_log_memory_failed(const char *why);  // (device.c) a submission failed or the GPU is lost: the photo, once
+typedef struct {  // what the game's textures held, and the settings that cost the most, as the render thread counted them
+    uint64_t textures, could_go;  // bytes filled from the game's memory; of those, what eviction could take just then
+    uint64_t drawn, hd;           // bytes the GPU draws or writes; bytes of HD replacements
+    uint32_t w, h;                // the internal resolution the targets are made at
+    int stereo;                   // STEREO_*
+    bool hd_on, dump_on;
+    uint64_t at_ns;               // when (plat_now_ns)
+} VkMemCount;
+void vk_textures_count(void);                // (textures.c, render thread alone)
+bool vk_textures_counted(VkMemCount *out);   // (any thread) the last count; false: none yet
+// (exec.c, any thread) the upload ring's chunks, and of those the ones outside video memory
+void vk_ring_count(uint32_t *n, uint64_t *bytes, uint32_t *sys_n, uint64_t *sys_bytes);
 extern VkG g_vk;
 
 // ---- submissions (exec.c)

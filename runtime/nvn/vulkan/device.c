@@ -12,6 +12,7 @@
 #include "../../pause.h"
 #include "../../paths.h"
 #include "../../rt.h"  // (HEAP_MAX: lazy_heap_predicted)
+#include "../../mem_info.h"
 #include "../../settings.h"
 #include "../../ui/menu.h"
 #include "../rqueue.h"
@@ -290,6 +291,7 @@ static void pick_device(void) {
 static bool g_fault_ext;
 // After VK_ERROR_DEVICE_LOST: what the driver says faulted (VK_EXT_device_fault), into the log.
 void vk_device_fault_report(void) {
+    vk_log_memory_failed("GPU lost");  // (SMRPG, issue #37: every place that finds it lost comes here, vk_completed_seq too)
     static int once;
     if (once++ || !g_fault_ext) return;
     PFN_vkGetDeviceFaultInfoEXT get = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(g_vk.dev, "vkGetDeviceFaultInfoEXT");
@@ -313,6 +315,32 @@ void vk_device_fault_report(void) {
             (unsigned long long)vend[i].vendorFaultData);
 }
 
+// (SMRPG, issue #37) Who holds it, in a few short lines after the heaps: the textures by kind and the upload ring, the
+// settings that cost the most, and on Linux the machine's RAM and (AMD) what the kernel counts of VRAM and GTT, which
+// every program shares. The textures are as the render thread counted them last (this may be another thread).
+static void log_memory_owners(const char *why) {
+    VkMemCount c;
+    if (vk_textures_counted(&c)) {
+        uint32_t rn, sn;
+        uint64_t rb, sb;
+        vk_ring_count(&rn, &rb, &sn, &sb);
+        unsigned long long old = (plat_now_ns() - c.at_ns) / 1000000000ull;
+        char ago[32] = "";
+        if (old >= 5) snprintf(ago, sizeof ago, " (counted %llu s ago)", old);
+        LOG("[vk] memory (%s) textures %llu MB (%llu could be evicted), GPU-drawn %llu MB, HD %llu MB, ring %u chunks %llu MB "
+            "(%u in system memory, %llu MB)%s\n", why, (unsigned long long)(c.textures >> 20),
+            (unsigned long long)(c.could_go >> 20), (unsigned long long)(c.drawn >> 20), (unsigned long long)(c.hd >> 20), rn,
+            (unsigned long long)(rb >> 20), sn, (unsigned long long)(sb >> 20), ago);
+        static const char *const stereo[] = {"off", "side by side", "over-under", "LeiaSR", "full side by side"};
+        LOG("[vk] memory (%s) settings: 3D %s, resolution %ux%u, HD textures %s, dump textures %s\n", why,
+            c.stereo >= 0 && c.stereo < 5 ? stereo[c.stereo] : "?", c.w, c.h, c.hd_on ? "on" : "off", c.dump_on ? "on" : "off");
+    }
+#ifdef __linux__
+    char line[512];
+    if (mem_info_line(line, sizeof line, "/proc", "/sys/class/drm")) LOG("[vk] memory (%s) system: %s\n", why, line);
+#endif
+}
+
 // Each memory heap: its size, the driver's budget for this process (smaller when other programs hold that memory),
 // this process's use and the part LAS Recomp allocated through VMA. Logged at start and when an allocation fails
 // (issue #45: out of device memory on a 6 GB GTX 1060 - our own use, or other programs'?).
@@ -328,6 +356,20 @@ void vk_log_memory(const char *why) {
             (unsigned long long)(mp->memoryHeaps[i].size >> 20), (unsigned long long)(b[i].budget >> 20),
             (unsigned long long)(b[i].usage >> 20), (unsigned long long)(b[i].statistics.allocationBytes >> 20),
             b[i].statistics.allocationCount);
+    log_memory_owners(why);
+}
+
+// (SMRPG, issue #37) A submission failed or the GPU is lost: the photo, once. A thread that finds out while it is being
+// written waits here, so that its own FATAL doesn't end the process halfway through it.
+void vk_log_memory_failed(const char *why) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static bool done;
+    pthread_mutex_lock(&lock);
+    if (!done) {
+        done = true;
+        vk_log_memory(why);
+    }
+    pthread_mutex_unlock(&lock);
 }
 
 // (SMRPG) The GPU's video memory: what this process uses and what the driver lets it have (its local heaps,
@@ -1937,8 +1979,11 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         last_ns = ns;
     }
     vk_textures_evict();  // (SMRPG: video memory under pressure, textures.c)
-    static double mem_at = 60.0;  // (memory in steady state: a minute in, then every 10 minutes)
-    if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + 600.0; }
+    // (SMRPG, issue #37: the photo every minute; and the textures counted every 2 s, here, so that a photo taken by
+    // another thread when a submission fails has recent figures)
+    static double count_at, mem_at = 60.0;
+    if (now >= count_at || now >= mem_at) { vk_textures_count(); count_at = now + 2.0; }
+    if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + 60.0; }
     vk_sl_submit_end(frame);  // (SMRPG: NVIDIA Reflex, the frame's work handed to the recorder)
 }
 

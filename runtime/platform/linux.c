@@ -26,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../mem_info.h"
 #include "../paths.h"
 #include "../platform.h"
 #include "posix_log.h"
@@ -574,7 +575,24 @@ bool plat_onedrive_synced(const char *dir) { (void)dir; return false; }
 void plat_terminate(void) { _exit(0); }
 bool plat_launch_detached(const char *exe, const char *args) { (void)exe, (void)args; return false; }  // (SMRPG: Windows only)
 
+// (SMRPG, issue #37) for the menu's meter and the [perf] lines (runtime/perf_meter.c); bytes read / written as Windows
+// counts them: what the calls moved, cached or not
+bool plat_proc_stats(PlatProcStats *s) {
+    memset(s, 0, sizeof *s);
+    struct timespec t;
+    int64_t rss = mem_info_value("/proc/self/status", "VmRSS"), total = mem_info_value("/proc/meminfo", "MemTotal");
+    if (rss < 0 || total < 0 || clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t)) return false;
+    s->cpu_ns = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;  // (all its threads)
+    s->ram_used = (uint64_t)rss;
+    s->ram_total = (uint64_t)total;
+    int64_t r = mem_info_value("/proc/self/io", "rchar"), w = mem_info_value("/proc/self/io", "wchar");
+    s->io_read = r > 0 ? (uint64_t)r : 0;
+    s->io_write = w > 0 ? (uint64_t)w : 0;
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    s->ncpu = n > 0 ? (int)n : 1;
+    return true;
+}
+
 // (SMRPG: Windows only) runtime/platform.h
 bool plat_spawn_self(void) { return false; }
-bool plat_proc_stats(PlatProcStats *s) { memset(s, 0, sizeof *s); return false; }
 bool plat_gpu_usage(double *pct) { *pct = 0; return false; }

@@ -16,6 +16,7 @@
 #include "../renderer.h"
 #include "../stereo.h"
 #include "../texpatch.h"
+#include "../../settings.h"
 
 // ================================================================== formats
 // chan (SMRPG): where the Vulkan image stores NVN's channels, which in the 16-bit packed formats go from bit 0 up (R
@@ -855,20 +856,28 @@ static int evict_cmp(const void *a, const void *b) {
     uint64_t x = ((const EvictCand *)a)->used, y = ((const EvictCand *)b)->used;
     return x < y ? -1 : x > y;
 }
+static uint64_t evict_idle = 1800;  // frames without use (LARECOMP_VK_EVICT_IDLE)
+// Whether that eviction may give t's image back now. (SMRPG, issue #37: vk_textures_count reports the same ones)
+static bool evict_could_go(const NvnTexture *t, const TexBackend *b, uint64_t frame) {
+    if (!b || !b->image || !b->mem || b->evicted || !b->uploaded || b->gpu_owned || b->scalable || b->presented ||
+        b->replaced || b->dynamic || b->pending_rgba || t->widened || t->screen || !t->addr || t->target == 10)
+        return false;
+    return b->used_frame + evict_idle <= frame;
+}
 void vk_textures_evict(void) {
     static int on = -1, high = 85, low = 70;
-    static uint64_t idle = 1800, budget_mb, next;
+    static uint64_t budget_mb, next;
     if (on < 0) {
         const char *e = getenv("LARECOMP_VK_EVICT");
         on = !e || !*e || atoi(e) != 0;
         if ((e = getenv("LARECOMP_VK_EVICT_HIGH")) && atoi(e) > 0 && atoi(e) <= 100) high = atoi(e);
         if ((e = getenv("LARECOMP_VK_EVICT_LOW")) && atoi(e) > 0 && atoi(e) <= 100) low = atoi(e);
         if (low > high) low = high;
-        if ((e = getenv("LARECOMP_VK_EVICT_IDLE")) && atoi(e) > 0) idle = (uint64_t)atoi(e);
+        if ((e = getenv("LARECOMP_VK_EVICT_IDLE")) && atoi(e) > 0) evict_idle = (uint64_t)atoi(e);
         if ((e = getenv("LARECOMP_VK_VRAM_BUDGET_MB")) && atoi(e) > 0) budget_mb = (uint64_t)atoi(e);
         LOG("[vk] texture eviction %s: past %d%% of the video memory budget%s, the textures unused for %llu frames, down "
             "to %d%%\n", on ? "on" : "off (LARECOMP_VK_EVICT=0)", high, budget_mb ? " (LARECOMP_VK_VRAM_BUDGET_MB)" : "",
-            (unsigned long long)idle, low);
+            (unsigned long long)evict_idle, low);
     }
     if (!on || !g_vk.vma) return;
     uint64_t frame = vk_frame_counter();
@@ -885,10 +894,7 @@ void vk_textures_evict(void) {
     for (int i = 0; i < g_nlive; i++) {
         NvnTexture *t = g_live[i];
         TexBackend *b = t ? (TexBackend *)t->backend : NULL;
-        if (!b || !b->image || !b->mem || b->evicted || !b->uploaded || b->gpu_owned || b->scalable || b->presented ||
-            b->replaced || b->dynamic || b->pending_rgba || t->widened || t->screen || !t->addr || t->target == 10)
-            continue;
-        if (b->used_frame + idle > frame) continue;
+        if (!evict_could_go(t, b, frame)) continue;
         VmaAllocationInfo ai;
         vmaGetAllocationInfo(g_vk.vma, b->mem, &ai);
         c[n++] = (EvictCand){b, b->used_frame, ai.size};
@@ -915,6 +921,54 @@ void vk_textures_evict(void) {
                 (unsigned long long)(g_tex_evicted_bytes >> 20), (unsigned long long)g_tex_reloads);
     }
     free(c);
+}
+
+// (SMRPG, issue #37) What the textures hold, for the log's memory photo. Counted on the render thread, the only one that
+// may walk them; the photo, which any thread may take (a failed submission), reads the last count.
+static pthread_mutex_t counted_lock = PTHREAD_MUTEX_INITIALIZER;
+static VkMemCount counted;
+
+void vk_textures_count(void) {
+    if (!g_vk.vma) return;
+    VkMemCount c = {0};
+    uint64_t frame = vk_frame_counter();
+    for (int i = 0; i < g_nlive; i++) {
+        NvnTexture *t = g_live[i];
+        TexBackend *b = t ? (TexBackend *)t->backend : NULL;
+        if (!b || !b->mem) continue;
+        VmaAllocationInfo ai;
+        vmaGetAllocationInfo(g_vk.vma, b->mem, &ai);
+        if (b->replaced) c.hd += ai.size;
+        else if (b->scalable || b->gpu_owned) c.drawn += ai.size;
+        else {
+            c.textures += ai.size;
+            if (evict_could_go(t, b, frame)) c.could_go += ai.size;
+        }
+    }
+    for (int i = 0; i < g_nsp; i++) {  // (stereoscopic 3D: the other eye's)
+        TexBackend *b = g_sp[i].other;
+        if (!b || !b->mem) continue;
+        VmaAllocationInfo ai;
+        vmaGetAllocationInfo(g_vk.vma, b->mem, &ai);
+        c.drawn += ai.size;
+    }
+    extern int g_guest_w, g_guest_h;
+    c.w = (uint32_t)lroundf((float)g_guest_w * g_al_x);
+    c.h = (uint32_t)lroundf((float)g_guest_h * g_al_y);
+    c.stereo = stereo_mode();
+    c.hd_on = g_settings.tex_pack;
+    c.dump_on = g_settings.tex_dump;
+    c.at_ns = plat_now_ns();
+    pthread_mutex_lock(&counted_lock);
+    counted = c;
+    pthread_mutex_unlock(&counted_lock);
+}
+
+bool vk_textures_counted(VkMemCount *out) {
+    pthread_mutex_lock(&counted_lock);
+    *out = counted;
+    pthread_mutex_unlock(&counted_lock);
+    return out->at_ns != 0;
 }
 
 // Reboot (device.c backend_reset; GPU idle): every game texture and its views go.
