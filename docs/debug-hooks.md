@@ -47,6 +47,7 @@ window at that frame to `build/window.png` and exits.
 | `LARECOMP_DATA_ROOT` | folder | Use this folder as the data folder (game files copy, settings, saves, caches). |
 | `LARECOMP_NO_AUDIO` | 1 / 0 | No audio output at all (game and menu sounds). `0` keeps sound. |
 | `LARECOMP_NO_MOVIE_AUDIO` | 1 | Play movies without their audio track. |
+| `LARECOMP_AUDIO_TAP` | file path | Append what each output really sends to its device to `file` (the game's mixer) and `file.out` (movies): records of u64 `plat_now_ns`, u32 frames, u32 channels, float samples. |
 | `LARECOMP_AUDIO_STEREO` | 1 | With Audio output on Automatic: the port's stereo mix (front at full level) even on a 5.1 / 7.1 output device. |
 | `LARECOMP_AUDIO_SDL_DOWNMIX` | 1 | The game's channels as they are, whatever Audio output says: SDL converts them, as before 0.62.0-beta (about 10.6 dB quieter on stereo devices). |
 | `LARECOMP_WINDOW` | `WxH` | Window size in points (default: the remembered size, else 1280x720). Also stops fullscreen. |
@@ -157,6 +158,7 @@ Use it with `LARECOMP_INPUT` (to get into a save) and `LARECOMP_SAVE_DIR` (so th
 | `LARECOMP_WEATHER_PUSH` | 1 | Blizzard wind pushes Link, as the randomizer option will. |
 | `LARECOMP_MENU_AT` | frame | Open the overlay menu at that frame. |
 | `LARECOMP_MENU_TAB` | tab number | The tab the overlay menu opens on. |
+| `LARECOMP_PAUSE_TEST` | `frame:ms[:key[:shot]];...` | Open the panel once that frame was presented and, `ms` of real time later (no frames pass while the game waits), press `key` (an SDL key name, `F1` by default; `backstart`; `quit`: the window's close button; `away`: the window minimized 3 s and back, then `F1`). `key` `keyboard`: no panel; the game's name entry opens at that frame, typed and accepted 3 s later. `shot`: the window with the panel, halfway, to `build/<shot>.png`. |
 | `LARECOMP_FONT` | font file | Use this file for the system fonts the game asks for (.ttf, .otf, .ttc, .bfttf). |
 
 ## Logging and diagnostics
@@ -339,6 +341,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_SPIKE_EVERY` | frames | How often `LARECOMP_SPIKE_MS` stalls (default 60). |
 | `LARECOMP_SPIKE_FROM` | frame | First frame for spikes (default 2700). |
 | `LARECOMP_TICK_SCALE` | number | Scale the game's clock (default 1). |
+| `LARECOMP_TICK_SCALE_FROM` | frame | With `LARECOMP_TICK_SCALE`: scale from that frame on (a fast clock during the boot leaves the game on its title movies). |
 | `LARECOMP_BATTLE_FIX` | `0` | Battles as the game asks: one logic step per image at the FPS limit (the battle runs fast above 60 — the old behaviour, for comparison). |
 | `LARECOMP_BATTLE_FPS` | `30` | The debug battle mode: vsync forced to 60 Hz in battle and two logic steps per image (as the game's own 30 fps debug mode). |
 | `LARECOMP_BATTLE_TURNS` | `0` | (With `LARECOMP_BATTLE_60=0`.) The battle logic paced, but the characters' bone turns (head, upper body) counted once per image as the game does (they run fast above 60 — the old behaviour, for comparison). |

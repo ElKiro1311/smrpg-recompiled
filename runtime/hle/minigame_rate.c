@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "../hle.h"
+#include "../pause.h"
 #include "../platform.h"
 #include "../settings.h"
 
@@ -35,12 +36,12 @@ static int enabled(void) {
 }
 
 // (tools/game_overrides.c, ScriptCommandClass.cmd_update_mini_game) the minigame's Update runs this frame
-void rt_minigame_update(void) { last_update_ns = plat_now_ns(); }
+void rt_minigame_update(void) { last_update_ns = pause_game_ns(); }
 
 // (tools/game_overrides.c, once per frame on the game's thread) MiniGameController.Instance now, and its class's name
 void rt_minigame_note(uint64_t inst, const char *cls) {
     static int stale;
-    uint64_t now = plat_now_ns();
+    uint64_t now = pause_game_ns();
     // Exact IL2CPP class name: WorldMapScene is only the scene, not MiniGameMap.
     int world_map = cls && strcmp(cls, "MiniGameMap") == 0;
     int hold = enabled() && !(world_map && g_settings.world_map_above_60);
@@ -74,7 +75,7 @@ void rt_minigame_note(uint64_t inst, const char *cls) {
 bool rt_minigame_running(void) {
     if (!mg_inst) return false;
     uint64_t since = last_update_ns > mg_start_ns ? last_update_ns : mg_start_ns;
-    return plat_now_ns() - since <= MG_STALE_NS;
+    return pause_game_ns() - since <= MG_STALE_NS;
 }
 
 // (hle/vi.c, the vsync's period) 60 Hz while a minigame runs, if the FPS limit is higher

@@ -256,6 +256,14 @@ static void note_press(uint64_t down, uint64_t up) {
     }
 }
 
+// (SMRPG) The panel closed: the controller buttons still held (the ones that closed it) are not the game's until
+// they are let go. UI or render thread: input_swallow_held; game thread: fill_state.
+static _Atomic uint64_t swallowed;
+void input_swallow_held(void) {
+    recompute_pad();  // (the panel kept their events to itself)
+    swallowed = pad_buttons | pad_apart;
+}
+
 // Forget held keys (the menu took focus); the gamepad is re-read on its next event.
 void input_reset(void) {
     press_unseen = 0, tap_buttons = 0;
@@ -462,7 +470,9 @@ void input_handle_event(const SDL_Event *e) {
     case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
         if (e->type == SDL_EVENT_KEY_DOWN && e->key.scancode == SDL_SCANCODE_F9 && !e->key.repeat) g_debug_frame_request = 1;
         if (e->type == SDL_EVENT_KEY_DOWN && e->key.scancode == SDL_SCANCODE_F8 && !e->key.repeat) g_flicker_mark = 1;
-        if (e->key.scancode < SDL_SCANCODE_COUNT) keys_down[e->key.scancode] = e->type == SDL_EVENT_KEY_DOWN;
+        if (e->key.scancode < SDL_SCANCODE_COUNT)  // (SMRPG: a repeat of a key forgotten when the panel closed
+            keys_down[e->key.scancode] = e->type == SDL_EVENT_KEY_DOWN &&  // is not a new press, menu_pause)
+                                         !(e->key.repeat && g_settings.menu_pause && !keys_down[e->key.scancode]);
         uint64_t before = key_buttons;
         recompute_keyboard();
         uint64_t now = key_buttons;
@@ -542,6 +552,50 @@ static _Atomic int32_t script_lx, script_ly, script_rx, script_ry;
 // LARECOMP_BIND_TEST="frame:pad|key:<input>:<host>,..." starts a rebind capture of <input> (bind_* name: a, zl,
 //   ls_up...) at that frame (the Controls tab shows it waiting) and presses <host> 90 frames later ("esc" cancels,
 //   "wait" lets it time out); "frame:reset:pad|key" resets to the defaults.
+static void push_key(SDL_Scancode sc, SDL_Keymod mod, bool down);
+static void test_push(uint64_t frame, unsigned long start, unsigned long len, const char *dev, const char *arg);
+// (tests, pause.c LARECOMP_PAUSE_TEST) a key pressed and let go, or "backstart": the controller's Back + Start, as
+// real events
+// (tests) "away": the window minimized for a while and back (the player went elsewhere), then F1
+static void SDLCALL test_away(void *unused) {
+    (void)unused;
+    SDL_Window **w = SDL_GetWindows(NULL);
+    if (w && w[0]) {
+        SDL_MinimizeWindow(w[0]);
+        SDL_Delay(3000);
+        SDL_RestoreWindow(w[0]);
+    }
+    SDL_free(w);
+    push_key(SDL_SCANCODE_F1, SDL_KMOD_NONE, true), push_key(SDL_SCANCODE_F1, SDL_KMOD_NONE, false);
+}
+void input_test_key(const char *name) {
+    if (!strcmp(name, "quit")) {  // (the window's close button)
+        SDL_Event e = {.type = SDL_EVENT_QUIT};
+        SDL_PushEvent(&e);
+        return;
+    }
+    if (!strcmp(name, "away")) {
+        SDL_RunOnMainThread(test_away, NULL, false);
+        return;
+    }
+    if (!strcmp(name, "backstart")) {
+        for (int i = 0; i < 4; i++) {
+            SDL_Event e;
+            memset(&e, 0, sizeof e);
+            e.type = i < 2 ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+            e.gbutton.which = TEST_DEVICE, e.gbutton.down = i < 2;
+            e.gbutton.button = i & 1 ? SDL_GAMEPAD_BUTTON_START : SDL_GAMEPAD_BUTTON_BACK;
+            SDL_PushEvent(&e);
+        }
+        return;
+    }
+    if (!strncmp(name, "type:", 5)) {
+        test_push(0, 0, 1, "type", name + 5);
+        return;
+    }
+    SDL_Scancode sc = SDL_GetScancodeFromName(name);
+    push_key(sc, SDL_KMOD_NONE, true), push_key(sc, SDL_KMOD_NONE, false);
+}
 static void push_key(SDL_Scancode sc, SDL_Keymod mod, bool down) {
     SDL_Event e;
     memset(&e, 0, sizeof e);
@@ -777,7 +831,11 @@ void input_frame(uint64_t frame) {
 extern bool menu_input_captured(void);  // runtime/ui/menu.mm: overlay menu or name entry up (it has the keys / pad)
 
 // Buttons held right now (keyboard, gamepad, test script), independent of whether the game polls (movies).
-uint64_t input_buttons_now(void) { return (menu_input_captured() ? 0 : key_buttons | pad_buttons) | script_buttons; }
+uint64_t input_buttons_now(void) {
+    uint64_t down = key_buttons | pad_buttons;
+    uint64_t gone = atomic_fetch_and(&swallowed, down | pad_apart) & down;  // (SMRPG: held since the panel closed)
+    return (menu_input_captured() ? 0 : down & ~gone) | script_buttons;
+}
 
 static int32_t clamp_axis(int32_t v) { return v > 32767 ? 32767 : v < -32767 ? -32767 : v; }
 
@@ -829,6 +887,8 @@ static void fill_state(Cpu *c) {
     }
     bool menu = menu_input_captured();  // the overlay menu / name entry has the controls (typing there isn't for the game)
     uint64_t held = key_buttons | (game_confirm_on() ? pad_apart : pad_buttons);
+    uint64_t gone = atomic_fetch_and(&swallowed, held) & held;  // (SMRPG: still held since the panel closed)
+    held &= ~gone;
     uint64_t fresh = atomic_fetch_and(&press_unseen, ~held) & held;  // (the game sees these now: the first time)
     static uint64_t tap, tap_frame;  // (pressed and released since the last poll: held for the rest of this frame)
     {
@@ -863,7 +923,7 @@ static void fill_state(Cpu *c) {
     // d-pad / arrow keys walk (setting) while the stick is at rest. "At rest" has a dead zone: a controller's stick
     // never reads exactly 0 (a DualSense rests at a few hundred), which used to turn the d-pad off altogether.
     if (!menu && g_settings.dpad_move && (int64_t)lx * lx + (int64_t)ly * ly < 8000ll * 8000) {
-        uint64_t d = key_buttons | pad_buttons | script_buttons;
+        uint64_t d = ((key_buttons | pad_buttons) & ~gone) | script_buttons;
         int dx = (int)((d >> BTN_RIGHT) & 1) - (int)((d >> BTN_LEFT) & 1);
         if (mirrored) dx = -dx;
         int dy = (int)((d >> BTN_UP) & 1) - (int)((d >> BTN_DOWN) & 1);

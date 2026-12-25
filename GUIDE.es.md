@@ -67,6 +67,11 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
 - Menú: **Esc** o **F1** (también Home o Back + Start en el mando). Pestañas: Controles, Vídeo, Audio, Trucos, Salir. Sale en
   español si el idioma del juego es el español (de España o de Latinoamérica: Vídeo > Idioma del juego), y en
   inglés si no.
+- Con el menú abierto el juego espera, como la consola al pulsar HOME: imagen, música, efectos y el tiempo de partida. Al
+  cerrarlo sigue donde estaba, y la tecla o el botón con que lo cierras no le llega al juego. Lo que cambias se sigue
+  viendo detrás (en algunos ajustes el juego dibuja unos fotogramas más). No espera mientras escribes un nombre ni
+  mientras carga algo. Si prefieres que el juego siga por detrás del menú, como antes, desactiva Vídeo > **Pausar el
+  juego con el panel abierto**. Desactívala para ver lo que gasta cada ajuste con el juego en marcha.
 - Menú > **Vídeo**, recuadro de la derecha: arriba, lo que gasta el juego ahora (CPU, GPU, RAM, SSD, VRAM);
   encima de los botones, el impacto del ajuste elegido en cada uno (verde, amarillo, rojo, con cifras);
   abajo, Guardar, Deshacer, Restablecer y Reiniciar (con mando: Abajo desde la última fila).

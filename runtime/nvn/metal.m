@@ -1,5 +1,6 @@
 #include <sys/mman.h>
 #include "paths.h"
+#include "pause.h"
 #include "settings.h"
 #include "ui/menu.h"
 // Metal renderer for the NVN layer: window, textures, command execution, presentation.
@@ -1246,10 +1247,15 @@ static double last_fps_time;
 void backend_present(NvnTexture *t);
 // Present the last frame again (the game thread waits in a host dialog, e.g. the software keyboard): the overlay
 // keeps drawing and taking input.
+void backend_window_extent(uint32_t *w, uint32_t *h) {  // (SMRPG, pause.c: a resized window needs a new frame)
+    int ww = 0, wh = 0;
+    if (window) SDL_GetWindowSizeInPixels(window, &ww, &wh);
+    *w = (uint32_t)ww, *h = (uint32_t)wh;
+}
 void backend_represent(void) {
     if (!g_last_presented) { SDL_Delay(16); return; }
     if (rq_on()) rq_present(g_last_presented, total_frames, false);
-    else backend_present_now(g_last_presented, total_frames);
+    else rq_repeating = true, backend_present_now(g_last_presented, total_frames), rq_repeating = false;
 }
 
 // The GPU side of a present (the render thread when it's on, rqueue.c): the present pass, the overlay, shots.
@@ -1480,7 +1486,8 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         static const char *next;
         static int init;
         if (!init) { init = 1; next = getenv("LARECOMP_SHOT_AT"); if (next) mkdir("build/frames", 0755); }
-        while (next && *next) {
+        // (SMRPG: not from the panel's repeats of the last picture, which carry the next frame's number)
+        while (next && *next && !rq_repeating) {
             long at = strtol(next, (char **)&next, 10);
             if ((long)frame < at) { while (next > getenv("LARECOMP_SHOT_AT") && next[-1] != ',') next--; break; }
             if ((long)frame == at) {
@@ -1566,6 +1573,7 @@ void backend_present(NvnTexture *t) {
     g_present_ns += t1 - t0;  // (LARECOMP_LOG_PACE, pace.c)
     present_hooks();
     g_hooks_ns += plat_now_ns() - t1;
+    pause_frame_end();  // (SMRPG: with the settings panel open the game waits here)
 }
 
 // ================================================================== UI thread

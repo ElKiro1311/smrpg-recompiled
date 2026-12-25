@@ -46,6 +46,8 @@ PLAYING = [
     line(8046, 31, 'd02f1a', threads=False),  # (written by the third frame: its threads were never read)
     line(8045, 30, 'd02f1a'),
     line(8047, 32, 'd02f1a', over=2),  # (read after the reader was let go: the second and third frames' time)
+    '-- a wait with the settings panel up: 10 s, then a 30 ms frame',
+    line(8049, 30, 'd02f1a'),
     '-- a collection',
     '[gc] 12 ms (leaving battle)',
     '-- the screen, per window of the fps line: 25 waits of 40 ms',

@@ -66,6 +66,12 @@ typedef struct {
 } SlowThread;
 int kernel_top_threads(SlowThread *top, int n);
 
+// (pause.c, the presenting thread) the game waited with the settings panel up: the present that ends that frame is
+// not a slow one
+void slow_note_stopped(void);
+// (pause.c) a scene load was asked for a moment ago: the game is loading it, or fading it in
+bool slow_scene_loading(uint64_t now);
+
 // (pace.c) once per presented frame on the presenting (game) thread, with the present's time and that thread's CPU
 // time, both read there already
 void slow_frame_present(uint64_t now_ns, uint64_t thread_cpu_ns);

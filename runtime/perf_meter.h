@@ -29,8 +29,15 @@ typedef struct {
 } PerfNow;
 
 // The current measurement (a new one every half second; until then, the previous one). Render thread (where the menu is
-// drawn).
+// drawn), and pause.c's log line.
 const PerfNow *perf_meter_now(void);
+// The presenting thread, at every frame's end (pause.c): while the game plays, keeps a base reading (plat_proc_stats,
+// the frame count, pace_gpu_ns: no Windows GPU counters) once a second, so the meter can be built from it when the
+// game starts to wait.
+void perf_meter_tick(void);
+// The presenting thread, as the game starts to wait (just before the game's clock stops): builds the measurement
+// from the bases (the last second played; after a changed setting, the redrawn frames when they span enough time).
+void perf_meter_freeze(void);
 // The level (PM_OK, PM_MID, PM_HIGH) of a value: green below a, yellow below b, red from b up
 static inline int pm_level(double v, double a, double b) { return v < a ? PM_OK : v < b ? PM_MID : PM_HIGH; }
 

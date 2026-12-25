@@ -4,12 +4,14 @@
 
 #include "../hle.h"
 #include "../kernel.h"
+#include "../pause.h"
 
 static uint32_t vsync_r, vsync_w;
 static KEvent *vsync_event;
 uint32_t vi_vsync_handle(void) { return vsync_r; }
 volatile uint64_t g_vsync_count;  // vsyncs signalled so far (runtime/hle/framepace.c, runtime/nvn/pace.c)
 volatile uint64_t g_vsync_ns;     // plat_now_ns() of the latest (stored after the count: count >= the vsync it's from)
+volatile uint64_t g_vsync_game_ns;  // (SMRPG) the latest one on the game's clock (pause_game_ns: hle/battle_rate.c)
 volatile uint64_t g_vsync_period_ns;  // (SMRPG) the current period (0 before the first one): AMD FSR's frame time
 uint64_t g_native_window;
 
@@ -38,6 +40,8 @@ static void *vsync_thread(void *arg) {
     plat_thread_realtime(period);
     plat_thread_perf_core(PLAT_PERF_VSYNC);
     uint64_t next = plat_now_ns();
+    bool waited = false;  // (SMRPG) the settings panel has held the game since the latest vsync: seen here,
+    uint32_t holds = 0;   //   or (a wait shorter than the sleep) told by pause_holds()
     for (;;) {
         uint64_t p2 = vsync_period_ns();
         if (p2 != period) {  // (changed from the menu, or on entering or leaving a battle)
@@ -59,6 +63,19 @@ static void *vsync_thread(void *arg) {
                                     ui_window_focused(), rt == 0 ? "holds" : rt == 1 ? "was gone: set again" : "unknown");
             next = now;  // don't burst-signal to catch up
         }
+        if (pause_held()) {  // (SMRPG: the game waits with the settings panel up: no vsync for it)
+            waited = true, next = plat_now_ns() - period * 3 / 4;  // (looked at again in a quarter of a period)
+            continue;
+        }
+        if (waited || holds != pause_holds()) {
+            // It waited since the latest vsync: the next one comes a period after that one on the game's clock, as if
+            // the panel had never been up. The battles' steps are counted on these times, half a period off them
+            // (hle/battle_rate.c): at any other phase a frame could get no step or two of them.
+            waited = false, holds = pause_holds();
+            next = g_vsync_game_ns + (plat_now_ns() - pause_game_ns());  // (+ period at the top of the loop)
+            continue;
+        }
+        __atomic_store_n(&g_vsync_game_ns, pause_game_ns(), __ATOMIC_RELEASE);
         __atomic_add_fetch(&g_vsync_count, 1, __ATOMIC_RELEASE);
         __atomic_store_n(&g_vsync_ns, now, __ATOMIC_RELEASE);
         pthread_mutex_lock(&g_klock);

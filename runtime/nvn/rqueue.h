@@ -8,6 +8,8 @@
 #include "nvn.h"
 
 bool rq_on(void);
+// (SMRPG) the present being drawn is backend_represent's repeat of the last picture (the settings panel)
+extern bool rq_repeating;
 
 // Queue items (the game's threads). Item numbers count up from 1; a fence refers to the item that holds it.
 uint64_t rq_submit(uint64_t handle);                     // a recorded command list (nvnQueueSubmitCommands)

@@ -47,6 +47,7 @@ Settings g_settings = {
     .controller_light = true,
     .menu_confirm = MENU_CONFIRM_CONTROLLER,
     .show_fps = false,
+    .menu_pause = true,
     .battles_above_60 = false,
     .world_map_above_60 = false,
     .battle_fps_limit = 120,
@@ -345,6 +346,7 @@ static void settings_load_file(void) {
         }
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
+        else if (!strcmp(key, "menu_pause")) g_settings.menu_pause = atoi(val) != 0;
         else if (!strcmp(key, "battles_above_60")) g_settings.battles_above_60 = atoi(val) != 0;
         else if (!strcmp(key, "world_map_above_60")) g_settings.world_map_above_60 = atoi(val) != 0;
         else if (!strcmp(key, "battle_fps_limit")) {  // (SMRPG) a multiple of 60: every logic step, the same frames
@@ -525,6 +527,7 @@ void settings_save(void) {
     fprintf(f, "audio_output = %s\n", k_audio_out_keys[g_settings.audio_out >= 0 && g_settings.audio_out < N_AUDIO_OUTS ? g_settings.audio_out : 0]);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
+    fprintf(f, "menu_pause = %d\n", g_settings.menu_pause);
     fprintf(f, "battles_above_60 = %d\n", g_settings.battles_above_60);
     fprintf(f, "world_map_above_60 = %d\n", g_settings.world_map_above_60);
     fprintf(f, "battle_fps_limit = %d\n", g_settings.battle_fps_limit);

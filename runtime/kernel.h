@@ -91,6 +91,11 @@ uint64_t kernel_heap_size(void);  // bytes from HEAP_BASE set by SetHeapSize
 void kernel_set_process_info(uint64_t program_id, uint64_t system_resource_size);
 // SMRPG: the current thread stops here if it has a pause requested (safe point: FN_ENTER, rt_svc, calls to the host).
 void kernel_pause_point(void);
+// SMRPG (pause.c): every other guest thread stops at its next safe point, and goes on; the calling thread, which shows
+// the settings panel meanwhile, counts as stopped for the game's own pauses (stopped).
+void kernel_hold(void);
+void kernel_release(void);
+void kernel_presenter_stopped(bool stopped);
 // SMRPG: notes a call from the current thread to the host (name, x0-x3, from where) and prints this thread's last ones.
 void kernel_note_call(const char *name, const uint64_t *x, uint64_t lr);
 void kernel_print_current_calls(void);

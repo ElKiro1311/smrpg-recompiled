@@ -44,6 +44,7 @@
 
 #include "../game_addresses.h"
 #include "../hle.h"
+#include "../pause.h"
 #include "../platform.h"
 
 extern uint64_t renderer_present_count(void);  // (runtime/nvn: the frame being presented)
@@ -211,8 +212,8 @@ static int drawn_between(void) {  // (the vsync faster than the logic: some draw
 // (~0.15 ms) put a step on one frame or the next and they came 2 and 4 frames apart instead of 3. At 60 Hz or slower
 // (or with LARECOMP_BATTLE_INTERP=0), the time now, as before.
 static uint64_t pace_now(int vs) {
-    extern volatile uint64_t g_vsync_ns;  // (hle/vi.c: the latest vsync's time)
-    return vs ? g_vsync_ns : plat_now_ns();
+    extern volatile uint64_t g_vsync_game_ns;  // (hle/vi.c: the latest vsync's time, on the game's clock)
+    return vs ? g_vsync_game_ns : pause_game_ns();  // (that clock: no catching up after the settings panel)
 }
 // The vsync's clock (with its half-vsync phase) also at 60 Hz, where each drawn frame has its own step (the battles
 // since 0.56.2, or a 60 FPS limit): on Update's time the step started out right on the boundary between two frames
@@ -246,6 +247,7 @@ static int plan_steps(int rate, uint64_t *npad) {
         rt_battle_menu_input(0, &mn, &mb, &mp);
     }
     int vs = pace_on_vsync();
+    uint64_t since = 0;  // (the pacing's clock since the frame before)
     if (!pace_started) {  // (the battle's first frame: one step right away, like the original)
         pace_started = 1;
         last_buttons = b, acc_ns = PERIOD + pace_phase(vs), last_ns = pace_now(vs), last_vs = vs;
@@ -255,7 +257,7 @@ static int plan_steps(int rate, uint64_t *npad) {
         last_buttons = b;
         uint64_t now = pace_now(vs);
         if (vs == last_vs && now > last_ns) acc_ns += now - last_ns;  // (another clock: the FPS limit changed)
-        last_ns = now, last_vs = vs;
+        since = now - last_ns, last_ns = now, last_vs = vs;
     }
     uint64_t cap = 4 * PERIOD + pace_phase(vs);
     if (acc_ns > cap) acc_ns = cap;  // (a very slow frame: lost logic, not a spiral)
@@ -264,6 +266,14 @@ static int plan_steps(int rate, uint64_t *npad) {
     acc_ns -= (uint64_t)steps * PERIOD;
     steps_run += (uint64_t)steps;
     paced_frames++, frames_no_step += steps == 0, frames_more_steps += steps >= 2;
+    {  // (SMRPG: the first frames after the settings panel held the game, for tools/test_pause.py: one step each, as
+        // without it, with the vsync's phase kept, hle/vi.c)
+        static uint32_t holds;
+        static int left;
+        if (pause_holds() != holds) holds = pause_holds(), left = 4;
+        if (left) left--, LOG("[battle] after the panel: %d logic step(s), %.1f ms after the frame before\n", steps,
+                              (double)since / 1e6);
+    }
     return steps;
 }
 // (frame: Unity's Time.frameCount, so that what runs later in the same frame can ask for its steps)

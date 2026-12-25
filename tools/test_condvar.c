@@ -23,6 +23,11 @@ void guest_call(Cpu *c, uint64_t addr) { abort(); }
 int ipc_handle_request(Cpu *c, uint32_t handle) { abort(); }
 uint32_t ipc_connect_named_port(const char *name) { abort(); }
 const char *hle_name_at(uint64_t pc) { (void)pc; return NULL; }
+uint64_t pause_game_ns(void) { return plat_now_ns(); }  // (pause.c: the settings panel never stops the game here)
+bool pause_held(void) { return false; }
+uint32_t pause_holds(void) { return 0; }
+bool pause_stops_me(void) { return false; }
+uint64_t renderer_present_count(void) { return 0; }
 
 uint64_t plat_now_ns(void) {
     struct timespec ts;

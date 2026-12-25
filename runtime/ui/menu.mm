@@ -60,6 +60,7 @@ extern "C" {
 #include "../perf_meter.h"
 #include "../platform.h"
 void input_reset(void);
+void input_swallow_held(void);  // (SMRPG: hle/input.c)
 void save_editor_draw(float scale);  // save_editor.mm
 extern "C" int game_in_play(void);  // hle/warp.c
 void save_editor_on_open(void);
@@ -133,6 +134,7 @@ static void set_open(bool open) {
     if (open == g_open.load()) return;
     g_open.store(open);
     input_reset();  // nothing held while the menu had focus leaks into the game
+    if (!open && g_settings.menu_pause) input_swallow_held();  // (SMRPG: nor the press that closed it)
     bind_capture_cancel();
     if (open) {
         g_settings_at_open = g_settings;
@@ -207,6 +209,8 @@ static int kbd_cut(char *s, int max_units) {
 }
 // The game gets no input while this is true (runtime/hle/input.c): menu or name entry up.
 extern "C" bool menu_input_captured(void) { return capturing(); }
+// (SMRPG, pause.c) the name entry is up: the game waits for its answer, so it is not held.
+extern "C" bool menu_keyboard_active(void) { return g_kbd.load() == 1; }
 
 bool menu_handle_event(const SDL_Event *e) {
     static bool back_down, start_down;
@@ -1106,6 +1110,11 @@ static void tab_display_smrpg(void) {
     g_pm = perf_meter_now();
     opt_begin("##video", scale);
     opt_section("Game");
+    opt_toggle("Pause the game while this panel is open", &g_settings.menu_pause, true,
+               "The game waits, picture, sound and all, while this panel is open, and goes on where it was when you "
+               "close it. A setting you change here still shows behind it. Loading and name entry are not paused. "
+               "Off: the game goes on behind the panel. Turn it off to watch what a setting costs while the game "
+               "moves.");
     {   // (the language of the game's text: runtime/services/am.c GetDesiredLanguage; Automatic = Windows's)
         static const char *langs[N_LANGUAGES] = {"Automatic (Windows')", "Japanese", "English (US)", "English (UK)",
                                                  "Spanish (Spain)", "Spanish (Latin America)", "French (France)",

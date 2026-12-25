@@ -10,6 +10,8 @@
 #include "../hle.h"
 #include "../settings.h"
 #include "../ipc.h"
+#include "../pause.h"
+#include "../platform.h"
 
 // ------------------------------------------------------------------ audren: a CPU mixer modelled on
 // Ryujinx's AudioRenderer (VoiceState / DataSourceHelper / StateUpdater; MIT, Ryujinx Team and Contributors,
@@ -615,6 +617,47 @@ static void apply_gain(SDL_AudioStream *st) {
     if (st && SDL_GetAudioStreamGain(st) != g) SDL_SetAudioStreamGain(st, g);
 }
 
+// (SMRPG, pause.c) The game waits with the settings panel up: the device pauses with what it holds and goes on from
+// there, its volume taken down and up again so that neither end clicks. Each output's own thread calls this.
+static void audio_ramp(SDL_AudioStream *st, float gain, bool up) {
+    for (int i = 1; i <= 6; i++) {
+        SDL_SetAudioStreamGain(st, gain * (float)(up ? i : 6 - i) / 6);
+        SDL_Delay(8);
+    }
+}
+static void audio_hold(SDL_AudioStream *st, const volatile bool *quit) {
+    if (!pause_audio_held()) return;
+    float gain = st ? SDL_GetAudioStreamGain(st) : 0;
+    if (st) {
+        audio_ramp(st, gain, false);
+        SDL_PauseAudioStreamDevice(st);
+    }
+    while (pause_audio_held() && !*quit) SDL_Delay(5);
+    if (st) {
+        SDL_ResumeAudioStreamDevice(st);
+        audio_ramp(st, gain, true);
+    }
+}
+
+// LARECOMP_AUDIO_TAP=<file> (tests): what each output really sends to its device, appended to <file> (audren) and
+// <file>.out (audout) as records: u64 plat_now_ns, u32 frames, u32 channels, then the float samples.
+static void SDLCALL tap_write(void *file, const SDL_AudioSpec *spec, float *buffer, int buflen) {
+    uint64_t ns = plat_now_ns();
+    uint32_t h[2] = {(uint32_t)(buflen / (int)sizeof(float) / spec->channels), (uint32_t)spec->channels};
+    fwrite(&ns, 8, 1, file);
+    fwrite(h, 4, 2, file);
+    fwrite(buffer, 1, (size_t)buflen, file);
+}
+static void audio_tap(SDL_AudioStream *st, const char *suffix) {
+    const char *path = getenv("LARECOMP_AUDIO_TAP");
+    if (!path || !st) return;
+    char name[1024];
+    snprintf(name, sizeof name, "%s%s", path, suffix);
+    FILE *f = fopen(name, "ab");
+    if (!f || !SDL_SetAudioPostmixCallback(SDL_GetAudioStreamDevice(st), tap_write, f))
+        LOG("[audio] no tap: %s\n", SDL_GetError());
+}
+
 static void wav_header(FILE *f, uint32_t bytes) {
     uint32_t h[11] = {0x46464952, 36 + bytes, 0x45564157, 0x20746d66, 16, 0x00020003, 48000, 48000 * 8,
                       0x00200008, 0x61746164, bytes};
@@ -644,6 +687,7 @@ static void *renderer_tick(void *arg) {
     while (!r->quit) {
         if (r->stream) {
             while (SDL_GetAudioStreamQueued(r->stream) >= target && !r->quit) {
+                audio_hold(r->stream, &r->quit);
                 struct timespec ts = {0, 1000000};
                 nanosleep(&ts, NULL);
             }
@@ -654,6 +698,7 @@ static void *renderer_tick(void *arg) {
             if (next > t) { struct timespec ts = {0, (long)(next - t)}; nanosleep(&ts, NULL); }
             next += (uint64_t)N * 1000000000ull / r->sample_rate;
         }
+        audio_hold(r->stream, &r->quit);  // (SMRPG: nothing rendered nor signalled while the game waits)
         pthread_mutex_lock(&r->lock);
         if (r->state == 0) {
             render_frame(r, out);
@@ -941,6 +986,7 @@ static void renderer_open_output(Renderer *r) {
     r->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     if (!r->stream) { LOG("[audren] SDL audio open failed: %s\n", SDL_GetError()); return; }
     if (getenv("LARECOMP_AUDIO_GAIN")) SDL_SetAudioStreamGain(r->stream, (float)atof(getenv("LARECOMP_AUDIO_GAIN")));
+    audio_tap(r->stream, "");
     SDL_ResumeAudioStreamDevice(r->stream);
 }
 
@@ -1174,6 +1220,7 @@ static void *audout_thread(void *arg) {
         target = 2 * dev_frames * 2 * (int)a->out_ch;  // bytes of s16 at the source rate (close enough at 48 kHz)
     }
     while (!a->quit) {
+        audio_hold(a->stream, &a->quit);
         pthread_mutex_lock(&a->lock);
         uint64_t size = 0, tag = 0, data = 0;
         if (a->state == 0 && a->queued) { size = a->sizes[0]; tag = a->tags[0]; data = a->datas[0]; }
@@ -1197,7 +1244,11 @@ static void *audout_thread(void *arg) {
                 SDL_PutAudioStreamData(a->stream, audout_convert(a, (const int16_t *)(uintptr_t)data, ch, a->out_ch, frames),
                                        (int)(frames * 2 * a->out_ch));
             else if (data) SDL_PutAudioStreamData(a->stream, (const void *)(uintptr_t)data, (int)size);
-            while (SDL_GetAudioStreamQueued(a->stream) > target && !a->quit) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
+            while (SDL_GetAudioStreamQueued(a->stream) > target && !a->quit) {
+                audio_hold(a->stream, &a->quit);
+                struct timespec ts = {0, 1000000};
+                nanosleep(&ts, NULL);
+            }
         } else {
             uint64_t ns = frames * 1000000000ull / (a->rate ? a->rate : 48000);
             struct timespec ts = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
@@ -1313,6 +1364,7 @@ SERVICE("audout:u", audout_u) {
                 if (a->stream && !SDL_BindAudioStream(a->dev, a->stream)) { SDL_DestroyAudioStream(a->stream); a->stream = NULL; }
                 if (a->stream) {
                     if (getenv("LARECOMP_AUDIO_GAIN")) SDL_SetAudioStreamGain(a->stream, (float)atof(getenv("LARECOMP_AUDIO_GAIN")));
+                    audio_tap(a->stream, ".out");
                     SDL_ResumeAudioDevice(a->dev);
                 } else {
                     SDL_CloseAudioDevice(a->dev);

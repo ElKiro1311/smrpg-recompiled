@@ -1,4 +1,5 @@
 // A small Horizon kernel: handles, threads, synchronization, memory, and the SVC dispatcher.
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -8,6 +9,7 @@
 #include "hle.h"
 #include "kernel.h"
 #include "nvn/slowframe.h"  // (kernel_top_threads)
+#include "pause.h"
 #ifdef _WIN32
 #include "platform/windows_threads.h"
 #endif
@@ -82,12 +84,25 @@ void kernel_signal(KObject *o) {
 
 // ------------------------------------------------------------------ time
 
+uint64_t renderer_present_count(void);  // nvn/vulkan/device.c
+
 uint64_t rt_ticks(void) {
     // 19.2 MHz system tick
-    uint64_t ns = plat_now_ns();
+    uint64_t ns = pause_game_ns();  // (SMRPG: it stands while the game waits with the settings panel up)
     static double scale = -1;
-    if (scale < 0) scale = getenv("LARECOMP_TICK_SCALE") ? atof(getenv("LARECOMP_TICK_SCALE")) : 1.0;
-    if (scale != 1.0) ns = (uint64_t)(ns * scale);
+    static uint64_t from;  // LARECOMP_TICK_SCALE_FROM (tests): the scale waits for that frame, after the boot
+    static _Atomic uint64_t since;
+    if (scale < 0) {
+        from = getenv("LARECOMP_TICK_SCALE_FROM") ? strtoull(getenv("LARECOMP_TICK_SCALE_FROM"), NULL, 10) : 0;
+        scale = getenv("LARECOMP_TICK_SCALE") ? atof(getenv("LARECOMP_TICK_SCALE")) : 1.0;
+    }
+    if (scale != 1.0 && !from) ns = (uint64_t)(ns * scale);
+    else if (scale != 1.0 && renderer_present_count() >= from) {
+        uint64_t unset = 0;
+        atomic_compare_exchange_strong(&since, &unset, ns);  // (the clock goes on from where it was)
+        uint64_t at = since;
+        if (ns > at) ns = at + (uint64_t)((ns - at) * scale);
+    }
     return plat_muldiv(ns, 12, 625);  // (192 / 10000)
 }
 
@@ -112,6 +127,18 @@ static bool kwait(int64_t timeout_ns, const struct timespec *ts) {
     else r = pthread_cond_timedwait(cv, &g_klock, ts) == 0;
     g_blocked_ns += plat_now_ns() - t0;
     return r;
+}
+
+// (SMRPG, pause.c) A timed wait's host time ran out. If the game waited meanwhile (the settings panel), the wait's
+// own time, on the game's clock, may not have: wait here while it does, then go on with what is left. holds / due:
+// pause_holds() and the game's deadline when the wait began. false: it really timed out. Caller holds g_klock.
+static bool wait_left(uint32_t holds, uint64_t due, struct timespec *ts) {
+    if (!pause_held() && pause_holds() == holds) return false;
+    while (pause_held() && !g_rt_unwind) pthread_cond_wait(t_cur ? &t_cur->cond : &g_nothread_cond, &g_klock);
+    uint64_t now = pause_game_ns();
+    if (now >= due) return false;
+    deadline(ts, (int64_t)(due - now));
+    return true;
 }
 
 // ------------------------------------------------------------------ memory map
@@ -248,7 +275,7 @@ static pthread_mutex_t g_times_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void rt_unwind_point(void) {
     if (__builtin_expect(g_rt_unwind, 0) && t_cur) longjmp(t_cur->unwind, 1);
-    if (__builtin_expect(g_fnprof & 2, 0)) kernel_pause_point();  // (SMRPG: also a safe point for the pause)
+    if (__builtin_expect(g_fnprof & 6, 0)) kernel_pause_point();  // (SMRPG: also a safe point for the pauses)
 }
 
 // SMRPG: cooperative thread pausing (svc SetThreadActivity / GetThreadContext3). IL2CPP's GC stops the other threads
@@ -262,9 +289,9 @@ static pthread_cond_t g_pause_cond = PTHREAD_COND_INITIALIZER;  // (g_klock) a t
 
 void kernel_pause_point(void) {
     KThread *t = t_cur;
-    if (!t || !t->pause_req) return;
+    if (!t || !(t->pause_req || pause_stops_me())) return;
     pthread_mutex_lock(&g_klock);
-    while (t->pause_req && !g_rt_unwind) {
+    while ((t->pause_req || pause_stops_me()) && !g_rt_unwind) {
         if (!t->paused) {
             t->paused = true;
             pthread_cond_broadcast(&g_pause_cond);
@@ -493,7 +520,9 @@ static uint32_t block_current(int64_t timeout_ns) {
     KThread *t = t_cur;
     struct timespec ts;
     if (timeout_ns >= 0) deadline(&ts, timeout_ns);
-    t->wait_since = plat_now_ns();
+    uint32_t holds = pause_holds() - pause_held();  // (begun while held: it counts)
+    uint64_t due = timeout_ns >= 0 ? pause_game_ns() + (uint64_t)timeout_ns : 0;
+    t->wait_since = pause_game_ns();
     waitlist_add(t);
     while (t->wait_kind != WAIT_NONE) {
         if (g_rt_unwind) {  // reboot: give up the wait (the thread unwinds when its svc returns)
@@ -502,6 +531,7 @@ static uint32_t block_current(int64_t timeout_ns) {
             break;
         }
         if (!kwait(timeout_ns, &ts)) {
+            if (t->wait_kind != WAIT_NONE && wait_left(holds, due, &ts)) continue;
             if (t->wait_kind == WAIT_NONE) break;  // (woken just as the time ran out: the waker's result stands)
             t->wait_kind = WAIT_NONE;
             t->wait_result = R_TIMEOUT;
@@ -704,6 +734,8 @@ static uint32_t svc_wait_synchronization(uint64_t handles_ptr, int32_t count, in
     pthread_mutex_lock(&g_klock);
     struct timespec ts;
     if (timeout > 0) deadline(&ts, timeout);
+    uint32_t holds = pause_holds() - pause_held();  // (begun while held: it counts)
+    uint64_t due = timeout > 0 ? pause_game_ns() + (uint64_t)timeout : 0;
     KThread *t = t_cur;
     uint32_t *hs = (uint32_t *)(uintptr_t)handles_ptr;
     uint32_t r;
@@ -728,7 +760,7 @@ static uint32_t svc_wait_synchronization(uint64_t handles_ptr, int32_t count, in
         if (t->cancel) { t->cancel = false; r = R_CANCELLED; goto out; }
         if (g_rt_unwind) { r = R_CANCELLED; goto out; }
         t->in_sync_wait = true;
-        t->wait_since = plat_now_ns();
+        t->wait_since = pause_game_ns();
         t->sync_handles = handles_ptr, t->sync_count = count;
         t->snext = g_syncwaiters;
         g_syncwaiters = t;
@@ -736,7 +768,7 @@ static uint32_t svc_wait_synchronization(uint64_t handles_ptr, int32_t count, in
         for (KThread **p = &g_syncwaiters; *p; p = &(*p)->snext)
             if (*p == t) { *p = t->snext; break; }
         t->in_sync_wait = false;
-        if (!ok) { r = R_TIMEOUT; goto out; }
+        if (!ok && !wait_left(holds, due, &ts)) { r = R_TIMEOUT; goto out; }
     }
 out:
     pthread_mutex_unlock(&g_klock);
@@ -864,11 +896,12 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
     case 0x0B: {  // SleepThread (in slices of at most 50 ms: a reboot doesn't wait out a long sleep)
         int64_t ns = (int64_t)x[0];
         if (ns <= 0) { sched_yield(); break; }
-        for (uint64_t end = plat_now_ns() + (uint64_t)ns, now; !g_rt_unwind && (now = plat_now_ns()) < end;) {
+        for (uint64_t end = pause_game_ns() + (uint64_t)ns, now; !g_rt_unwind && (now = pause_game_ns()) < end;) {
+            if (t_cur && pause_stops_me()) { kernel_pause_point(); continue; }
             uint64_t d = end - now < 50000000 ? end - now : 50000000;
             struct timespec ts = {(time_t)(d / 1000000000), (long)(d % 1000000000)};
             nanosleep(&ts, NULL);
-            g_blocked_ns += plat_now_ns() - now;
+            g_blocked_ns += pause_game_ns() - now;
         }
         break;
     }
@@ -1130,6 +1163,25 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
     }
 }
 
+// SMRPG (pause.c): the game waits with the settings panel up: every other thread stops at its next safe point, as
+// above (g_fnprof bit 4). The thread that shows the panel counts as stopped for the game's own pauses.
+void kernel_hold(void) { __atomic_or_fetch(&g_fnprof, 4, __ATOMIC_SEQ_CST); }
+void kernel_release(void) {
+    pthread_mutex_lock(&g_klock);
+    __atomic_and_fetch(&g_fnprof, ~4, __ATOMIC_SEQ_CST);
+    for (KThread *t = g_threads; t; t = t->anext) pthread_cond_broadcast(&t->cond);
+    pthread_cond_broadcast(&g_nothread_cond);
+    pthread_mutex_unlock(&g_klock);
+}
+void kernel_presenter_stopped(bool stopped) {
+    KThread *t = t_cur;
+    if (!t) return;
+    pthread_mutex_lock(&g_klock);
+    t->paused = stopped;
+    if (stopped) pthread_cond_broadcast(&g_pause_cond);
+    pthread_mutex_unlock(&g_klock);
+}
+
 // Reboot, step 1: stop every guest thread (see rt_unwind_point) and join it. `idle` keeps the window responsive.
 void kernel_stop_threads(void (*idle)(void)) {
     g_rt_unwind = 1;
@@ -1222,7 +1274,7 @@ void kernel_dump_threads(const char *prefix) {
     if (!locked) LOG("%s g_klock held for 100+ ms: read without it\n", prefix);
     static const char *const kinds[] = {"-", "mutex", "condvar", "arbiter"};
     extern const char *hle_name_at(uint64_t pc);
-    uint64_t now = plat_now_ns();
+    uint64_t now = plat_now_ns(), game_now = pause_game_ns();
     for (KThread *t = g_threads; t; t = t->anext) {
         if (!t->started || t->finished) continue;
         bool waiting = t->wait_kind != WAIT_NONE || t->in_sync_wait;
@@ -1233,7 +1285,7 @@ void kernel_dump_threads(const char *prefix) {
             (unsigned)t->wait_kind < 4 ? kinds[t->wait_kind] : "?", (unsigned long long)t->wait_addr,
             (unsigned long long)t->wait_mutex, t->wait_tag,
             t->in_sync_wait ? " in WaitSynchronization" : "", t->cancel ? " (cancel pending)" : "",
-            waiting ? (unsigned long long)((now - t->wait_since) / 1000000) : 0ull);
+            waiting ? (unsigned long long)((game_now - t->wait_since) / 1000000) : 0ull);
         uint64_t np = thread_name_at(t);
         if (np) LOG("%s   name \"%.32s\"\n", prefix, (const char *)(uintptr_t)np);
         if (t->calls_n) {  // (SMRPG) its last calls to the host
@@ -1312,7 +1364,7 @@ static void *hang_watch(void *arg) {
         int n = 0;
         pthread_mutex_lock(&g_klock);
         KThread *m = g_main_thread;  // (the current boot's: kernel_reset clears it)
-        uint64_t since = m ? m->wait_since : 0, now = plat_now_ns();
+        uint64_t since = m ? m->wait_since : 0, now = pause_game_ns();
         bool stuck = m && m->started && !m->finished && (m->wait_kind != WAIT_NONE || m->in_sync_wait) && since < now &&
                      now - since >= s * 1000000000ull && since != dumped_since;
         pthread_mutex_unlock(&g_klock);
@@ -1362,7 +1414,7 @@ void kernel_reset(void) {
     phys_mapped = 0;
     if (phys_bits) memset(phys_bits, 0, (PHYS_PAGES / 64 + 1) * 8);  // (all of the guest's memory is cleared)
     g_npause = 0;
-    __atomic_and_fetch(&g_fnprof, ~2, __ATOMIC_SEQ_CST);
+    __atomic_and_fetch(&g_fnprof, ~6, __ATOMIC_SEQ_CST);
     exc_ctx_page = 0;
     g_terminate_result = 0;
     tls_next = TLS_BASE;

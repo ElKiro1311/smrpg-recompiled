@@ -34,6 +34,8 @@
 #include <stdlib.h>
 
 #include "../hle.h"
+#include "../kernel.h"
+#include "../pause.h"
 #include "../platform.h"
 #include "../game_addresses.h"
 
@@ -46,10 +48,11 @@ int rt_delegate_null(Cpu *c, int slot) {
     if (!obj) return 1;
     uint64_t vt = rd64(obj), owner = rd64(obj + 0x28);
     bool in_owner = owner && owner + 0xc8 == obj;  // (the layout this was worked out on; anything else just skips)
-    uint64_t t0 = plat_now_ns(), waited = 0;
+    uint64_t t0 = pause_game_ns(), waited = 0;  // (the game's clock: its other threads stop with it, pause.c)
     bool forwarded = false;
     if (vt == GA(DELEGATE_JOB_VTABLE_LIVE) && in_owner) {
-        while ((waited = plat_now_ns() - t0) < 1000000000ull) {
+        while ((waited = pause_game_ns() - t0) < 1000000000ull) {
+            if (pause_held()) kernel_pause_point();
             if (rd64(obj + 0x10) && !rd32(owner + 0x1f8)) { forwarded = true; break; }
             if (rd64(obj) != GA(DELEGATE_JOB_VTABLE_LIVE)) break;  // (torn down meanwhile: it ran)
             plat_sleep_until_ns(plat_now_ns() + 50000);
@@ -82,13 +85,15 @@ void rt_frame_job_kickoff(uint64_t owner) {
     if (off || !owner || !(__atomic_load_n((uint8_t *)(uintptr_t)(owner + 0x1d8), __ATOMIC_ACQUIRE) & 1) ||
         rd64(job) != GA(DELEGATE_JOB_VTABLE_LIVE) || !frame_job(job))
         return;  // (the usual case: no run of J is still finishing)
-    uint64_t t0 = plat_now_ns(), waited = 0;
+    uint64_t t0 = pause_game_ns(), waited = 0;
     bool finished;
     // The finish (slot +0x00) is two stores: the base vtable, then [J+0x10] = 0. Wait for both - a worker preempted
     // between them would otherwise clear the delegate of the J being rebuilt (the kick-off sets it non-zero).
     while (!(finished = rd64(job) != GA(DELEGATE_JOB_VTABLE_LIVE) && !rd64(job + 0x10)) &&
-           (waited = plat_now_ns() - t0) < 1000000000ull)
+           (waited = pause_game_ns() - t0) < 1000000000ull) {
+        if (pause_held()) kernel_pause_point();
         plat_sleep_until_ns(plat_now_ns() + 20000);
+    }
     static int logged;
     if (logged++ < 16)
         LOG("[delegate] frame job %#llx: rebuild waited %llu us for its last run's finish%s (issue #19)\n",

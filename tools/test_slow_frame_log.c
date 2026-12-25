@@ -53,13 +53,19 @@ static void frame(double ms) {
     present(ms);
     slow_flush();
 }
+static void check_at(int ok, int line) {
+    if (!ok) { fprintf(stderr, "check failed at line %d\n", line); exit(1); }
+}
+#define check(x) check_at(x, __LINE__)
 static void normal(int n) { while (n--) frame(1000.0 / 60); }
 static void step(const char *what) { fprintf(stderr, "-- %s\n", what); }
 
 int main(void) {
     step("start");
     frame(0);
+    check(!slow_scene_loading(t_ns));  // (pause.c: no scene asked for yet, the game may be held)
     slow_note_scene("d01f1b", t_ns);
+    check(slow_scene_loading(t_ns + 1000000) && !slow_scene_loading(t_ns + 3000000000ull));
     step("normal");
     normal(200);
     frame(24);
@@ -102,6 +108,10 @@ int main(void) {
     present(32);  // (and then has to go without its threads)
     __atomic_store_n(&stall, 0, __ATOMIC_SEQ_CST);
     slow_flush();
+    step("a wait with the settings panel up: 10 s, then a 30 ms frame");
+    slow_note_stopped();
+    frame(10000);
+    frame(30);
     step("a collection");
     slow_note_gc(12400000, "leaving battle");
     step("the screen, per window of the fps line: 25 waits of 40 ms");

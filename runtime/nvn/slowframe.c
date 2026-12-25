@@ -230,6 +230,10 @@ void slow_flush(void) {
 #define LINES_PER_WINDOW 20
 #define EXTRA_LOG_NS 5000000ull     // (the added counters: only reported above 5 ms)
 
+static bool stopped;  // (slow_note_stopped: the same thread)
+void slow_note_stopped(void) { stopped = true; }
+bool slow_scene_loading(uint64_t now) { return scene_at && now - scene_at < LOAD_NS; }
+
 void slow_frame_present(uint64_t now, uint64_t gcpu) {
     static bool fighting;
     extern bool rt_battle_vsync_60(void);  // (hle/battle_rate.c: true while a battle lasts)
@@ -249,8 +253,8 @@ void slow_frame_present(uint64_t now, uint64_t gcpu) {
     snap(&cur, gcpu);
     char b[LINE_BYTES];
     int threads_at = 0;  // (a [slow] line: where the threads go, added by the log's thread)
-    uint64_t gap = last ? now - last : 0;
-    last = now;
+    uint64_t gap = last && !stopped ? now - last : 0;  // (not the frame the settings panel was open in)
+    last = now, stopped = false;
     if (win_start && now - win_start >= WINDOW_NS) {
         if (win_busy || win_load) {
             char s[160] = "";

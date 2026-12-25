@@ -103,6 +103,7 @@ static void start(void) {
 }
 
 extern uint64_t kernel_current_thread_id(void);
+bool rq_repeating;  // (SMRPG, rqueue.h)
 bool rq_on(void) {
     int v = atomic_load_explicit(&on, memory_order_acquire);
     if (__builtin_expect(v < 0, 0)) {
@@ -267,7 +268,7 @@ static void *run(void *arg) {
         void *pool = backend_pool_push();
         switch (it.kind) {
         case IT_EXEC: backend_execute(it.handle); break;
-        case IT_PRESENT: backend_present_now(it.tex, it.frame); break;
+        case IT_PRESENT: rq_repeating = !it.advance, backend_present_now(it.tex, it.frame), rq_repeating = false; break;
         case IT_DESTROY: { extern void nvn_texture_destroy(NvnTexture *t); nvn_texture_destroy(it.tex); break; }
         case IT_UPLOAD: backend_upload_now(it.tex, it.up_kind, it.data, it.w, it.h, it.stride, it.uv_off); break;
         case IT_FLUSH: { extern void renderer_flush(void); renderer_flush(); break; }

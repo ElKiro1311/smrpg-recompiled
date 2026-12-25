@@ -20,6 +20,7 @@
 #include "../ipc.h"
 #include "../game_addresses.h"
 #include "../platform.h"
+#include "../pause.h"
 #include "../romfs_build.h"
 #include "../paths.h"
 
@@ -794,7 +795,9 @@ static void storage(Service *s, IpcReq *req, IpcResp *resp) {
             if (log_files < 0) log_files = getenv("LARECOMP_LOG_FILES") != NULL;
             for (int i = romfs_file_from(off); i < rom_nfiles && rom_files[i].off < off + size; i++) {
                 const char *path = rom_files[i].path;
-                if (!rom_files[i].size || path == last) continue;
+                if (!rom_files[i].size) continue;
+                pause_note_read(path);  // (SMRPG: no pause of the game while it loads)
+                if (path == last) continue;
                 last = path;
                 if (log_files) LOG("[fs] read %s\n", path);
                 romfs_file_read_hook(path);

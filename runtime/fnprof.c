@@ -9,8 +9,8 @@
 #include "platform.h"
 
 // Bit 1: count entries (the profiler). Bit 2 (SMRPG): there are threads with a pause requested (kernel.c
-// kernel_pause_point): FN_ENTER already checks this variable on every function entry, so the pause costs nothing while
-// there is none.
+// kernel_pause_point); bit 4: the game waits with the settings panel up (pause.c): FN_ENTER already checks this variable
+// on every function entry, so the pauses cost nothing while there is none.
 volatile int g_fnprof;
 void kernel_pause_point(void);
 
@@ -48,7 +48,7 @@ static void bt_check(uint64_t a, uint64_t lr, uint64_t x0) {
 }
 
 void fnprof_hit(uint64_t a, uint64_t lr, uint64_t x0) {
-    if (g_fnprof & 2) kernel_pause_point();  // (SMRPG: a safe point for the cooperative pause)
+    if (g_fnprof & 6) kernel_pause_point();  // (SMRPG: a safe point for the cooperative pauses)
     if (!(g_fnprof & 1)) return;
     if (bt_n) bt_check(a, lr, x0);
     uint32_t h = (uint32_t)((a >> 2) * 0x9E3779B1u) & (NSLOT - 1);

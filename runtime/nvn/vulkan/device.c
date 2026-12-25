@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../../pause.h"
 #include "../../paths.h"
 #include "../../rt.h"  // (HEAP_MAX: lazy_heap_predicted)
 #include "../../settings.h"
@@ -1485,10 +1486,13 @@ const float *vk_shot_crop(void) { return g_shot_crop; }
 void backend_present(NvnTexture *t);
 void *backend_pool_push(void) { return NULL; }
 void backend_pool_pop(void *p) { (void)p; }
+void backend_window_extent(uint32_t *w, uint32_t *h) {  // (SMRPG, pause.c: a resized window needs a new frame)
+    *w = g_vk.sc_extent.width, *h = g_vk.sc_extent.height;
+}
 void backend_represent(void) {
     if (!g_last_presented) { SDL_Delay(16); return; }
     if (rq_on()) rq_present(g_last_presented, total_frames, false);
-    else backend_present_now(g_last_presented, total_frames);
+    else rq_repeating = true, backend_present_now(g_last_presented, total_frames), rq_repeating = false;
 }
 
 // (LARECOMP_VK_PROF) the present's time by part, per frame in the fps line ("present/frame"): submit = the frame's
@@ -1737,7 +1741,8 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
             static const char *spec;
             static int read;
             if (!read++) spec = getenv("LARECOMP_SET") ? getenv("LARECOMP_SET") : getenv("LARECOMP_FG_SET");
-            for (const char *p = spec; p && *p;) {
+            static uint64_t done = UINT64_MAX;  // (once per frame: with the game waiting, one is presented many times)
+            for (const char *p = frame != done ? spec : NULL; p && *p;) {
                 long at = strtol(p, (char **)&p, 10);
                 char key[16] = {0};
                 int val = 0, n = 0;
@@ -1785,6 +1790,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
                 while (*p && *p != ',') p++;
                 if (*p == ',') p++;
             }
+            done = frame;
         }
         static long menu_at = -1;
         if (menu_at < 0) menu_at = getenv("LARECOMP_MENU_AT") ? atol(getenv("LARECOMP_MENU_AT")) : 0;
@@ -1834,7 +1840,8 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         static const char *next;
         static int init;
         if (!init) { init = 1; next = getenv("LARECOMP_SHOT_AT"); if (next) mkdir("build/frames", 0755); }
-        while (next && *next) {
+        // (SMRPG: not from the panel's repeats of the last picture, which carry the next frame's number)
+        while (next && *next && !rq_repeating) {
             long at = strtol(next, (char **)&next, 10);
             if ((long)frame < at) { while (next > getenv("LARECOMP_SHOT_AT") && next[-1] != ',') next--; break; }
             if ((long)frame == at) {
@@ -1968,6 +1975,7 @@ void backend_present(NvnTexture *t) {
     g_present_ns += t1 - t0;  // (LARECOMP_LOG_PACE, pace.c)
     present_hooks();
     g_hooks_ns += plat_now_ns() - t1;
+    pause_frame_end();  // (SMRPG: with the settings panel open the game waits here)
     // (SMRPG) the next frame starts: Reflex's sleep, then its simulation. The sleep is a wait, idle for the frame pacer.
     uint64_t t2 = plat_now_ns();
     vk_sl_sim_start(total_frames);
