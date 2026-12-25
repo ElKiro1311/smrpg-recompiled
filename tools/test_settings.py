@@ -80,9 +80,9 @@ with tempfile.TemporaryDirectory() as directory:
         saved = ini.read_text()
         assert (f'rando_options = {value}\n' in saved) if value else 'rando_options' not in saved, saved
         count += 1
-    # the panel's pause is off by default, and only the player's own choice goes into the file: saved by this version and
-    # read by a later one that turns it on by default, the untouched box comes on and a chosen one stays as chosen
-    for line, now, later in [('volume = 1', '0', '1'), ('menu_pause = 0', '0', '0'), ('menu_pause = 1', '1', '1')]:
+    # the panel's pause is on by default, and only the player's own choice goes into the file: saved by this version and
+    # read by a later one that turns it off by default, the untouched box goes off and a chosen one stays as chosen
+    for line, now, later in [('volume = 1', '1', '0'), ('menu_pause = 0', '0', '0'), ('menu_pause = 1', '1', '1')]:
         ini = directory / 'test.ini'
         ini.write_text(line + '\n')
         env = dict(os.environ, LARECOMP_SETTINGS=str(ini))
@@ -90,5 +90,13 @@ with tempfile.TemporaryDirectory() as directory:
         saved = ini.read_text()
         assert (line + '\n' in saved) if line.startswith('menu_pause') else 'menu_pause' not in saved, (line, saved)
         subprocess.run([str(exe), 'menu-pause', '1', later], env=env, check=True, capture_output=True)
+        count += 1
+    # the Video tab's "Reset" puts the pause back to its default and forgets the player's choice: no line in the file
+    for line in ['menu_pause = 0', 'menu_pause = 1']:
+        ini = directory / 'test.ini'
+        ini.write_text(line + '\n')
+        subprocess.run([str(exe), 'reset-video'], env=dict(os.environ, LARECOMP_SETTINGS=str(ini)), check=True,
+                       capture_output=True)
+        assert 'menu_pause' not in ini.read_text(), (line, ini.read_text())
         count += 1
     print(f'{count} parser, locale, upscaler / resolution default and roundtrip cases passed (LF/CRLF, empty/nonempty seeds)')

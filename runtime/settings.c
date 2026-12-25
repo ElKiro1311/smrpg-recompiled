@@ -48,7 +48,7 @@ Settings g_settings = {
     .controller_light = true,
     .menu_confirm = MENU_CONFIRM_CONTROLLER,
     .show_fps = false,
-    .menu_pause = false,  // (SMRPG: off while closing the panel after a long wait leaves short stutters)
+    .menu_pause = true,
     .battles_above_60 = false,
     .world_map_above_60 = false,
     .battle_fps_limit = 120,
@@ -296,6 +296,7 @@ void settings_reset_video(void) {
     s->hdr = d->hdr, s->hdr_paper = d->hdr_paper, s->hdr_peak = d->hdr_peak, s->hdr_boost = d->hdr_boost;
     s->show_fps = d->show_fps, s->battles_above_60 = d->battles_above_60, s->world_map_above_60 = d->world_map_above_60, s->battle_fps_limit = d->battle_fps_limit;
     s->true_black = d->true_black, s->movie_fit = d->movie_fit;
+    s->menu_pause = d->menu_pause, s->menu_pause_chosen = false;  // (not the player's choice any more: not written)
     s->lsfg = d->lsfg, s->lsfg_flow = d->lsfg_flow, s->lsfg_perf = d->lsfg_perf;
     s->reflex = d->reflex;
     s->stereo_mode = d->stereo_mode, s->stereo_depth = d->stereo_depth, s->stereo_conv = d->stereo_conv;

@@ -11,19 +11,17 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
-0.71.0-beta (2026-12-25) - New option to pause the game while the menu is open, new difficulty and confirm-button
-options, a steadier castle camera and shorter pauses (issues #27, #28, #29 and #34)
+0.71.0-beta (2026-12-25) - The game waits while the menu is open, new difficulty and confirm-button options, a full-width
+side by side 3D mode, a steadier castle camera and shorter pauses (issues #27, #28, #29, #34 and #36)
   1. Updating takes longer, once, on Windows and on Linux: the game code is built again from the copy already installed
      (the difficulty options, the new log lines and the shorter pauses change some of the game's functions). Saves and
      settings stay.
-  2. New option, off by default: check Video > "Pause the game while this panel is open" and the game waits while the
-     menu (Esc or F1) is open: picture, music, effects and the save's play time stop, and go on where they were when you
-     close it. The key or button you close it with is not passed to the game. It does not wait during name entry or while
-     something loads, and a setting that needs the game to draw again lets a few frames through. Meanwhile the panel on
-     the right keeps showing the figures of the last second played (RAM and video memory go on being read). With the box
-     unchecked the game goes on behind the menu, as before. It is off because in our tests, closing the panel after
-     several seconds left short stutters for one or two seconds. We have not tried it in a shop, with Lossless Scaling,
-     with a real controller or on Linux.
+  2. The game now waits while the menu (Esc or F1) is open: picture, music, effects and the save's play time stop, and
+     go on where they were when you close it. The key or button you close it with is not passed to the game. It does not
+     wait during name entry or while something loads, and a setting that needs the game to draw again lets a few frames
+     through. Meanwhile the panel on the right keeps showing the figures of the last second played (RAM and video memory
+     go on being read). To have the game go on behind the menu, as before, turn off Video > "Pause the game while this
+     panel is open". We have not tried it in a shop, with Lossless Scaling, with a real controller or on Linux.
   3. Issue #28: new option "Confirm in the game's menus", in Controls. On "As on the controller", the controller's
      bottom button is the game's A and the right one its B in the pause menu, the shops, the save and load screens, the
      title, the world map and the questions with a choice. It goes by the button's place, so if you already have A at
@@ -57,6 +55,10 @@ options, a steadier castle camera and shorter pauses (issues #27, #28, #29 and #
      can't be set up there yet, before touching anything (with RecompLauncher, exit code 4). Set it up on an Intel or
      AMD PC and copy the whole folder over; the ARM PC then needs Windows 11 24H2 or later, up to date, for Microsoft's
      translation of AVX2, which the game needs. We have only tried this with a simulated ARM PC, not on a real one.
+ 10. Video > Display > "3D" has a new option, "Side by side (full width)", for 3D glasses and headsets that show each
+     half of the screen as it is (a double-wide screen such as 3840x1200): each eye gets a whole picture, not squeezed,
+     with the menu, the FPS counter and the on-screen keyboard whole in both halves, and the mouse working in either one
+     (issue #36).
 
 0.70.0-beta (2026-12-21) - Stereoscopic 3D, "Jump with the talk button" and shorter stops while loading (pull
 requests #30 to #33 by victoria4dx, issue #29)

@@ -62,12 +62,19 @@ int main(int argc, char **argv) {
         settings_save();
         return 0;
     }
-    // the panel's pause, <default> <expected>: a default of 1 stands for a later version that turns it on (the value
-    // set before settings_load is what it takes as the default)
+    // the panel's pause, <later> <expected>: <later> 1 stands for a later version that turns it off by default (the
+    // value set before settings_load is what it takes as the default), 0 leaves this version's own default
     if (argc == 4 && !strcmp(argv[1], "menu-pause")) {
-        if (atoi(argv[2])) g_settings.menu_pause = true;
+        if (atoi(argv[2])) g_settings.menu_pause = false;
         settings_load();
         assert(g_settings.menu_pause == (atoi(argv[3]) != 0));
+        settings_save();
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "reset-video")) {  // the Video tab's "Reset": the pause on again, not a choice
+        settings_load();
+        settings_reset_video();
+        assert(g_settings.menu_pause && !g_settings.menu_pause_chosen);
         settings_save();
         return 0;
     }

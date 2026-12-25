@@ -340,13 +340,12 @@
  "Pausar el juego con el panel abierto"},
 {"The game waits, picture, sound and all, while this panel is open, and goes on where it was when you "
  "close it. A setting you change here still shows behind it. Loading and name entry are not paused. "
- "Off (the default): the game goes on behind the panel. It is off because in our tests, closing the "
- "panel after several seconds left short stutters for one or two seconds.",
+ "Off: the game goes on behind the panel. Turn it off to watch what a setting costs while the game "
+ "moves.",
  "El juego espera, con su imagen, su sonido y todo, mientras este panel está abierto, y al cerrarlo sigue "
  "donde estaba. Un ajuste que cambies aquí se sigue viendo detrás. Las cargas y la escritura del nombre no "
- "se pausan. Desactivada (como viene): el juego sigue por detrás del panel. Viene desactivada porque en "
- "nuestras pruebas, al cerrar el panel tras varios segundos, quedaban tirones cortos durante uno o dos "
- "segundos."},
+ "se pausan. Desactivada: el juego sigue por detrás del panel. Desactívala para ver lo que gasta cada ajuste "
+ "con el juego en marcha."},
 {"Game language",
  "Idioma del juego"},
 {"The language of the game's text (menus, dialogue) and of this menu. The game's own text changes the next time it "

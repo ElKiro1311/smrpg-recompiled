@@ -70,14 +70,13 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
 - Menú: **Esc** o **F1** (también Home o Back + Start en el mando). Pestañas: Controles, Vídeo, Audio, Trucos, Salir. Sale en
   español si el idioma del juego es el español (de España o de Latinoamérica: Vídeo > Idioma del juego), y en
   inglés si no.
-- El juego sigue por detrás del menú. Hay una opción, desactivada de fábrica, para que espere, como la consola al pulsar
-  HOME: marca Vídeo > **Pausar el juego con el panel abierto**. Entonces la imagen, la música, los efectos y el tiempo de
-  partida se paran mientras el menú está abierto y al cerrarlo siguen donde estaban, y la tecla o el botón con que lo
-  cierras no le llega al juego. Lo que cambias se sigue viendo detrás (en algunos ajustes el juego dibuja unos fotogramas
-  más). No espera mientras escribes un nombre ni mientras carga algo. Viene desactivada porque en nuestras pruebas, al
-  cerrar el menú tras varios segundos, quedaban tirones cortos durante uno o dos segundos.
-- Menú > **Vídeo**, recuadro de la derecha: arriba, lo que gasta el juego (CPU, GPU, RAM, SSD, VRAM; mientras el juego
-  espera, con esa opción marcada, las cifras del último segundo jugado, salvo la RAM y la VRAM, que se siguen leyendo); encima de los botones, el
+- Con el menú abierto el juego espera, como la consola al pulsar HOME: imagen, música, efectos y el tiempo de partida. Al
+  cerrarlo sigue donde estaba, y la tecla o el botón con que lo cierras no le llega al juego. Lo que cambias se sigue
+  viendo detrás (en algunos ajustes el juego dibuja unos fotogramas más). No espera mientras escribes un nombre ni
+  mientras carga algo. Si prefieres que el juego siga por detrás del menú, como antes, desactiva Vídeo > **Pausar el
+  juego con el panel abierto**. Desactívala para ver lo que gasta cada ajuste con el juego en marcha.
+- Menú > **Vídeo**, recuadro de la derecha: arriba, lo que gasta el juego (CPU, GPU, RAM, SSD, VRAM; mientras espera,
+  las cifras del último segundo jugado, salvo la RAM y la VRAM, que se siguen leyendo); encima de los botones, el
   impacto del ajuste elegido en cada uno (verde, amarillo, rojo, con cifras); abajo, Guardar, Deshacer, Restablecer y
   Reiniciar (con mando: Abajo desde la última fila).
 - Teclas y botones: Menú > **Controles** dice qué hace cada uno (con el teclado: W A S D moverse, K hablar / aceptar,
