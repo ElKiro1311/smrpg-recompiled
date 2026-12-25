@@ -77,6 +77,7 @@ bool rando_tab_took_back(void);  // rando_tab.mm: B went back from the Triforce 
 #include "../input_bind.h"
 #include "../paths.h"
 }
+#include "../nvn/stereo_view.h"  // (SMRPG)
 
 // ------------------------------------------------------------------ state shared with the main thread
 static std::atomic<bool> g_open{false};
@@ -463,6 +464,7 @@ extern "C" void menu_apply_window_mode_now(void *win) {
 
 // ------------------------------------------------------------------ render thread
 static bool g_inited;
+static int g_target_w;  // (SMRPG: the width of the image menu_render draws into, for the pointer: drain_events)
 static ImGuiContext *g_ctx;  // ours: the start screen (back to it after a reboot) has its own context
 static ImFont *g_font, *g_font_big;
 static ImFont *g_menu_font, *g_menu_font_big;  // the menu window (Baloo 2); everything else keeps g_font
@@ -571,7 +573,9 @@ static void drain_events(ImGuiIO &io) {
         switch (q.kind) {
         case QEvent::KEY: io.AddKeyEvent(q.key, q.down); break;
         case QEvent::ANALOG: io.AddKeyAnalogEvent(q.key, q.value > 0.1f, q.value); break;
-        case QEvent::MOUSE_POS: io.AddMousePosEvent(q.x, q.y); break;
+        case QEvent::MOUSE_POS:  // (SMRPG: 3D side by side at full width, either half is the same place)
+            io.AddMousePosEvent(stereo_view_x(stereo_mode(), g_target_w, q.x), q.y);
+            break;
         case QEvent::MOUSE_BUTTON: io.AddMouseButtonEvent(q.button, q.down); break;
         case QEvent::WHEEL: io.AddMouseWheelEvent(q.x, q.y); break;
         case QEvent::TEXT: io.AddInputCharactersUTF8(q.text); break;
@@ -674,7 +678,9 @@ static void impact_for(int which, Impact &im) {
         pthread_mutex_lock(&g_disp_lock);
         di = g_disp;
         pthread_mutex_unlock(&g_disp_lock);
-        if (di.win_w > 0 && di.win_h > 0) Po = (double)di.win_w * di.win_h / (1920.0 * 1080.0);
+        // (SMRPG: 3D side by side at full width, the picture is one half's size)
+        if (di.win_w > 0 && di.win_h > 0)
+            Po = (double)stereo_view_width(g_settings.stereo_mode, di.win_w) * di.win_h / (1920.0 * 1080.0);
     }
     double ko = Po / 2.39;
     int f = g_settings.fps_limit > 0 ? g_settings.fps_limit : 60;
@@ -1286,8 +1292,10 @@ static void tab_display_smrpg(void) {
                    false);
     }
     {   // (SMRPG) stereoscopic 3D: the game drawn once per eye (runtime/nvn/stereo.h; LeiaSR: vulkan/vk_leia.c)
-        static const char *sm[] = {"Off", "Side by side", "Over-under", "LeiaSR display"};
-        char d[900];
+        // (in the order of stereo_list_mode: the saved value is not the place in the list)
+        static const char *sm[STEREO_LIST_N] = {"Off", "Side by side", "Side by side (full width)", "Over-under",
+                                                "LeiaSR display"};
+        char d[1300];
         // (the reason first, when LeiaSR is not going to happen: at the end of the long description it fell
         // below the fold of the description pane and nobody read it)
         const char *st = "";
@@ -1295,20 +1303,22 @@ static void tab_display_smrpg(void) {
             st = g_settings.hdr ? "does not work with HDR (turn HDR off to use it)" : vk_leia_status();
         int k = *st ? snprintf(d, sizeof d, tr("Now side by side instead: %s."), tr(st)) : 0;
         if (k > 0 && k < (int)sizeof d)
-            snprintf(d + k, sizeof d - k, "\n\n%s", tr("The game in stereoscopic 3D: the scene is drawn twice, from two cameras a "
-                         "little apart, one for each eye. Side by side and Over-under: both pictures in one frame, "
-                         "squeezed to half, for a 3D television or projector set to that mode. LeiaSR display: for "
-                         "glasses-free 3D displays with the LeiaSR software (Acer SpatialLabs, Samsung Odyssey 3D), "
-                         "in full screen at the display's own resolution. Not together with AMD FSR, NVIDIA DLSS (SMAA "
-                         "is used instead) or frame generation."));
+            snprintf(d + k, sizeof d - k, "\n\n%s", tr("Side by side and Over-under: pictures squeezed to half, for a 3D TV or projector, which "
+                         "stretches them back. Side by side (full width): for glasses and headsets that show each half of "
+                         "the screen as it is. In all of them the scene is drawn twice, from two cameras a little apart, "
+                         "one for each eye. LeiaSR display: for glasses-free 3D displays with the LeiaSR software (Acer "
+                         "SpatialLabs, Samsung Odyssey 3D), in full screen at the display's own resolution. Not together "
+                         "with AMD FSR, NVIDIA DLSS (SMAA is used instead) or frame generation."));
         else
-            snprintf(d, sizeof d, "%s", tr("The game in stereoscopic 3D: the scene is drawn twice, from two cameras a "
-                         "little apart, one for each eye. Side by side and Over-under: both pictures in one frame, "
-                         "squeezed to half, for a 3D television or projector set to that mode. LeiaSR display: for "
-                         "glasses-free 3D displays with the LeiaSR software (Acer SpatialLabs, Samsung Odyssey 3D), "
-                         "in full screen at the display's own resolution. Not together with AMD FSR, NVIDIA DLSS (SMAA "
-                         "is used instead) or frame generation."));
-        opt_choice("3D", &g_settings.stereo_mode, sm, 4, STEREO_OFF, with_impact(IM_STEREO, d), false);
+            snprintf(d, sizeof d, "%s", tr("Side by side and Over-under: pictures squeezed to half, for a 3D TV or projector, which "
+                         "stretches them back. Side by side (full width): for glasses and headsets that show each half of "
+                         "the screen as it is. In all of them the scene is drawn twice, from two cameras a little apart, "
+                         "one for each eye. LeiaSR display: for glasses-free 3D displays with the LeiaSR software (Acer "
+                         "SpatialLabs, Samsung Odyssey 3D), in full screen at the display's own resolution. Not together "
+                         "with AMD FSR, NVIDIA DLSS (SMAA is used instead) or frame generation."));
+        int at = stereo_list_pos(g_settings.stereo_mode);
+        if (opt_choice("3D", &at, sm, STEREO_LIST_N, stereo_list_pos(STEREO_OFF), with_impact(IM_STEREO, d), false))
+            g_settings.stereo_mode = stereo_list_mode(at);
         if (g_settings.stereo_mode != STEREO_OFF) {
             opt_indent(1);
             opt_int("3D depth", &g_settings.stereo_depth, 0, 100, 5, 50, "%d", with_impact(IM_NONE,
@@ -2283,6 +2293,23 @@ static bool modest_prompt_draw(float scale) {
     return done;
 }
 
+#ifndef __APPLE__
+// (SMRPG) The frame's draw data into the window image. 3D side by side at full width: laid out for one half of the
+// window (menu_render), drawn into both - the first as in a window of that size, the second moved one half to the right.
+static void render_draw_data(ImDrawData *dd, VkCommandBuffer cb) {
+    ImGui_ImplVulkan_RenderDrawData(dd, cb);
+    if (stereo_mode() != STEREO_SBS_FULL) return;
+    const ImVec2 pos = dd->DisplayPos, size = dd->DisplaySize;
+    for (ImDrawList *l : dd->CmdLists)  // (nothing of the second may reach back into the first)
+        for (ImDrawCmd &c : l->CmdBuffer)
+            if (c.ClipRect.x < 0) c.ClipRect.x = 0;
+    dd->DisplayPos.x -= size.x;
+    dd->DisplaySize.x += size.x;
+    ImGui_ImplVulkan_RenderDrawData(dd, cb);
+    dd->DisplayPos = pos, dd->DisplaySize = size;
+}
+#endif
+
 // Whether menu_render draws anything: the menu, the keyboard, an overlay (FPS, inventory, tracker, chaos, race, a
 // pickup card).
 static bool render_needed(bool open, bool kbd, bool inv, bool trk, bool trkd, bool chaos, bool race, bool flyin, bool peek) {
@@ -2294,7 +2321,9 @@ void menu_render(id<MTLDevice> dev, id<MTLCommandBuffer> cb, id<MTLTexture> targ
     const double tw = target.width, th = target.height;
 #else
 void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
-    const double tw = target_w, th = target_h;
+    // (SMRPG) 3D side by side at full width: laid out for one half of the window (render_draw_data draws both)
+    g_target_w = (int)target_w;
+    const double tw = stereo_view_width(stereo_mode(), (int)target_w), th = target_h;
 #endif
     // (SMRPG: a newer release, its notice; then the modest PC question)
     if (!g_open.load()) modest_prompt_closed();
@@ -2357,7 +2386,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             [enc endEncoding];
 #else
             void *oc = vk_overlay_begin(cmd);  // (as below)
-            ImGui_ImplVulkan_RenderDrawData(dd, (VkCommandBuffer)oc);
+            render_draw_data(dd, (VkCommandBuffer)oc);
             vk_overlay_end(cmd, oc);
 #endif
             return;
@@ -2390,10 +2419,10 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     ImGui_ImplMetal_NewFrame(rp);
 #else
     ImGui_ImplVulkan_NewFrame();
-    {   // (SMRPG) stereoscopic 3D, side by side or over-under: the menu is shown twice, squeezed, once per eye, and the
-        // system's pointer is not - it would be in one eye only, and not where it points. ImGui draws one with the menu.
+    {   // (SMRPG) stereoscopic 3D, side by side or over-under: the menu is shown twice, once per eye, and the system's
+        // pointer is not - it would be in one eye only, and not where it points. ImGui draws one with the menu.
         int sm = stereo_mode();
-        io.MouseDrawCursor = open && (sm == STEREO_SBS || sm == STEREO_TAB);
+        io.MouseDrawCursor = open && (sm == STEREO_SBS || sm == STEREO_TAB || sm == STEREO_SBS_FULL);
     }
 #endif
     ImGui::NewFrame();
@@ -2483,7 +2512,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     // in cmd in order - after the uploads queued above (overlay icons). Decided right here, where the draw data is
     // final, so an overlay turning on during this function can't miss it. (Recorder off: into cmd directly.)
     void *oc = vk_overlay_begin(cmd);
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)oc);  // inside the window image's rendering
+    render_draw_data(ImGui::GetDrawData(), (VkCommandBuffer)oc);  // inside the window image's rendering
     vk_overlay_end(cmd, oc);
 #endif
 }

@@ -1416,21 +1416,24 @@
  "3D"},
 {"Side by side",
  "Lado a lado"},
+{"Side by side (full width)",
+ "Lado a lado (ancho completo)"},
 {"Over-under",
  "Arriba y abajo"},
 {"LeiaSR display",
  "Pantalla LeiaSR"},
-{"The game in stereoscopic 3D: the scene is drawn twice, from two cameras a "
- "little apart, one for each eye. Side by side and Over-under: both pictures in one frame, "
- "squeezed to half, for a 3D television or projector set to that mode. LeiaSR display: for "
- "glasses-free 3D displays with the LeiaSR software (Acer SpatialLabs, Samsung Odyssey 3D), "
- "in full screen at the display's own resolution. Not together with AMD FSR, NVIDIA DLSS (SMAA "
- "is used instead) or frame generation.",
- "El juego en 3D estereoscópico: la escena se dibuja dos veces, desde dos cámaras un poco separadas, una para cada "
- "ojo. Lado a lado y Arriba y abajo: las dos imágenes en un mismo fotograma, comprimidas a la mitad, para un "
- "televisor o proyector 3D puesto en ese modo. Pantalla LeiaSR: para pantallas 3D sin gafas con el software LeiaSR "
- "(Acer SpatialLabs, Samsung Odyssey 3D), a pantalla completa y a la resolución propia de la pantalla. No funciona "
- "junto con AMD FSR, NVIDIA DLSS (se usa SMAA en su lugar) ni con la generación de fotogramas."},
+{"Side by side and Over-under: pictures squeezed to half, for a 3D TV or projector, which "
+ "stretches them back. Side by side (full width): for glasses and headsets that show each half of "
+ "the screen as it is. In all of them the scene is drawn twice, from two cameras a little apart, "
+ "one for each eye. LeiaSR display: for glasses-free 3D displays with the LeiaSR software (Acer "
+ "SpatialLabs, Samsung Odyssey 3D), in full screen at the display's own resolution. Not together "
+ "with AMD FSR, NVIDIA DLSS (SMAA is used instead) or frame generation.",
+ "Lado a lado y Arriba y abajo: imágenes a la mitad, para un televisor o proyector 3D, que las estira. "
+ "Lado a lado (ancho completo): para gafas y visores que muestran cada mitad de la pantalla tal cual. "
+ "En todos, la escena se dibuja dos veces, desde dos cámaras un poco separadas, una para cada ojo. "
+ "Pantalla LeiaSR: para pantallas 3D sin gafas con el software LeiaSR (Acer SpatialLabs, Samsung "
+ "Odyssey 3D), a pantalla completa y a la resolución propia de la pantalla. No funciona junto con AMD "
+ "FSR, NVIDIA DLSS (se usa SMAA en su lugar) ni con la generación de fotogramas."},
 {"Now side by side instead: %s.",
  "Ahora lado a lado en su lugar: %s."},
 {"3D depth",

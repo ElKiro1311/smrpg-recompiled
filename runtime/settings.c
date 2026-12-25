@@ -10,6 +10,7 @@
 #include "hle.h"
 #include "difficulty.h"  // (SMRPG: diff_percent)
 #include "input_bind.h"
+#include "nvn/stereo_view.h"  // (SMRPG: stereo_mode_valid)
 
 // (SMRPG) the display's refresh rate, for settings_fps_limit below: defined in nvn/vulkan/device.c (Vulkan); on
 // macOS (Metal) there is no Vulkan, and vi.c's pace never needs the cap there either (the Metal layer itself is
@@ -398,7 +399,7 @@ static void settings_load_file(void) {
         else if (!strcmp(key, "hdr_boost")) { int n = atoi(val); g_settings.hdr_boost = n < 0 ? 0 : n > 10 ? 10 : n; }
         else if (!strcmp(key, "true_black")) g_settings.true_black = atoi(val) != 0;
         else if (!strcmp(key, "movie_fit")) g_settings.movie_fit = atoi(val) != 0;
-        else if (!strcmp(key, "stereo_mode")) { int n = atoi(val); g_settings.stereo_mode = n < 0 || n > STEREO_LEIA ? STEREO_OFF : n; }
+        else if (!strcmp(key, "stereo_mode")) { int n = atoi(val); g_settings.stereo_mode = stereo_mode_valid(n); }
         else if (!strcmp(key, "stereo_depth")) { int n = atoi(val); g_settings.stereo_depth = n < 0 ? 0 : n > 100 ? 100 : n; }
         else if (!strcmp(key, "stereo_conv")) { int n = atoi(val); g_settings.stereo_conv = n < 0 ? 0 : n > 100 ? 100 : n; }
         else if (!strcmp(key, "stereo_auto")) g_settings.stereo_auto = atoi(val) != 0;

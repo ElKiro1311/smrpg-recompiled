@@ -26,6 +26,7 @@
 #include "../shader_prep.h"
 #include "../slowframe.h"
 #include "../stereo.h"
+#include "../stereo_view.h"
 #include "vk_leia.h"
 #include "vk_flicker.h"
 #include <pthread.h>
@@ -1614,6 +1615,16 @@ static void stereo_present(VkCommandBuffer cb, NvnTexture *t, TexBackend *b, flo
     if (!r) r = b;  // (nothing drawn for the right eye alone: a movie, a loading screen - the same picture)
     r->presented = true;
     if (stereo_swapped()) { TexBackend *x = l; l = r; r = x; }
+    if (stereo_mode() == STEREO_SBS_FULL) {
+        // each half is a window of its own (vx, vy, vw, vh are in one): nothing is squeezed, and the menu draws itself
+        // into both (menu_render)
+        float half = (float)stereo_view_width(STEREO_SBS_FULL, (int)g_vk.sc_extent.width);
+        vk_leia_idle();
+        vk_present_draw(cb, l, vx, vy, vw, vh, pv);
+        vk_present_draw(cb, r, half + vx, vy, vw, vh, pv);
+        menu_render((void *)cb, g_vk.sc_extent.width, g_vk.sc_extent.height);
+        return;
+    }
     bool ui = false;
     if (hud_make(&st_ui, g_vk.win_format, g_vk.sc_extent)) {
         static const float none[4] = {0, 0, 0, 0};
@@ -1674,7 +1685,8 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
     uint64_t nd = SDL_GetTicksNS() - t0, fence = __atomic_load_n(&g_vk_frame_waits[0], __ATOMIC_RELAXED) - fence0;
     slow_note_screen_wait(nd > fence ? nd - fence : 0);
     if (have) {
-        double dw = g_vk.sc_extent.width, dh = g_vk.sc_extent.height;
+        // (side by side at full width: everything from here on as in a window of one half, stereo_present shows it twice)
+        double dw = stereo_view_width(stereo_mode(), (int)g_vk.sc_extent.width), dh = g_vk.sc_extent.height;
         extern void widescreen_frame_end(uint64_t frame);
         widescreen_frame_end(frame);
         extern void widescreen_set_factor(float f);
@@ -1775,7 +1787,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
                     else if (!strcmp(key, "tex_dump")) g_settings.tex_dump = val != 0;
                     else if (!strcmp(key, "tex_pack")) g_settings.tex_pack = val != 0;
                     else if (!strcmp(key, "jump_with_talk")) g_settings.jump_with_talk = val != 0;
-                    else if (!strcmp(key, "stereo")) g_settings.stereo_mode = val < 0 || val > STEREO_LEIA ? STEREO_OFF : val;
+                    else if (!strcmp(key, "stereo")) g_settings.stereo_mode = stereo_mode_valid(val);
                     else if (!strcmp(key, "stereo_depth")) g_settings.stereo_depth = val;
                     else if (!strcmp(key, "stereo_conv")) g_settings.stereo_conv = val;
                     else if (!strcmp(key, "stereo_auto")) g_settings.stereo_auto = val != 0;
@@ -2064,6 +2076,7 @@ static void quick_exit_handler(void) {
 // monitor's; fullscreen, the chosen mode; windowed, the window: LARECOMP_WINDOW=2560x1080 tests an ultrawide).
 // runtime/hle/unity_screen.c asks for it when Unity picks its resolution, at startup (ui_window_init applies the mode
 // first), and so does the menu, to warn of a new aspect that will apply on the next launch. Minimized: the last one.
+// Side by side at full width (nvn/stereo_view.h): the aspect of one half of the window.
 double g_test_aspect;  // (tests: LARECOMP_SET "aspect=<thousandths>", the aspect given to the game)
 double renderer_display_aspect(void) {
     if (g_test_aspect > 0) return g_test_aspect;
@@ -2073,7 +2086,7 @@ double renderer_display_aspect(void) {
     // while running, runtime/hle/unity_screen.c: with a title bar's aspect it asked for a screen 6000 wide)
     if (window && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) && SDL_GetWindowSizeInPixels(window, &w, &h) &&
         w >= 64 && h >= 64)
-        last = (double)w / (double)h;
+        last = (double)stereo_view_width(stereo_mode_wanted(), w) / (double)h;
     return last;
 }
 

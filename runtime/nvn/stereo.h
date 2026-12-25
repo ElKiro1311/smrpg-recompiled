@@ -29,6 +29,9 @@
 // The settings are latched between frames (stereo_frame_end, at the present): a frame is 3D or not as a whole.
 bool stereo_on(void);            // this frame is drawn once per eye
 int stereo_mode(void);           // its STEREO_* (settings.h)
+// the mode the next frames will have (the setting, or LARECOMP_STEREO): for what is decided before a frame, as the
+// aspect the game is asked for (vulkan/device.c renderer_display_aspect). Any thread.
+int stereo_mode_wanted(void);
 int stereo_eye(void);            // the eye being drawn: 0 left, 1 right
 void stereo_set_eye(int eye);
 void stereo_eye_params(int eye, float *k, float *c);

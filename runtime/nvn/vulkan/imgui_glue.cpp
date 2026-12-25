@@ -26,7 +26,9 @@ extern "C" bool vk_imgui_backend_init(void) {
     ii.Queue = g_vk.queue;
     ii.DescriptorPoolSize = 64;
     ii.MinImageCount = 2;
-    ii.ImageCount = (g_vk.sc_count > 3 ? g_vk.sc_count : 3) + 1;  // vertex buffers rotate per image: cover frames in flight
+    // vertex buffers rotate per draw: cover frames in flight, twice over ((SMRPG) 3D side by side at full width draws the
+    // menu twice a frame, menu.mm)
+    ii.ImageCount = 2 * ((g_vk.sc_count > 3 ? g_vk.sc_count : 3) + 1);
     ii.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     ii.PipelineCache = g_vk.pcache;
     ii.UseDynamicRendering = true;

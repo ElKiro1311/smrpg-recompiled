@@ -154,7 +154,11 @@ the repository nor the installer includes or downloads it; without it, the optio
 Video > Display > **3D** draws the game twice, from two cameras a little apart, one for each eye:
 
 - **Side by side** and **Over-under**: both pictures in one frame, each squeezed to half, for a 3D television or
-  projector set to that mode.
+  projector set to that mode, which stretches them back.
+- **Side by side (full width)**: for glasses and headsets that show each half of the screen as it is, without stretching
+  it (in their 3D mode, a screen twice as wide: 3840×1200, say). Each half is a whole screen: the game takes its shape
+  and resolution from it, and the menu, the FPS counter and the on-screen keyboard appear whole in both. The mouse
+  works in either half. On an ordinary screen it shows two narrow pictures side by side.
 - **LeiaSR display**: for glasses-free 3D displays that come with the LeiaSR software (Acer SpatialLabs, Samsung
   Odyssey 3D). It needs that software installed (LeiaSR, Acer SpatialLabs or Samsung Odyssey 3D Hub: its own files are
   used, none come with this program), the game in full screen on that display at its own resolution, and HDR off.

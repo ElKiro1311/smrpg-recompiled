@@ -158,7 +158,11 @@ instalador lo llevan ni lo descargan; sin él, la opción queda apagada.
 Vídeo > Pantalla > **3D** dibuja el juego dos veces, desde dos cámaras un poco separadas, una para cada ojo:
 
 - **Lado a lado** y **Arriba y abajo**: las dos imágenes en un mismo fotograma, cada una comprimida a la mitad, para un
-  televisor o proyector 3D puesto en ese modo.
+  televisor o proyector 3D puesto en ese modo, que las vuelve a estirar.
+- **Lado a lado (ancho completo)**: para gafas y visores que muestran cada mitad de la pantalla tal cual, sin estirarla
+  (en su modo 3D, una pantalla el doble de ancha: 3840×1200, por ejemplo). Cada mitad es una pantalla entera: el juego
+  toma de ella la forma y la resolución, y el menú, el contador de FPS y el teclado en pantalla salen enteros en las
+  dos. El ratón funciona en cualquiera de las dos mitades. En una pantalla normal se ven dos imágenes estrechas.
 - **Pantalla LeiaSR**: para pantallas 3D sin gafas con el software LeiaSR (Acer SpatialLabs, Samsung Odyssey 3D).
   Necesita ese software instalado (LeiaSR, Acer SpatialLabs o Samsung Odyssey 3D Hub: se usan sus propios archivos, este
   programa no trae ninguno), el juego a pantalla completa en esa pantalla y a su resolución, y el HDR apagado. Si no era

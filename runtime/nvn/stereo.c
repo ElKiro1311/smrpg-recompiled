@@ -59,6 +59,22 @@ static struct { uint64_t tag; double a, b; bool minus_one, ok; } cam_ring[8];
 
 bool stereo_on(void) { return S.mode != STEREO_OFF; }
 int stereo_mode(void) { return S.mode; }
+
+// (tests) LARECOMP_STEREO=<mode>: whatever the settings say; -1 without one
+static int mode_env(void) {
+    static int v = -2;
+    if (v == -2) {
+        const char *e = getenv("LARECOMP_STEREO");
+        int n = e && *e ? atoi(e) : -1;
+        v = n >= STEREO_OFF && n <= STEREO_SBS_FULL ? n : -1;
+    }
+    return v;
+}
+
+int stereo_mode_wanted(void) {
+    if (S.off_nomem && g_settings.stereo_mode == S.off_latched) return STEREO_OFF;
+    return mode_env() >= 0 ? mode_env() : g_settings.stereo_mode;
+}
 int stereo_eye(void) { return S.eye; }
 void stereo_set_eye(int eye) { S.eye = eye; }
 bool stereo_swapped(void) { return S.swap; }
@@ -107,17 +123,17 @@ void stereo_eye_params(int eye, float *k, float *c) {
 
 bool stereo_frame_end(double dt) {
     bool was = S.mode != STEREO_OFF;
-    // (tests) LARECOMP_STEREO=<mode>, LARECOMP_STEREO_DEPTH=<0..100>, LARECOMP_STEREO_CONV=<world units, fixed>: whatever
-    // the settings say
-    static int env_mode = -2, env_depth = -1;
+    // (tests) LARECOMP_STEREO=<mode> (mode_env), LARECOMP_STEREO_DEPTH=<0..100>, LARECOMP_STEREO_CONV=<world units,
+    // fixed>: whatever the settings say
+    static int env_read, env_depth = -1;
     static float env_conv = -1;
-    if (env_mode == -2) {
-        const char *e = getenv("LARECOMP_STEREO");
-        env_mode = e && *e ? atoi(e) : -1;
+    if (!env_read) {
+        env_read = 1;
+        const char *e;
         if ((e = getenv("LARECOMP_STEREO_DEPTH")) && *e) env_depth = atoi(e);
         if ((e = getenv("LARECOMP_STEREO_CONV")) && *e) env_conv = (float)atof(e);
     }
-    S.mode = env_mode >= 0 && env_mode <= STEREO_LEIA ? env_mode : g_settings.stereo_mode;
+    S.mode = mode_env() >= 0 ? mode_env() : g_settings.stereo_mode;
     if (S.off_nomem) {  // (stereo_off_nomem) off until the player chooses again: a setting value other than the one
         // latched when it went off (another mode, or off and on again); LARECOMP_STEREO alone does not re-arm it
         if (g_settings.stereo_mode != S.off_latched) S.off_nomem = false;
