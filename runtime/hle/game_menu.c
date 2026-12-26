@@ -18,7 +18,10 @@
 //    for a few frames, see the test table in build/parte.md), 25 NONE -> no menu here,
 //    anything else (0..23 pages: member, equip, special, item, diary, system, help, ...) -> pause.
 //  - a dialog choice: MessageWindow's panel (_selecting +0x179) -> dialog. A dialog without a
-//    choice is none, like the field.
+//    choice counts too while it waits for a press: _pausing (+0x170, set by lineFeeder at the end
+//    of a line, read by feeder, cleared by Update/Unpause on confirm) or _pausingInText (+0x172,
+//    a pause inside the text). Checked in the game binary, 1.0.0 and 1.0.1 alike: while the text
+//    is still being written both are 0. A battle returns none above, so battle messages never swap.
 //  - Title.InTitle (statics + 0): title, except while leaving the title through a load (QUIT above
 //    sets a latch that the still-true InTitle must not undo; it clears when InTitle goes 0, when it
 //    next goes 0 -> 1 arriving back at the title from somewhere else, or when the menu finished
@@ -183,7 +186,10 @@ static int read_enum(void) {
     }
     uint64_t mw = mw_instance();
     uint64_t panel = alive(mw) ? LD64(mw + 0x18) : 0;  // MessageWindow.messagePanel
-    if (alive(panel) && LD8(panel + 0x179) == 1) return GAME_MENU_DIALOG;  // MessagePanel._selecting
+    // MessagePanel._selecting (+0x179), or without a choice: _pausing (+0x170) /
+    // _pausingInText (+0x172) while the box waits for a press (see the header).
+    if (alive(panel) && (LD8(panel + 0x179) == 1 || LD8(panel + 0x170) == 1 || LD8(panel + 0x172) == 1))
+        return GAME_MENU_DIALOG;
     if (title0 == 1 && !leaving) return GAME_MENU_TITLE;
     if (on_world_map()) return GAME_MENU_WORLD_MAP;
     return GAME_MENU_NONE;

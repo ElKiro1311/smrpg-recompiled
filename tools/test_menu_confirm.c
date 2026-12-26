@@ -532,6 +532,19 @@ static void world_map_read_cases(void) {
     put8(panel + 0x179, 0);
     check(read_menu(), GAME_MENU_WORLD_MAP, "read: ... answered");
 
+    // no choice, waiting for a press (issue #28): _pausing (+0x170) at the end of a line,
+    // _pausingInText (+0x172) at a pause inside the text; while the text is still being
+    // written both are 0 (checked in the 1.0.0 and 1.0.1 binaries: feeder clears _pausing
+    // at the start, lineFeeder sets it only to wait, Update/Unpause clear it on confirm)
+    put8(panel + 0x170, 1);
+    check(read_menu(), GAME_MENU_DIALOG, "read: a text box waiting for a press");
+    put8(panel + 0x170, 0);
+    check(read_menu(), GAME_MENU_WORLD_MAP, "read: ... the press was given");
+    put8(panel + 0x172, 1);
+    check(read_menu(), GAME_MENU_DIALOG, "read: a pause inside the text, also waiting");
+    put8(panel + 0x172, 0);
+    check(read_menu(), GAME_MENU_WORLD_MAP, "read: text still being written: no menu");
+
     put8(title_st, 1);
     check(read_menu(), GAME_MENU_TITLE, "read: the title, with an instance left over");
     put8(title_st, 0);

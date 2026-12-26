@@ -14,6 +14,11 @@ WINTMP=""
 if command -v cygpath >/dev/null 2>&1; then WINTMP=$(cygpath -w "$PWD/$OUT/tmp" 2>/dev/null) || WINTMP=""; fi
 [ -n "$WINTMP" ] || WINTMP="$PWD/$OUT/tmp"
 TMPDIR="$PWD/$OUT/tmp" TMP="$WINTMP" TEMP="$WINTMP" export TMPDIR TMP TEMP
+# clang (and the SDL3 it links) lives in the MSYS2 ucrt64 toolchain, which a plain
+# Git Bash PATH does not carry: add it when clang is not already reachable.
+if [ -z "${CC:-}" ] && ! command -v clang >/dev/null 2>&1 && [ -x /c/msys64/ucrt64/bin/clang ]; then
+    PATH="/c/msys64/ucrt64/bin:$PATH" export PATH
+fi
 CC=${CC:-clang}
 # (-O2: input.c's functions the test never calls, and what only they use, are dropped)
 FLAGS="-O2 -w -Iruntime -Iruntime/nvn -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -DWIN32_LEAN_AND_MEAN \
