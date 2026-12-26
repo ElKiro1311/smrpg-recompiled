@@ -37,11 +37,14 @@ harness = r'''
 #define FRAMES 3
 #define LOG(...) fprintf(stderr, __VA_ARGS__)
 #define VK_CHECK(x) do { VkResult r_ = (x); assert(r_ == VK_SUCCESS); } while (0)
-static struct { VkDevice dev; uint32_t qfam; VkFormat sc_format; VkExtent2D sc_extent; VkImageView sc_views[8]; } g_vk = {
+static struct { VkDevice dev; uint32_t qfam; VkFormat win_format; VkExtent2D sc_extent; VkImageView sc_views[8]; } g_vk = {
     (VkDevice)0x10, 0, VK_FORMAT_B8G8R8A8_UNORM, {1280, 800}, {(VkImageView)0x100, (VkImageView)0x101}};
 typedef struct { uint32_t image; VkSemaphore acquired; bool ok, secondary; uint64_t id; } Frame;
 static Frame cur_frame;
 static int slot;
+// where the window is drawn (device.c win_view / win_extent): the swapchain image here - no HDR, no stereo redirect
+static VkImageView win_view(void) { return g_vk.sc_views[cur_frame.image]; }
+static VkExtent2D win_extent(void) { return g_vk.sc_extent; }
 static bool recorder_on;
 static uint64_t pending = 1, completed, waited_for;
 static char trace[4096];
@@ -101,7 +104,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer cb, const Vk
     assert(bi->flags == (VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT));
     const VkCommandBufferInheritanceRenderingInfo *ir = bi->pInheritanceInfo->pNext;
     assert(ir->sType == VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO && ir->colorAttachmentCount == 1);
-    assert(ir->pColorAttachmentFormats[0] == g_vk.sc_format && ir->rasterizationSamples == VK_SAMPLE_COUNT_1_BIT);
+    assert(ir->pColorAttachmentFormats[0] == g_vk.win_format && ir->rasterizationSamples == VK_SAMPLE_COUNT_1_BIT);
     assert(ir->flags == 0);  // (the rendering's flags but the contents bit)
     cb_state[i] = 1;
     return VK_SUCCESS;

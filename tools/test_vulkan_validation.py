@@ -23,7 +23,7 @@ harness = r'''
 #include <string.h>
 #include <vulkan/vulkan.h>
 typedef uint32_t Uint32;
-static struct { VkInstance inst; } g_vk;
+static struct { VkInstance inst; bool hdr_ext; } g_vk;
 static VkDebugUtilsMessengerEXT messenger;
 static const char *scenario;
 static unsigned instance_calls, callback_calls;
@@ -33,17 +33,26 @@ static bool requested_validation;
 static const char *const *SDL_Vulkan_GetInstanceExtensions(Uint32 *count) {
     static const char *extensions[]={"VK_KHR_surface"}; *count=1; return extensions;
 }
+// the driver offers the HDR color space: create_instance enables it before the debug extension
+VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceExtensionProperties(const char *layer, uint32_t *count, VkExtensionProperties *properties) {
+    assert(!layer);
+    if (properties) { assert(*count==1); strcpy(properties[0].extensionName,VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME); }
+    *count=1; return VK_SUCCESS;
+}
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInfo *info, const VkAllocationCallbacks *allocator, VkInstance *instance) {
     (void)allocator; instance_calls++;
     assert(info->pApplicationInfo->apiVersion==VK_API_VERSION_1_3);
     if (info->enabledLayerCount) {
         requested_validation=true;
         assert(info->enabledLayerCount==1 && !strcmp(info->ppEnabledLayerNames[0],"VK_LAYER_KHRONOS_validation"));
-        assert(info->enabledExtensionCount==2 && !strcmp(info->ppEnabledExtensionNames[1],VK_EXT_DEBUG_UTILS_EXTENSION_NAME));
+        assert(info->enabledExtensionCount==3 && !strcmp(info->ppEnabledExtensionNames[2],VK_EXT_DEBUG_UTILS_EXTENSION_NAME));
         if (!strcmp(scenario,"missing-layer")) return VK_ERROR_LAYER_NOT_PRESENT;
-    } else assert(info->enabledExtensionCount==1);
+    } else assert(info->enabledExtensionCount==2);
+    assert(!strcmp(info->ppEnabledExtensionNames[1],VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME));
     *instance=(VkInstance)(uintptr_t)1; return VK_SUCCESS;
 }
+// Streamline off: Vulkan's own (vk_sl.cpp)
+static VkResult vk_sl_create_instance(const VkInstanceCreateInfo *info, VkInstance *instance) { return vkCreateInstance(info,NULL,instance); }
 static VKAPI_ATTR VkResult VKAPI_CALL create_callback(VkInstance instance, const VkDebugUtilsMessengerCreateInfoEXT *info,
                                                      const VkAllocationCallbacks *allocator, VkDebugUtilsMessengerEXT *output) {
     (void)allocator; callback_calls++;
@@ -62,6 +71,7 @@ int main(int argc, char **argv) {
     create_instance();
     bool wanted=getenv("LARECOMP_VK_VALIDATION") || getenv("LARECOMP_VK_VALIDATION_STOP");
     assert(requested_validation==wanted);
+    assert(g_vk.hdr_ext);
     if (!strcmp(scenario,"missing-layer")) assert(instance_calls==2 && !callback_calls);
     else assert(instance_calls==1);
     VkDebugUtilsMessengerCallbackDataEXT message={.sType=VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT,

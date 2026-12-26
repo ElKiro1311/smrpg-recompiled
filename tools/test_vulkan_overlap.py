@@ -430,13 +430,14 @@ static void watch_tests(void) {
     for (int f = 0; f < 2; f++) { cpu_wrote(WO + 0x1000); frame++; got = snap_storage(WO, 22048, true); }
     assert(got != WO);
     // The light / exposure lists with the exposure program storing into the small lists (written slots) and the big
-    // ones read: the CPU's memcpy of the allocation copies all four, at every page offset
+    // ones read: the CPU's memcpy of the allocation copies all four, at every page offset. The small ones count the big
+    // ones' pages only once those were copied (rewrites, #463), so they follow a frame later: three frames of writes
     for (uint64_t off = 0; off < 0x1000; off += 0x300) {
         uint64_t L = HEAP_BASE + 0x740000 + off / 0x300 * 0x20000 + off, R[4] = {L, L + 0x8000, L + 0x10000, L + 0x10800};
         const uint64_t Z[4] = {32640, 32640, 2040, 2040};
         frame++;
         for (int i = 0; i < 4; i++) { snap_slot_class = i < 2 ? 0 : 1; assert(snap_storage(R[i], Z[i], true) == R[i]); }
-        for (int f = 0; f < 2; f++) {
+        for (int f = 0; f < 3; f++) {
             for (uint64_t pg = L; pg < L + 0x10800 + 2040; pg += 1024) cpu_wrote(pg);
             gpu_wrote(R[2], 2040);
             frame++;
@@ -444,8 +445,20 @@ static void watch_tests(void) {
         }
         for (int i = 0; i < 4; i++) { snap_slot_class = i < 2 ? 0 : 1; assert(snap_storage(R[i], Z[i], true) != R[i]); }
     }
+    // W18 (#463). Two of BowWow's 22048-byte outputs back to back (224 bytes apart, one page shared), a program storing
+    // into both, and the CPU initialises each once, whole, a frame apart: neither is copied. A neighbour's pages count
+    // only once that range was rewritten; counted for every neighbour, the two initialisations copy them.
+    uint64_t BW[2] = {HEAP_BASE + 0x680700, HEAP_BASE + 0x680700 + 0x5700};
+    frame++;
+    snap_slot_class = 1;
+    for (int i = 0; i < 2; i++) assert(snap_storage(BW[i], 22048, true) == BW[i]);
+    for (int f = 0; f < 4; f++) {
+        if (f < 2) for (uint64_t p = BW[f]; p < BW[f] + 22048; p += 1024) cpu_wrote(p);
+        frame++;
+        for (int i = 0; i < 2; i++) assert(snap_storage(BW[i], 22048, true) == BW[i]);
+    }
     snap_slot_class = -1;
-    puts("PASS: write watch - in place + tracked, CPU writes that keep coming make a copy for good (a single one doesn't), no demotion on level / idle, GPU writes ignored, a shared page marks both, a page shared with a small parameter block doesn't, nor a store beside a GPU output on its shared pages (#355, both Linux layouts), learning: a store between look and hash, reuse after a gap / level, per part, the GPU's slot report (outputs never copied by neighbours' stores, inputs at once, the lists), the lists at any page offset, a prior write is consumed, draw reads copy, other lookers");
+    puts("PASS: write watch - in place + tracked, CPU writes that keep coming make a copy for good (a single one doesn't), no demotion on level / idle, GPU writes ignored, a shared page marks both, a page shared with a small parameter block doesn't, nor a store beside a GPU output on its shared pages (#355, both Linux layouts), learning: a store between look and hash, reuse after a gap / level, per part, the GPU's slot report (outputs never copied by neighbours' stores, inputs at once, the lists), the lists at any page offset, one initialisation of each of two adjacent outputs (#463), a prior write is consumed, draw reads copy, other lookers");
 }
 
 int main(int argc, char **argv) {
