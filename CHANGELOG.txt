@@ -11,6 +11,22 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.71.1-beta (2026-12-26) - The log says who holds the graphics memory (issue #37)
+  1. Issue #37: on Linux, the game closes when the graphics card runs out of memory. This version does not fix
+     that: it leaves in lasrecomp.log who was holding the memory, so the report can show it and the cause can be
+     looked for.
+  2. The log's memory photo now comes out when a submission fails, when the graphics card is lost, and once a
+     minute while playing (before, while playing it came out every ten minutes). After the memory heaps it now
+     adds who holds what: the textures (and how much of them could be evicted), the GPU-drawn and HD textures
+     and the upload ring, and the settings that cost the most (3D, resolution, HD textures, dumping textures).
+  3. On Linux the photo adds a line with the machine's RAM (total and available), this process's RAM and, for
+     each AMD card, the VRAM and GTT the system counts as used and in total; what a machine does not have is
+     left out. The menu's meter also gets CPU, RAM and disk figures on Linux.
+  4. Not tried: this version on a Linux PC with a graphics card, or losing the graphics card in the game (that path
+     is covered by tools/test_mem_log.py). On Windows it has been run in the game, with a submission made to fail on
+     purpose.
+  5. Only the program changes; the game code doesn't: updating builds nothing again, on Windows or Linux.
+
 0.71.0-beta (2026-12-25) - The game waits while the menu is open, new difficulty and confirm-button options, a full-width
 side by side 3D mode, a steadier castle camera and shorter pauses (issues #27, #28, #29, #34 and #36)
   1. Updating takes longer, once, on Windows and on Linux: the game code is built again from the copy already installed
