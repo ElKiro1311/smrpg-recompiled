@@ -5,6 +5,7 @@
 #include "app_name.h"
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 
@@ -36,6 +37,16 @@ void rt_crash_fault(const char *what, uint64_t fa, uint64_t pc) {
 }
 
 static bool has(const char *s) { return strstr(g_line, s) != NULL; }
+
+// The Vulkan result a fatal line reports, or 0 (VK_SUCCESS: none): VK_CHECK writes "<call> failed: <code> (...)"
+// (vk.h) and vk_wait_seq writes "vkWaitSemaphores: <code> (device lost)" (exec.c). The call sites are lowercase
+// ("vkGetSemaphoreCounterValue(...)", "r" for a submission), so the old "VK_"/"Vulkan" checks never saw them.
+static long fatal_code(void) {
+    const char *p = strstr(g_line, " failed: ");
+    if (p) return strtol(p + 9, NULL, 10);
+    if (has("device lost") && (p = strstr(g_line, ": -")) != NULL) return strtol(p + 2, NULL, 10);
+    return 0;
+}
 
 const char *rt_host_fn_name(uint64_t pc, uint64_t *offset);  // runtime/dispatch.c: inside the game code?
 
@@ -75,7 +86,10 @@ static void mods_first(char *what, size_t n) {
 void rt_crash_explain(char *out, size_t n, const char *log_path) {
     static const char *const report = "Please report it as a GitHub issue and attach the log file below. "
                                       "Your progress up to your last save or autosave is safe.";
+    static const char *const whole_log = "Please report it as a GitHub issue and attach the entire lasrecomp.log "
+                                         "file below. Your progress up to your last save or autosave is safe.";
     char head[160], what[400];
+    const long code = fatal_code();  // (-1/-2: out of memory; -4: the driver stopped or rejected the work)
     if (rt_romfs_files >= 0 && rt_romfs_files < ROMFS_FILES) {
         snprintf(head, sizeof head, "Your game files are incomplete");
         snprintf(what, sizeof what, "" APP_NAME " found %d of the game's %d files, and the game stopped when it needed "
@@ -120,13 +134,32 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
         snprintf(head, sizeof head, "Your graphics driver crashed");
         snprintf(what, sizeof what, "Update your graphics driver (NVIDIA, AMD or Intel) and try again. If it keeps "
                  "happening, please report it with the log file below.");
-    } else if (has("VK_") || has("Vulkan")) {
+    } else if (has("did not finish submission")) {  // (exec.c vk_wait_seq: 10 s without the GPU finishing)
+        snprintf(head, sizeof head, "Your graphics stopped responding");
+        snprintf(what, sizeof what, "The graphics driver did not finish in time and stopped responding. Try again; if it "
+                 "keeps happening, try a lower resolution, with 3D and HD textures off, and close other programs. %s",
+                 whole_log);
+    } else if (code == -1 || code == -2) {  // (VK_ERROR_OUT_OF_HOST_MEMORY / _OUT_OF_DEVICE_MEMORY: out of memory)
+        snprintf(head, sizeof head, "Out of memory");
+        snprintf(what, sizeof what, "Close other programs and try again. If it keeps happening, try a lower resolution, "
+                 "with 3D and HD textures off. %s", whole_log);
+    } else if (code == -4 || has("device lost")) {  // (VK_ERROR_DEVICE_LOST: on AMD Linux any failed submission returns
+                                                    // -4, also one that ran out of memory: don't claim the GPU died)
+        snprintf(head, sizeof head, "Your graphics stopped");
+        snprintf(what, sizeof what, "The graphics driver stopped responding or rejected the job it was given. One known "
+                 "cause is running out of graphics memory: try a lower resolution, with 3D and HD textures off, and close "
+                 "other programs. %s", whole_log);
+    } else if (has(" failed: ")) {  // (another VK_CHECK failure: the driver rejected the work, whatever the code)
+        snprintf(head, sizeof head, "Graphics driver error");
+        snprintf(what, sizeof what, "The graphics driver rejected the work it was given. %s", whole_log);
+    } else if (has("VK_") || has("Vulkan") || has("no graphics+present queue")) {
         snprintf(head, sizeof head, "Graphics driver error");
         snprintf(what, sizeof what, "" APP_NAME " needs a graphics driver with Vulkan 1.3: install the latest driver for "
                  "your GPU (NVIDIA, AMD or Intel). If it keeps happening, please report it with the log file below.");
     } else if (has("out of memory") || has("cannot allocate") || has("alloc failed")) {
         snprintf(head, sizeof head, "Out of memory");
-        snprintf(what, sizeof what, "Close other programs and try again.");
+        snprintf(what, sizeof what, "Close other programs and try again. If it keeps happening, try a lower resolution, "
+                 "with 3D and HD textures off. %s", whole_log);
     } else if (g_pc && rt_host_fn_name(g_pc, NULL)) {
         snprintf(head, sizeof head, "The game crashed");
         if (rt_mods_on) mods_first(what, sizeof what);
