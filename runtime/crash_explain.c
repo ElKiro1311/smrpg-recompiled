@@ -152,6 +152,18 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
     } else if (has(" failed: ")) {  // (another VK_CHECK failure: the driver rejected the work, whatever the code)
         snprintf(head, sizeof head, "Graphics driver error");
         snprintf(what, sizeof what, "The graphics driver rejected the work it was given. %s", whole_log);
+    } else if (has("no Vulkan 1.3 device")) {  // (an old card: its last driver may stop at Vulkan 1.2)
+        const char *gpu = strstr(g_line, "device: ");  // "<name> only offers Vulkan 1.2" (device.c)
+        snprintf(head, sizeof head, "Your graphics card or its driver is too old");
+        snprintf(what, sizeof what, "" APP_NAME " needs Vulkan 1.3%s%.*s. Install the newest driver for your card. "
+                 "If you already have it, this card can't run the game on Windows.", gpu ? ", but your " : "",
+                 gpu ? (int)strcspn(gpu + 8, "\n") : 0, gpu ? gpu + 8 : "");
+    } else if (has("vulkan-1.dll is older")) {  // (a 1.3 card with an older Vulkan library: device.c pick_device)
+        const char *v = strstr(g_line, "it offers ");  // "it offers Vulkan 1.2" (device.c)
+        snprintf(head, sizeof head, "Your Vulkan library is too old");
+        snprintf(what, sizeof what, "" APP_NAME " needs Vulkan 1.3, but vulkan-1.dll on your PC%s%.*s. Install the "
+                 "newest driver for your graphics card, or the newest Vulkan Runtime, and try again.",
+                 v ? " only offers " : " is older than Vulkan 1.3", v ? (int)strcspn(v + 10, "\n") : 0, v ? v + 10 : "");
     } else if (has("VK_") || has("Vulkan") || has("no graphics+present queue")) {
         snprintf(head, sizeof head, "Graphics driver error");
         snprintf(what, sizeof what, "" APP_NAME " needs a graphics driver with Vulkan 1.3: install the latest driver for "

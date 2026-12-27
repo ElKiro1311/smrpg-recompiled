@@ -232,17 +232,33 @@ static void pick_device(void) {
     VkPhysicalDevice *pd = calloc(n, sizeof *pd);
     vkEnumeratePhysicalDevices(g_vk.inst, &n, pd);
     int want = getenv("LARECOMP_GPU") ? atoi(getenv("LARECOMP_GPU")) : -1, best = -1, best_score = -1;
+    char old_name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE] = "";  // the best GPU without Vulkan 1.3, for the message
+    uint32_t old_api = 0;
+    int old_score = -1;
     for (uint32_t i = 0; i < n; i++) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(pd[i], &p);
         LOG("[vk] gpu %u: %s (api %u.%u.%u)\n", i, p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
             VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion));
-        if (p.apiVersion < VK_API_VERSION_1_3) continue;
         int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
+        if (p.apiVersion < VK_API_VERSION_1_3) {
+            if (score > old_score) {
+                old_score = score, old_api = p.apiVersion;
+                snprintf(old_name, sizeof old_name, "%s", p.deviceName);
+            }
+            continue;
+        }
         if ((int)i == want) score = 100;
         if (score > best_score) { best_score = score; best = (int)i; }
     }
-    if (best < 0) FATAL("no Vulkan 1.3 device\n");
+    if (best < 0) FATAL("no Vulkan 1.3 device: %s only offers Vulkan %u.%u\n", old_name,
+                        VK_API_VERSION_MAJOR(old_api), VK_API_VERSION_MINOR(old_api));
+    {   // the 1.3 functions come out of vulkan-1.dll itself (vk13_win.c): a 1.3 card with an older one stops here
+        uint32_t loader = 0;
+        vkEnumerateInstanceVersion(&loader);
+        if (loader < VK_API_VERSION_1_3) FATAL("vulkan-1.dll is older than Vulkan 1.3: it offers Vulkan %u.%u\n",
+                                                VK_API_VERSION_MAJOR(loader), VK_API_VERSION_MINOR(loader));
+    }
     g_vk.phys = pd[best];
     free(pd);
     vkGetPhysicalDeviceProperties(g_vk.phys, &g_vk.props);

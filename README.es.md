@@ -31,7 +31,7 @@ Descarga `SMRPG-Recomp-Installer-<versión>.exe` de la
 copia del juego ya extraída (la que trae `exefs` y `romfs`; la carpeta de justo encima también sirve) y dónde instalar. El instalador comprueba que es una copia
 completa de la versión 1.0.0 o 1.0.1, la pone en la instalación (con enlaces duros si está en la misma unidad, sin ocupar el doble) y
 construye allí el código del juego: de 10 a 20 minutos. Pide Windows 10 u 11 de 64 bits y una tarjeta gráfica con
-Vulkan 1.3. Con Windows en español, el instalador sale en español.
+Vulkan 1.3. Las Radeon R9 200/300 y anteriores no sirven en Windows: su último controlador se queda en Vulkan 1.2. Con Windows en español, el instalador sale en español.
 
 Guía, controles y ajustes recomendados: [`GUIDE.es.md`](GUIDE.es.md). El menú sale en español si el idioma del juego
 (Menú > Vídeo) es el español.

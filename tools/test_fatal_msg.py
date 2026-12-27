@@ -179,6 +179,7 @@ def main():
             ('instance', 'runtime/nvn/vulkan/device.c', 'vkCreateInstance:'),
             ('nodev', 'runtime/nvn/vulkan/device.c', 'no Vulkan device'),
             ('oldapi', 'runtime/nvn/vulkan/device.c', 'no Vulkan 1.3 device'),
+            ('olderloader', 'runtime/nvn/vulkan/device.c', 'vulkan-1.dll is older'),
             ('queue', 'runtime/nvn/vulkan/device.c', 'no graphics+present queue'),
         ]}
         if None in (macro, *exprs.values(), *formats.values()):
@@ -239,7 +240,12 @@ def main():
         # the startup lines that were already explained stay as they were
         vulkan13('vkCreateInstance: -9', fill(formats['instance'], -9))
         vulkan13('no Vulkan device', formats['nodev'])
-        vulkan13('no Vulkan 1.3 device', formats['oldapi'])
+        out = explain(formats['oldapi'].replace('%s', 'AMD Radeon R9 200 Series').replace('%u.%u', '1.2'))
+        check('no Vulkan 1.3 device: names the card', out.startswith('Your graphics card or its driver is too old')
+              and 'needs Vulkan 1.3, but your AMD Radeon R9 200 Series only offers Vulkan 1.2.' in out, out)
+        out = explain(formats['olderloader'].replace('%u.%u', '1.2'))
+        check('vulkan-1.dll older than 1.3: says so with its version', out.startswith('Your Vulkan library is too old')
+              and 'needs Vulkan 1.3, but vulkan-1.dll on your PC only offers Vulkan 1.2.' in out, out)
         vulkan13('no graphics+present queue', formats['queue'])
 
         # and a non-graphics fatal keeps the generic text
