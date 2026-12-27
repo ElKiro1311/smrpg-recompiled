@@ -22,6 +22,12 @@
 //    of a line, read by feeder, cleared by Update/Unpause on confirm) or _pausingInText (+0x172,
 //    a pause inside the text). Checked in the game binary, 1.0.0 and 1.0.1 alike: while the text
 //    is still being written both are 0. A battle returns none above, so battle messages never swap.
+//    The panel must also be active in Unity (GameObject m_IsActive +0x56 and cached
+//    activeInHierarchy +0x57, reached via m_CachedPtr -> m_GameObject +0x30): when the game closes
+//    the box without a press (MessageWindow setForceCloseFrame -> MessagePanel.Update -> Hide()
+//    -> SetActive(false); used by the matching minigame), _pausing (+0x170) stays 1 until another
+//    text box opens (Hide() deactivates the GameObject, Update no longer runs, and nothing clears
+//    +0x170), so checking only alive() would leave "dialog" active while the panel is already hidden.
 //  - Title.InTitle (statics + 0): title, except while leaving the title through a load (QUIT above
 //    sets a latch that the still-true InTitle must not undo; it clears when InTitle goes 0, when it
 //    next goes 0 -> 1 arriving back at the title from somewhere else, or when the menu finished
@@ -116,6 +122,20 @@ static uint64_t klass_of(int idx) {
 static uint64_t statics_of(uint64_t klass) { return gp(klass) ? LD64(klass + 0xb8) : 0; }
 static bool alive(uint64_t o) { return gp(o) && LD64(o + 0x10) != 0; }  // UnityEngine.Object.m_CachedPtr
 
+// MessagePanel's GameObject active state, read from the native object behind m_CachedPtr
+// (checked in main 1.0.0: Component::get_gameObject reads +0x30, GameObject::get_activeSelf
+// reads +0x56, GameObject::IsActive/activeInHierarchy reads +0x57 with 0xff meaning dirty).
+// When m_CachedPtr is not a guest pointer (the unit test fakes it as 1), treat it as active.
+static bool panel_active(uint64_t o) {
+    if (!alive(o)) return false;
+    uint64_t comp = LD64(o + 0x10);
+    if (!gp(comp)) return true;
+    uint64_t go = LD64(comp + 0x30);
+    if (!gp(go)) return false;
+    if (LD8(go + 0x56) == 0) return false;
+    return LD8(go + 0x57) != 0;
+}
+
 // SingletonMonoBehaviour<MessageWindow>.Instance, through the get_Instance MethodInfo slot:
 // slot -> MethodInfo*, its +0x20 is the constructed singleton class, whose generic runtime data
 // (+0xc0, then +0x10) is the MessageWindow class; its statics + 0 is the instance.
@@ -188,7 +208,10 @@ static int read_enum(void) {
     uint64_t panel = alive(mw) ? LD64(mw + 0x18) : 0;  // MessageWindow.messagePanel
     // MessagePanel._selecting (+0x179), or without a choice: _pausing (+0x170) /
     // _pausingInText (+0x172) while the box waits for a press (see the header).
-    if (alive(panel) && (LD8(panel + 0x179) == 1 || LD8(panel + 0x170) == 1 || LD8(panel + 0x172) == 1))
+    // Check panel_active() so a box closed without a press (MessageWindow setForceCloseFrame ->
+    // MessagePanel.Update -> Hide() -> SetActive(false)) does not stay "dialog" while _pausing
+    // (+0x170) stays 1 until another text box opens (Update no longer runs to clear it).
+    if (panel_active(panel) && (LD8(panel + 0x179) == 1 || LD8(panel + 0x170) == 1 || LD8(panel + 0x172) == 1))
         return GAME_MENU_DIALOG;
     if (title0 == 1 && !leaving) return GAME_MENU_TITLE;
     if (on_world_map()) return GAME_MENU_WORLD_MAP;
