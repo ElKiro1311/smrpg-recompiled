@@ -32,6 +32,7 @@
     }
   ],
   "saves": ["{install}/game/save"],
+  "android_saves_shared": true,
   "folders": {
     "game": [{ "path": "{install}/game" }],
     "saves": [{ "path": "{install}/game/save" }],

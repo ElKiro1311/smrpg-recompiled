@@ -11,6 +11,32 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.71.2-beta (2026-12-27) - Clearer graphics error messages, confirm button for text boxes and shared cloud saves
+with Android (issues #28 and #37; smrpg-recompiled-android #3)
+  1. Windows, graphics card without Vulkan 1.3 (RecompLauncher report with a Radeon R9 290X): before, Windows closed
+     the program before it started, with no log and no message. The Vulkan 1.3 functions are now looked up when first
+     used, so the program starts, finds the card and shows a message with the card's name, the Vulkan version it
+     offers and what to try (or says vulkan-1.dll is older than Vulkan 1.3). That card still can't run the game on
+     Windows (AMD's last driver for the Radeon R9 200/300 series stops at Vulkan 1.2, and the README now says so). Not
+     tried on a real card without Vulkan 1.3; covered by tools/test_vk13_imports.py and tools/test_fatal_msg.py.
+  2. Issue #28, "Confirm in the game's menus": with the option on "As on the controller", the bottom button now also
+     advances text boxes without a choice while they wait for a press. Text that is still being written and battle
+     tutorials do not change. Checked in the 1.0.0 and 1.0.1 game binaries and covered by tools/test_menu_confirm.sh
+     (8129 checks, 0 failed).
+  3. Issue #37, crash dialog: when a Vulkan call fails, the message now tells what happened from the result code
+     instead of showing the generic one: out of memory (-1, -2), a graphics card that did not finish in 10 seconds,
+     -4 or device lost (without claiming the GPU died, since on AMD Linux any failed submission returns -4, including
+     running out of memory), or another rejected submission, and asks for the entire lasrecomp.log. This does not fix
+     the crash in issue #37. Not seen with a real Vulkan failure in the game; covered by tools/test_fatal_msg.py.
+  4. Tests only: brought the three stale Vulkan test scripts (test_vulkan_overlap.py, test_vulkan_overlay.py and
+     test_vulkan_validation.py) up to date.
+  5. Only the program changes; the game code doesn't: updating from 0.71.1-beta builds nothing again, on Windows or
+     Linux.
+  6. Cloud saves shared with Android (smrpg-recompiled-android, issue #3): recomplauncher.json now says that the
+     Android version keeps the same save files as this one, so RecompLauncher uses one cloud save for the phone and
+     the PC. It needs the Android version 0.18.0-alpha or newer, which opens its save folder to RecompLauncher. A
+     whole trip of a save between a phone and a PC with a real account has not been tried yet.
+
 0.71.1-beta (2026-12-26) - The log says who holds the graphics memory (issue #37)
   1. Issue #37: on Linux, the game closes when the graphics card runs out of memory. This version does not fix
      that: it leaves in lasrecomp.log who was holding the memory, so the report can show it and the cause can be

@@ -83,10 +83,10 @@ Probar el constructor suelto: `tools/installer/test_builder.c`. Pruebas sin vent
   J saltar / cancelar, L objetos, I especiales, Intro menú del juego); «Configurar controles» los cambia.
   «Saltar con el botón de hablar» hace que ese botón también salte cuando no hay nadie con quien hablar ni nada que usar,
   pero no en un minijuego, donde el botón de hablar es del minijuego. «Aceptar en los menús del juego», en «Como en el
-  mando», hace que en los menús del juego y en el mapa del mundo el botón de abajo sea la A del juego (aceptar) y el de la
-  derecha su B (volver), sin cambiar nada en el campo ni en el combate (ni con un mando de Nintendo, que acepta con el de
-  la derecha). La B no cierra todas las preguntas con respuestas a elegir (la de la posada, por ejemplo): ahí hay que
-  elegir una.
+  mando», hace que en los menús del juego, en el mapa del mundo y en los cuadros de texto que esperan pulsación el
+  botón de abajo sea la A del juego (aceptar) y el de la derecha su B (volver), sin cambiar nada en el campo ni en el
+  combate (ni con un mando de Nintendo, que acepta con el de la derecha). La B no cierra todas las preguntas con
+  respuestas a elegir (la de la posada, por ejemplo): ahí hay que elegir una.
 
 ## Si algo se ve mal
 
