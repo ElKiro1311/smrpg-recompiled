@@ -19,10 +19,10 @@ vale una instalación anterior; la carpeta de justo encima también sirve) y la 
 3. construye el código del juego **en tu PC y dentro del propio instalador**, sin abrir otros procesos:
    `builder\builder.dll` lleva el generador (en un Python incluido), clang y lld, y traduce el programa del juego a C
    y lo compila en `extracted/lasgame.dll` para el procesador de ese PC (con AVX2 si lo tiene; si no, también funciona);
-   unos 13 minutos con 16 hilos (actualizar encima, segundos si el código del juego no cambia). No hace falta nada más
-   que Windows 10 u 11 de 64 bits en un procesador Intel o AMD: en un PC con procesador ARM (un Snapdragon, por ejemplo)
-   el instalador dice que el juego todavía no se puede preparar allí y no hace nada más (prepáralo en un PC Intel o AMD
-   y copia la carpeta entera);
+   unos 13 minutos con 16 hilos antes de la 0.71.4-beta, cuyo código del juego tarda en compilarse como un quinto más
+   (actualizar encima, segundos si el código del juego no cambia). No hace falta nada más que Windows 10 u 11 de 64 bits
+   en un procesador Intel o AMD: en un PC con procesador ARM (un Snapdragon, por ejemplo) el instalador dice que el juego
+   todavía no se puede preparar allí y no hace nada más (prepáralo en un PC Intel o AMD y copia la carpeta entera);
 4. crea los accesos directos (escritorio y menú Inicio) a `smrpg-recomp.exe --play`.
 
 Pide unos 11 GB libres (4 si la copia está en la misma unidad) y una ruta de como mucho 110 caracteres (el juego no

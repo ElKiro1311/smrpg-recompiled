@@ -11,6 +11,21 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.71.4-beta (2026-12-28) - Moleville at 20-25 FPS: a change that takes the game's floating-point math off a very slow
+path; updating builds the game's code again (issue #38)
+  1. Issue #38, Moleville at 20-25 FPS: the game asks the processor to treat the tiniest numbers as zero
+     (flush-to-zero), and the port, to imitate that, sent almost all of its floating-point math down a very slow path.
+     Now that math takes the fast path, with the same results bit for bit.
+     - On our PC (Ryzen 7 9800X3D, Windows), which already ran at 60 FPS there, the processor use in Moleville drops a
+       lot. We have not reproduced the player's 20-25 FPS, so we can't promise that you will get 60.
+     - That was seen in the game with the first form of the fix. The final one, changed so that the game code grows much
+       less, has been checked with tests and a benchmark, not in the game.
+     - Not tried in the game on Linux, nor on a slow processor. Please tell us in issue #38 how it goes.
+  2. Updating from 0.71.3-beta builds the game's code again, like the first time, on Windows and Linux, because the
+     code that is compiled changed. The built game is now about 37 MB bigger, and compiling it takes about a fifth
+     longer than in 0.71.3-beta (both measured on Windows). The README's times for the setup (10 to 20 minutes with
+     the Windows installer, from about 10 minutes to an hour on Linux) are from before this change.
+
 0.71.3-beta (2026-12-28) - Linux with AMD graphics: a change meant to stop the close with "Not enough memory for command
 submission", and the confirm button after a text box that the game closes by itself (issues #37 and #28)
   1. Issue #37, Linux with AMD graphics: the game closed with "radv/amdgpu: Not enough memory for command submission".
