@@ -58,9 +58,10 @@ SN T FN(nan3)(Cpu *c, T a, T b, T d) {
 // floats is exact and the sum rounds once before the result rounds to float: the same bits in all but 2 of 80 million
 // random lanes, and always in FRECPS/FRSQRTS's Newton steps (2 - a*b and 3 - a*b with a*b near 1 need at most 50 bits,
 // so the double sum is exact), at 4.5 ns. SIMD_EXACT_FMA keeps the call (tests). Doubles keep it (few in the game), and
-// so do the slow path below (FPCR rounding modes) and the FZ fast path (FPCR.FZ with round-to-nearest must
-// stay bit-exact against the slow path, which the double rounding above is not, in rare lanes).
+// so do the slow path below (FPCR rounding modes) and FPCR.FZ with round-to-nearest (it must stay bit-exact
+// against the slow path, which the double rounding above is not, in rare lanes: cold() below does those).
 #undef FFMA
+#undef FFMA_INEXACT
 #if defined(__x86_64__) && !defined(__FMA__) && !defined(SIMD_EXACT_FMA) && NB == 32
 SI T FN(dfma)(T x, T y, T z) { return (T)((double)x * (double)y + (double)z); }
 SI VT FN(vdfma)(VT x, VT y, VT z) {
@@ -69,8 +70,10 @@ SI VT FN(vdfma)(VT x, VT y, VT z) {
     return __builtin_convertvector(r, VT);
 }
 #define FFMA(x, y, z) _Generic((x), T: FN(dfma), VT: FN(vdfma))(x, y, z)
+#define FFMA_INEXACT(op) ((op) == FOP_MADD || (op) == FOP_RECPS || (op) == FOP_RSQRTS)
 #else
 #define FFMA(x, y, z) __builtin_elementwise_fma(x, y, z)
+#define FFMA_INEXACT(op) 0
 #endif
 
 // The arithmetic itself, for scalars (KK = K) and vectors (KK = VK), with FMA the multiply-add to use. MADD: a + b*d
@@ -167,14 +170,35 @@ SN T FN(slow)(Cpu *c, int op, T a, T b, T d) {
     return r;
 }
 
-// FZ with round-to-nearest stays on the fast path, bit for bit like the slow path: flush the inputs
-// (addend included), compute with an exact FMA, flush a subnormal result to signed zero, and send only
-// a result equal to the smallest normal to the slow path (it may have rounded up from a pre-rounding
-// tiny value, which ARM flushes but x86 does not). An exact zero never takes that detour.
-SI T FN(fzop)(Cpu *c, int op, T a, T b, T d) {
+// FPCR.FZ changes an operation only if it sees a subnormal (input or result) or a result rounded up to the
+// smallest normal from a tiny value. Otherwise the bits are the ones without FZ, so the inline code only looks for
+// those values and leaves the work to cold(), one copy per file instead of one per game operation (inline it added
+// 37 % to the game code, #38). The operands are looked at before computing: a subnormal in the FPU costs a
+// processor assist. The check, 0 < |x| <= smallest normal, is one unsigned comparison (zero wraps around to the top).
+SI int FN(fzhit)(T x) { return (U)((FN(fb)(x) << 1) - 2) >> (MB + 1) == 0; }
+// (the operands of a scalar operation at once, in one vector register: shorter and faster than one test each)
+SI int FN(fzhit3)(T a, T b, T d) {
+    typedef T T4 __attribute__((vector_size(4 * sizeof(T))));
+    typedef U U4 __attribute__((vector_size(4 * sizeof(T))));
+    T4 v = {a, b, d, 0};
+    return __builtin_reduce_or(((((U4)v << 1) - 2) >> (MB + 1)) == 0) != 0;
+}
+// (d is the constant 0 except in MADD, and its test folds away; sqrt, max and min cannot produce a tiny result)
+#define FZRES(op) ((op) != FOP_SQRT && !FMINMAX(op))
+
+// What the inline code does not finish: RMode, NaN results and, under FZ, the values it flushes. FZ with
+// round-to-nearest stays in the host's rounding, bit for bit like the slow path: flush the inputs (addend
+// included), compute with an exact FMA, flush a subnormal result to signed zero, and send only a result equal to
+// the smallest normal to the slow path (it may have rounded up from a pre-rounding tiny value, which ARM flushes
+// but x86 does not).
+SN T FN(cold)(Cpu *c, int op, T a, T b, T d) {
+    uint64_t fpcr = c->fpcr;
+    if (fpcr & FPCR_RM) return FN(slow)(c, op, a, b, d); // only RMode needs the host round
+    if (!(fpcr & FPCR_FZ)) return FN(fix)(c, op, a, b, d); // (a NaN result, or RSQRTS overflow)
     a = FN(flush)(a), b = FN(flush)(b), d = FN(flush)(d);
+    if (FMINMAX(op)) return FN(minmax)(c, op, a, b);
     T r = FCALC(op, a, b, d, K, __builtin_elementwise_fma);
-    if (__builtin_expect(FBAD(op, r), 0)) r = FN(fix)(c, op, a, b, d);
+    if (FBAD(op, r)) r = FN(fix)(c, op, a, b, d);
     U ru = FN(fb)(r);
     if ((ru & ~SGN) < MINN) return FN(fv)(ru & SGN);
     if ((ru & ~SGN) == MINN) return FN(slow)(c, op, a, b, d);
@@ -184,20 +208,16 @@ SI T FN(fzop)(Cpu *c, int op, T a, T b, T d) {
 // Scalar FP op (constant op folds the selection).
 SI T FN(op)(Cpu *c, int op, T a, T b, T d) {
     uint64_t fpcr = c->fpcr;
-    if (__builtin_expect(fpcr & FPCR_RM, 0)) return FN(slow)(c, op, a, b, d); // only RMode needs the host round
+    if (__builtin_expect(fpcr & FPCR_RM, 0)) return FN(cold)(c, op, a, b, d);
     if (FMINMAX(op)) {
-        if (__builtin_expect(fpcr & FPCR_FZ, 0)) a = FN(flush)(a), b = FN(flush)(b);
+        if ((fpcr & FPCR_FZ) && __builtin_expect(FN(fzhit)(a) | FN(fzhit)(b), 0)) return FN(cold)(c, op, a, b, d);
         return FN(minmax)(c, op, a, b);
     }
-    if (__builtin_expect(fpcr & FPCR_FZ, 0)) return FN(fzop)(c, op, a, b, d);
+    if ((fpcr & FPCR_FZ) && (FFMA_INEXACT(op) || __builtin_expect(FN(fzhit3)(a, b, d), 0)))
+        return FN(cold)(c, op, a, b, d);
     T r = FCALC(op, a, b, d, K, FFMA);
-    if (__builtin_expect(FBAD(op, r), 0)) r = FN(fix)(c, op, a, b, d);
-    return r;
-}
-
-SN VT FN(vslow)(Cpu *c, int op, VT a, VT b, VT d) {
-    VT r;
-    for (int i = 0; i < NL; i++) r[i] = FN(op)(c, op, a[i], b[i], d[i]);
+    if ((fpcr & FPCR_FZ) && FZRES(op) && __builtin_expect(FN(fzhit)(r), 0)) return FN(cold)(c, op, a, b, d);
+    if (__builtin_expect(FBAD(op, r), 0)) return FN(cold)(c, op, a, b, d);
     return r;
 }
 
@@ -212,34 +232,58 @@ SI VT FN(vfz)(Cpu *c, VT a) {
     return a;
 }
 
-// Vector FP op: native lanes; a NaN result (or RMode) reruns all lanes through the scalar path. With
-// FZ and round-to-nearest the lanes stay vectorial: flush inputs, exact FMA, flush subnormal results;
-// only a lane landing exactly on the smallest normal (possible pre-rounding tiny) reruns the vector.
+// fzhit() for lanes: the key of a lane it flags is below every other one, so the operands' minimum is enough
+SI VTU FN(vfzkey)(VT x) { return ((VTU)x << 1) - 2; }
+SI VTU FN(vmin)(VTU x, VTU y) { return __builtin_elementwise_min(x, y); }
+SI int FN(vfzhit)(VTU key) { return __builtin_reduce_or((key >> (MB + 1)) == 0) != 0; }
+
+// FMAX/FMIN/FMAXNM/FMINNM of lanes without NaNs
+SI VT FN(vpick)(int op, VT a, VT b) {
+    VTU x = (VTU)a, y = (VTU)b;
+    if (op == FOP_MAX || op == FOP_MAXNM) return (VT)FN(vsel)(a > b, x, FN(vsel)(a == b, x & y, y));
+    return (VT)FN(vsel)(a < b, x, FN(vsel)(a == b, x | y, y));
+}
+
+// Vector cold(): with FZ and round-to-nearest the lanes stay vectorial (flush inputs, exact FMA, flush
+// subnormal results); RMode, a NaN, or a lane landing exactly on the smallest normal (possible pre-rounding
+// tiny) runs all lanes through the scalar path.
+SN VT FN(vcold)(Cpu *c, int op, VT a, VT b, VT d) {
+    uint64_t fpcr = c->fpcr;
+    VT r;
+    if ((fpcr & (FPCR_FZ | FPCR_RM)) == FPCR_FZ) {
+        a = FN(vfz)(c, a), b = FN(vfz)(c, b), d = FN(vfz)(c, d);
+        if (FMINMAX(op)) {
+            if (!__builtin_reduce_or((a != a) | (b != b))) return FN(vpick)(op, a, b);
+        } else {
+            r = FCALC(op, a, b, d, VK, __builtin_elementwise_fma);
+            VTU ru = (VTU)r, mag = ru & ~((VTU){} + SGN);
+            if (!__builtin_reduce_or(FBAD(op, r)) && !__builtin_reduce_or(mag == ((VTU){} + MINN))) {
+                VTS den = (mag != 0) & (mag < ((VTU){} + MINN));
+                return (VT)FN(vsel)(den, ru & ((VTU){} + SGN), ru);
+            }
+        }
+    }
+    for (int i = 0; i < NL; i++) r[i] = FN(op)(c, op, a[i], b[i], d[i]);
+    return r;
+}
+
+// Vector FP op: native lanes; what needs more goes to vcold().
 SI VT FN(vop)(Cpu *c, int op, VT a, VT b, VT d) {
     uint64_t fpcr = c->fpcr;
-    if (__builtin_expect(fpcr & FPCR_RM, 0)) return FN(vslow)(c, op, a, b, d);
-    VT r;
+    if (__builtin_expect(fpcr & FPCR_RM, 0)) return FN(vcold)(c, op, a, b, d);
     if (FMINMAX(op)) {
-        if (__builtin_expect(fpcr & FPCR_FZ, 0)) a = FN(vfz)(c, a), b = FN(vfz)(c, b);
-        if (__builtin_expect(__builtin_reduce_or((a != a) | (b != b)) != 0, 0)) return FN(vslow)(c, op, a, b, d);
-        VTU x = (VTU)a, y = (VTU)b;
-        if (op == FOP_MAX || op == FOP_MAXNM)
-            r = (VT)FN(vsel)(a > b, x, FN(vsel)(a == b, x & y, y));
-        else
-            r = (VT)FN(vsel)(a < b, x, FN(vsel)(a == b, x | y, y));
-        return r;
+        if ((fpcr & FPCR_FZ) && __builtin_expect(FN(vfzhit)(FN(vmin)(FN(vfzkey)(a), FN(vfzkey)(b))), 0))
+            return FN(vcold)(c, op, a, b, d);
+        if (__builtin_expect(__builtin_reduce_or((a != a) | (b != b)) != 0, 0)) return FN(vcold)(c, op, a, b, d);
+        return FN(vpick)(op, a, b);
     }
-    if (__builtin_expect(fpcr & FPCR_FZ, 0)) {
-        a = FN(vfz)(c, a), b = FN(vfz)(c, b), d = FN(vfz)(c, d);
-        r = FCALC(op, a, b, d, VK, __builtin_elementwise_fma);
-        if (__builtin_expect(__builtin_reduce_or(FBAD(op, r)) != 0, 0)) return FN(vslow)(c, op, a, b, d);
-        VTU ru = (VTU)r, mag = ru & ~((VTU){} + SGN);
-        if (__builtin_expect(__builtin_reduce_or(mag == ((VTU){} + MINN)) != 0, 0)) return FN(vslow)(c, op, a, b, d);
-        VTS den = (mag != 0) & (mag < ((VTU){} + MINN));
-        return (VT)FN(vsel)(den, ru & ((VTU){} + SGN), ru);
-    }
-    r = FCALC(op, a, b, d, VK, FFMA);
-    if (__builtin_expect(__builtin_reduce_or(FBAD(op, r)) != 0, 0)) return FN(vslow)(c, op, a, b, d);
+    if ((fpcr & FPCR_FZ) && (FFMA_INEXACT(op) || __builtin_expect(FN(vfzhit)(FN(vmin)(FN(vfzkey)(a),
+                                     FN(vmin)(FN(vfzkey)(b), FN(vfzkey)(d)))), 0)))
+        return FN(vcold)(c, op, a, b, d);
+    VT r = FCALC(op, a, b, d, VK, FFMA);
+    if ((fpcr & FPCR_FZ) && FZRES(op) && __builtin_expect(FN(vfzhit)(FN(vfzkey)(r)), 0))
+        return FN(vcold)(c, op, a, b, d);
+    if (__builtin_expect(__builtin_reduce_or(FBAD(op, r)) != 0, 0)) return FN(vcold)(c, op, a, b, d);
     return r;
 }
 
@@ -392,3 +436,4 @@ SI T FN(recpx)(Cpu *c, T a) {
 #undef MINN
 #undef VK
 #undef K
+#undef FZRES

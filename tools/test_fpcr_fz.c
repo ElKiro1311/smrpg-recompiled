@@ -113,6 +113,80 @@ static void chk_d2s(uint64_t u, uint64_t fpcr) {
     uint32_t want = ref_d2s(fpcr, u);
     if (got != want) fail("d2s", -1, u, fpcr, 0, got, want);
 }
+// Normal operands whose result is tiny or right at the smallest normal: the only case where FZ changes a result
+// without a subnormal input (rf32/rf64 stay around 1.0 and almost never get there). Class 0: both tiny (add, sub,
+// abd, the addend of madd); 1: factors whose product is tiny; 2: dividend and divisor whose quotient is tiny.
+static uint32_t nm32(int e) { uint64_t r = xr(); return (uint32_t)((r >> 63) << 31 | (uint64_t)e << 23 | (r & 0x7fffff)); }
+static uint64_t nm64(int e) { uint64_t r = xr(); return r >> 63 << 63 | (uint64_t)e << 52 | (r & 0xfffffffffffffull); }
+static int rnd_in(int lo, int hi) { return lo + (int)(xr() % (uint64_t)(hi - lo + 1)); }
+static void tiny32(int cls, uint32_t *a, uint32_t *b, uint32_t *d) {
+    int e = rnd_in(40, 70);
+    *d = nm32(rnd_in(1, 3));
+    if (cls == 0) *a = nm32(rnd_in(1, 3)), *b = nm32(rnd_in(1, 3));
+    else if (cls == 1) *a = nm32(rnd_in(1, 3)), *b = nm32(e), *d = nm32(128 - e + rnd_in(-3, 3));
+    else *a = nm32(e), *b = nm32(e + 126 + rnd_in(-3, 3));
+    if (cls == 1 && (xr() & 1)) *a = nm32(e), *b = nm32(128 - e + rnd_in(-3, 3)); // (the pair in a*b, for MUL)
+}
+static void tiny64(int cls, uint64_t *a, uint64_t *b, uint64_t *d) {
+    int e = rnd_in(400, 600);
+    *d = nm64(rnd_in(1, 3));
+    if (cls == 0) *a = nm64(rnd_in(1, 3)), *b = nm64(rnd_in(1, 3));
+    else if (cls == 1) *a = nm64(rnd_in(1, 3)), *b = nm64(e), *d = nm64(1024 - e + rnd_in(-3, 3));
+    else *a = nm64(e), *b = nm64(e + 1022 + rnd_in(-3, 3));
+    if (cls == 1 && (xr() & 1)) *a = nm64(e), *b = nm64(1024 - e + rnd_in(-3, 3));
+}
+// The forms the generated code uses, with a constant operation (so the tests fold as in the game).
+#define SITE(OP)                                                                                                      \
+    static void site_##OP(const uint32_t *a, const uint32_t *b, const uint32_t *d) {                                  \
+        Cpu cpu = {0}, *c = &cpu; c->fpcr = FPCR_FZ;                                                                  \
+        memcpy(&c->v[1], a, 16), memcpy(&c->v[2], b, 16), memcpy(&c->v[3], d, 16);                                    \
+        if (FOP_##OP == FOP_MADD) fp_fma_s(c, 0, 0, 0, 1, 2, 3); else fp_op_s(c, FOP_##OP, 0, 1, 2);                  \
+        uint32_t got = (uint32_t)c->v[0];                                                                             \
+        uint32_t x = FOP_##OP == FOP_MADD ? d[0] : a[0], y = FOP_##OP == FOP_MADD ? a[0] : b[0];                      \
+        uint32_t z = FOP_##OP == FOP_MADD ? b[0] : 0;                                                                 \
+        uint32_t want = fb_s(slow_s(c, FOP_##OP, fv_s(x), fv_s(y), fv_s(z)));                                         \
+        total++; if (got != want) fail("site s", FOP_##OP, x, y, z, got, want);                                       \
+        if (FOP_##OP == FOP_MADD) SV_FOP_S(FOP_##OP, 1, 0, VREG(vf32, 1), VREG(vf32, 2), VREG(vf32, 3));              \
+        else SV_FOP_S(FOP_##OP, 1, 0, VREG(vf32, 1), VREG(vf32, 2), (vf32){});                                        \
+        uint32_t gv[4]; memcpy(gv, &c->v[0], 16);                                                                     \
+        for (int i = 0; i < 4; i++) {                                                                                 \
+            uint32_t vx = a[i], vy = b[i], vz = FOP_##OP == FOP_MADD ? d[i] : 0; /* (MADD: vx is the addend) */       \
+            want = fb_s(slow_s(c, FOP_##OP, fv_s(vx), fv_s(vy), fv_s(vz)));                                           \
+            total++; if (gv[i] != want) fail("site vs", FOP_##OP, vx, vy, vz, gv[i], want);                           \
+        }                                                                                                             \
+    }
+SITE(ADD) SITE(SUB) SITE(MUL) SITE(DIV) SITE(MADD) SITE(ABD) SITE(MAX)
+static void tiny_results(void) {
+    const uint32_t MN = 0x00800000u;
+    exp_s(FOP_MUL, 0x1c800000u, 0x1c800000u, 0, 0);                      // 2^-70 * 2^-70: normals in, tiny out
+    exp_s(FOP_MUL, 0x9c800000u, 0x1c800000u, 0, 0x80000000u);
+    exp_s(FOP_SUB, 0x00c00000u, MN, 0, 0);                               // 1.5*MINN - MINN
+    exp_s(FOP_ADD, 0x80c00000u, MN, 0, 0x80000000u);
+    exp_s(FOP_DIV, 0x0d800000u, 0x53800000u, 0, 0);                      // 2^-100 / 2^40
+    exp_s(FOP_MADD, 0x80c00000u, MN, 0x3f800000u, 0x80000000u);          // -1.5*MINN + MINN*1 = -MINN/2: -0
+    exp_d(FOP_MUL, 0x1f50000000000000ull, 0x1f50000000000000ull, 0, 0);  // 2^-522 * 2^-522
+    exp_d(FOP_SUB, 0x0018000000000000ull, 0x0010000000000000ull, 0, 0);
+    exp_d(FOP_MADD, 0x8018000000000000ull, 0x0010000000000000ull, 0x3ff0000000000000ull, 0x8000000000000000ull);
+    for (int i = 0; i < 6000; i++)
+        for (unsigned oi = 0; oi < sizeof allops / sizeof *allops; oi++) {
+            int op = allops[oi];
+            uint32_t a[4], b[4], d[4];
+            uint64_t a2[2], b2[2], d2[2];
+            for (int l = 0; l < 4; l++) tiny32((i + l / 2) % 3, &a[l], &b[l], &d[l]);
+            for (int l = 0; l < 2; l++) tiny64((i + l) % 3, &a2[l], &b2[l], &d2[l]);
+            chk_s(op, a[0], b[0], d[0], FPCR_FZ);
+            chk_d(op, a2[0], b2[0], d2[0], FPCR_FZ);
+            chk_vs(op, a, b, d, FPCR_FZ);
+            chk_vd(op, a2, b2, d2, FPCR_FZ);
+            if (i % 3 == 0 && oi == 0) {
+                for (int cls = 0; cls < 3; cls++) {
+                    for (int l = 0; l < 4; l++) tiny32(cls, &a[l], &b[l], &d[l]);
+                    site_ADD(a, b, d), site_SUB(a, b, d), site_MUL(a, b, d), site_DIV(a, b, d), site_MADD(a, b, d),
+                        site_ABD(a, b, d), site_MAX(a, b, d);
+                }
+            }
+        }
+}
 static void explicit_cases(void) {
     const uint32_t MN = 0x00800000u, LS = 0x007fffffu;                    // smallest normal, largest subnormal
     const uint64_t MNd = 0x0010000000000000ull;
@@ -235,6 +309,7 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < NSP64; i++) chk_d2s(sp64[i], FPCR_FZ);
     for (int i = 0; i < 30000; i++) chk_d2s(rf64(), FPCR_FZ);
     for (int i = 0; i < 2000; i++) chk_d2s(rf64(), FPCR_FZ | FPCR_DN);
+    tiny_results();
     probe_no_slow();
     printf("%d checks, %d failures\n", total, fails);
     if (fails) { puts("FAIL: FPCR.FZ fast path"); return 1; }
