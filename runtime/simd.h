@@ -1,9 +1,11 @@
 // Portable C lowering of AArch64 FP / AdvSIMD / crypto / CRC32 (tools/simd_c.py emits calls with constant
 // fields; everything is always_inline so the size/lane/op switches fold at -O1).
 // Semantics follow the ARM pseudocode, not the host: NaN propagation (first signalling NaN quietened, then
-// first quiet NaN), FPCR.DN default NaN, FPCR.FZ flushing (inputs and pre-rounding-tiny results), FPCR.RMode
-// for arithmetic / conversions / FRINTX/I, saturating FP->int conversions, fused multiply-add, ARM estimate
-// tables. Not modelled: FPSR cumulative exception bits and QC, FPCR trap enables, FP16 arithmetic (ARMv8.2).
+// first quiet NaN), FPCR.DN default NaN, FPCR.FZ flushing (inputs and pre-rounding-tiny results; with
+// round-to-nearest that is done on the fast path, bit for bit like the slow path below), FPCR.RMode
+// for arithmetic / conversions / FRINTX/I (the slow path), saturating FP->int conversions, fused
+// multiply-add, ARM estimate tables. Not modelled: FPSR cumulative exception bits and QC, FPCR trap
+// enables, FP16 arithmetic (ARMv8.2).
 // FPCR.AHP is honoured by the half-precision conversions. Host assumptions: IEEE binary32/64, MXCSR (or the
 // host FPU) in round-to-nearest with denormals enabled; fma must be correctly rounded (build x86 with -mfma).
 #pragma once
@@ -298,10 +300,13 @@ SI float simd_d2s(Cpu *c, double x) {
         return fv_s((uint32_t)(u >> 63) << 31 | 0x7fc00000u | (uint32_t)((u >> 29) & 0x3fffff));
     }
     x = fv_d(u);
-    if (__builtin_expect(c->fpcr & FPCR_SLOW, 0)) {
+    if (__builtin_expect(c->fpcr & FPCR_RM, 0)) {
         if ((c->fpcr & FPCR_FZ) && __builtin_fabs(x) < 0x1p-126 && x != 0) return fv_s((uint32_t)(u >> 63) << 31);
         return simd_d2s_slow(c, x);
     }
+    // FZ in round-to-nearest: the exact result is x itself, so a magnitude below the smallest single
+    // normal (pre-rounding tiny included) flushes to signed zero without leaving the fast path.
+    if ((c->fpcr & FPCR_FZ) && x != 0 && __builtin_fabs(x) < 0x1p-126) return fv_s((uint32_t)(u >> 63) << 31);
     return (float)x;
 }
 // round to odd (FCVTXN)

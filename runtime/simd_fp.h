@@ -58,7 +58,8 @@ SN T FN(nan3)(Cpu *c, T a, T b, T d) {
 // floats is exact and the sum rounds once before the result rounds to float: the same bits in all but 2 of 80 million
 // random lanes, and always in FRECPS/FRSQRTS's Newton steps (2 - a*b and 3 - a*b with a*b near 1 need at most 50 bits,
 // so the double sum is exact), at 4.5 ns. SIMD_EXACT_FMA keeps the call (tests). Doubles keep it (few in the game), and
-// so does the slow path below (FPCR rounding modes, FZ: rare).
+// so do the slow path below (FPCR rounding modes) and the FZ fast path (FPCR.FZ with round-to-nearest must
+// stay bit-exact against the slow path, which the double rounding above is not, in rare lanes).
 #undef FFMA
 #if defined(__x86_64__) && !defined(__FMA__) && !defined(SIMD_EXACT_FMA) && NB == 32
 SI T FN(dfma)(T x, T y, T z) { return (T)((double)x * (double)y + (double)z); }
@@ -166,10 +167,29 @@ SN T FN(slow)(Cpu *c, int op, T a, T b, T d) {
     return r;
 }
 
+// FZ with round-to-nearest stays on the fast path, bit for bit like the slow path: flush the inputs
+// (addend included), compute with an exact FMA, flush a subnormal result to signed zero, and send only
+// a result equal to the smallest normal to the slow path (it may have rounded up from a pre-rounding
+// tiny value, which ARM flushes but x86 does not). An exact zero never takes that detour.
+SI T FN(fzop)(Cpu *c, int op, T a, T b, T d) {
+    a = FN(flush)(a), b = FN(flush)(b), d = FN(flush)(d);
+    T r = FCALC(op, a, b, d, K, __builtin_elementwise_fma);
+    if (__builtin_expect(FBAD(op, r), 0)) r = FN(fix)(c, op, a, b, d);
+    U ru = FN(fb)(r);
+    if ((ru & ~SGN) < MINN) return FN(fv)(ru & SGN);
+    if ((ru & ~SGN) == MINN) return FN(slow)(c, op, a, b, d);
+    return r;
+}
+
 // Scalar FP op (constant op folds the selection).
 SI T FN(op)(Cpu *c, int op, T a, T b, T d) {
-    if (__builtin_expect(c->fpcr & FPCR_SLOW, 0)) return FN(slow)(c, op, a, b, d);
-    if (FMINMAX(op)) return FN(minmax)(c, op, a, b);
+    uint64_t fpcr = c->fpcr;
+    if (__builtin_expect(fpcr & FPCR_RM, 0)) return FN(slow)(c, op, a, b, d); // only RMode needs the host round
+    if (FMINMAX(op)) {
+        if (__builtin_expect(fpcr & FPCR_FZ, 0)) a = FN(flush)(a), b = FN(flush)(b);
+        return FN(minmax)(c, op, a, b);
+    }
+    if (__builtin_expect(fpcr & FPCR_FZ, 0)) return FN(fzop)(c, op, a, b, d);
     T r = FCALC(op, a, b, d, K, FFMA);
     if (__builtin_expect(FBAD(op, r), 0)) r = FN(fix)(c, op, a, b, d);
     return r;
@@ -183,11 +203,24 @@ SN VT FN(vslow)(Cpu *c, int op, VT a, VT b, VT d) {
 
 SI VTU FN(vsel)(VTS m, VTU x, VTU y) { return (x & (VTU)m) | (y & ~(VTU)m); }
 
-// Vector FP op: native lanes, any NaN (or FPCR.FZ/RMode) reruns all lanes through the scalar path.
+SI VT FN(vfz)(Cpu *c, VT a) {
+    if (__builtin_expect(c->fpcr & FPCR_FZ, 0)) {
+        VTU u = (VTU)a, mag = u & ~((VTU){} + SGN);
+        VTS den = (mag != 0) & ((u & EXPM) == 0);
+        a = (VT)FN(vsel)(den, u & SGN, u);
+    }
+    return a;
+}
+
+// Vector FP op: native lanes; a NaN result (or RMode) reruns all lanes through the scalar path. With
+// FZ and round-to-nearest the lanes stay vectorial: flush inputs, exact FMA, flush subnormal results;
+// only a lane landing exactly on the smallest normal (possible pre-rounding tiny) reruns the vector.
 SI VT FN(vop)(Cpu *c, int op, VT a, VT b, VT d) {
-    if (__builtin_expect(c->fpcr & FPCR_SLOW, 0)) return FN(vslow)(c, op, a, b, d);
+    uint64_t fpcr = c->fpcr;
+    if (__builtin_expect(fpcr & FPCR_RM, 0)) return FN(vslow)(c, op, a, b, d);
     VT r;
     if (FMINMAX(op)) {
+        if (__builtin_expect(fpcr & FPCR_FZ, 0)) a = FN(vfz)(c, a), b = FN(vfz)(c, b);
         if (__builtin_expect(__builtin_reduce_or((a != a) | (b != b)) != 0, 0)) return FN(vslow)(c, op, a, b, d);
         VTU x = (VTU)a, y = (VTU)b;
         if (op == FOP_MAX || op == FOP_MAXNM)
@@ -196,18 +229,18 @@ SI VT FN(vop)(Cpu *c, int op, VT a, VT b, VT d) {
             r = (VT)FN(vsel)(a < b, x, FN(vsel)(a == b, x | y, y));
         return r;
     }
+    if (__builtin_expect(fpcr & FPCR_FZ, 0)) {
+        a = FN(vfz)(c, a), b = FN(vfz)(c, b), d = FN(vfz)(c, d);
+        r = FCALC(op, a, b, d, VK, __builtin_elementwise_fma);
+        if (__builtin_expect(__builtin_reduce_or(FBAD(op, r)) != 0, 0)) return FN(vslow)(c, op, a, b, d);
+        VTU ru = (VTU)r, mag = ru & ~((VTU){} + SGN);
+        if (__builtin_expect(__builtin_reduce_or(mag == ((VTU){} + MINN)) != 0, 0)) return FN(vslow)(c, op, a, b, d);
+        VTS den = (mag != 0) & (mag < ((VTU){} + MINN));
+        return (VT)FN(vsel)(den, ru & ((VTU){} + SGN), ru);
+    }
     r = FCALC(op, a, b, d, VK, FFMA);
     if (__builtin_expect(__builtin_reduce_or(FBAD(op, r)) != 0, 0)) return FN(vslow)(c, op, a, b, d);
     return r;
-}
-
-SI VT FN(vfz)(Cpu *c, VT a) {
-    if (__builtin_expect(c->fpcr & FPCR_FZ, 0)) {
-        VTU u = (VTU)a, mag = u & ~((VTU){} + SGN);
-        VTS den = (mag != 0) & ((u & EXPM) == 0);
-        a = (VT)FN(vsel)(den, u & SGN, u);
-    }
-    return a;
 }
 
 // ---- compares
