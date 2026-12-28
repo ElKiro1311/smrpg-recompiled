@@ -17,6 +17,7 @@
 #include "../../ui/menu.h"
 #include "../rqueue.h"
 #include "vk.h"
+#include "heap_choice.h"
 #include "record.h"
 #include "vk_fg.h"
 #include "vk_fsr.h"
@@ -90,17 +91,46 @@ static bool whole_import_fits(bool budget_ext, bool *probe) {
     return false;
 }
 
+#ifdef __linux__
+// Whether the guest heap is one block of driver memory (exec.c guest_heap_dmabuf): chosen here, once, from the physical
+// device (heap_choice.h says how), and followed by both files. can_chunk: lazy chunks would work here instead.
+static void heap_block_choose(bool can_chunk) {
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(g_vk.phys, &mp);
+    const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                       VK_MEMORY_PROPERTY_HOST_CACHED_BIT;  // (cached: the game's CPU work runs in it)
+    HeapMemType types[VK_MAX_MEMORY_TYPES];
+    for (uint32_t i = 0; i < mp.memoryTypeCount; i++) {
+        types[i].heap_size = mp.memoryHeaps[mp.memoryTypes[i].heapIndex].size;
+        types[i].cached = (mp.memoryTypes[i].propertyFlags & want) == want;
+    }
+    const char *placed = getenv("LARECOMP_VK_HEAP_PLACED");
+    HeapDmabufAsk ask = {
+        .env_dmabuf = getenv("LARECOMP_VK_HEAP_DMABUF"), .env_lazy = getenv("LARECOMP_VK_GMEM_LAZY"),
+        .no_gmem = getenv("LARECOMP_VK_NO_GMEM") != NULL, .radv = strstr(g_vk.props.deviceName, "RADV") != NULL,
+        .can_map = g_vk.dmabuf || (g_vk.map_placed && (!placed || atoi(placed))), .can_chunk = can_chunk};
+    HeapDmabufChoice c = heap_dmabuf_choose(types, mp.memoryTypeCount, HEAP_MAX, &ask);
+    g_vk.heap_block = c.block;
+    g_vk.heap_block_type = c.type;
+    LOG("[vk] heap as driver memory: %s (%s): system memory heap %llu MB, guest heap %llu MB + margin %llu MB = %llu MB\n",
+        c.block ? "on" : "off", c.why, (unsigned long long)(c.heap_size >> 20), (unsigned long long)(HEAP_MAX >> 20),
+        (unsigned long long)(HEAP_DMABUF_MARGIN >> 20), (unsigned long long)(c.need >> 20));
+}
+#endif
+
 // Whether the guest heap will be imported chunk by chunk (exec.c gmem_lazy): on a GPU whose storage buffers can't
 // span the heap (maxStorageBufferRange < HEAP_MAX: Intel, 1 GB); where the system memory heap or its budget can't hold
-// one import of the whole heap (whole_import_fits: 8 GB laptops, issue #205); and on RADV when the dma-buf heap
-// (exec.c guest_heap_dmabuf) has no cached host-visible memory type that holds it - the same test, which needs only
-// the physical device - or LARECOMP_VK_GMEM_LAZY=1 (=0: never; a GPU with a short range then gets windows of one
-// import, exec.c gmem_chunk_shift). Decided before the device exists because the lazy import needs buffer device
-// addresses, and on RADV enabling them puts every allocation on the driver's global BO list (amdgpu checks all of
-// them each submission): a device that imports the heap another way shouldn't pay for that.
+// one import of the whole heap (whole_import_fits: 8 GB laptops, issue #205); and on RADV without the driver's block
+// (heap_block_choose, above) - or LARECOMP_VK_GMEM_LAZY=1 (=0: never; a GPU with a short range then gets windows of one
+// import, exec.c gmem_chunk_shift). Never with the block: chunks over it would never be imported (every shader access a
+// miss, and the render thread remaking the chunk set each frame: 15 ms a frame on a ROG Ally). Decided before the device
+// exists because the lazy import needs buffer device addresses, and on RADV enabling them puts every allocation on the
+// driver's global BO list (amdgpu checks all of them each submission): a device that imports the heap another way
+// shouldn't pay for that.
 // *probe: one import is to be tried first (whole_import_fits), lazy chunks if it runs out of memory.
 static bool lazy_heap_predicted(bool budget_ext, bool *probe) {
     *probe = false;
+    if (g_vk.heap_block) return false;
     const char *e = getenv("LARECOMP_VK_GMEM_LAZY");
     if (e) return atoi(e) != 0;
     if (getenv("LARECOMP_VK_NO_GMEM")) return false;
@@ -112,24 +142,9 @@ static bool lazy_heap_predicted(bool budget_ext, bool *probe) {
     if (g_vk.props.vendorID == 0x1002 && g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
         return true;
 #endif
-#ifdef __linux__
-    // RADV with the dma-buf heap (exec.c guest_heap_dmabuf): no import at all, so whole_import_fits doesn't apply; any
-    // cached host-visible memory type will do, as there (a heap's reported size is only the driver's split: a ROG Ally
-    // has 3305 MB for 3328, and the allocation works). Lazy chunks over it would never be imported: every shader access
-    // a miss, and the render thread remaking the chunk set each frame (15 ms a frame on the Ally).
-    const char *d = getenv("LARECOMP_VK_HEAP_DMABUF");
-    bool radv = strstr(g_vk.props.deviceName, "RADV") != NULL;
-    if ((d ? atoi(d) != 0 : radv) && (g_vk.dmabuf || g_vk.map_placed)) {
-        VkPhysicalDeviceMemoryProperties mp;
-        vkGetPhysicalDeviceMemoryProperties(g_vk.phys, &mp);
-        const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-        for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
-            if ((mp.memoryTypes[i].propertyFlags & want) == want) return false;
-    }
-#endif
     if (!whole_import_fits(budget_ext, probe)) return true;
     if (!strstr(g_vk.props.deviceName, "RADV")) return false;
-    *probe = false;  // (RADV without the dma-buf heap: lazy chunks, no probe)
+    *probe = false;  // (RADV without the driver's block: lazy chunks, no probe)
     return true;
 }
 static atomic_bool ui_ready;
@@ -672,6 +687,12 @@ static void create_device(void) {
     }
 #endif
     bool probe;
+    g_vk.ssbo_chunks = have.features.fragmentStoresAndAtomics && have.features.vertexPipelineStoresAndAtomics &&
+                       have.features.robustBufferAccess;
+#ifdef __linux__
+    const char *cm = getenv("LARECOMP_VK_GMEM_CHUNK_MB");  // (=0: no chunks, exec.c gmem_chunk_decide)
+    heap_block_choose(g_vk.host_import && have12.bufferDeviceAddress && g_vk.ssbo_chunks && !(cm && !strtoull(cm, NULL, 10)));
+#endif
     g_vk.lazy_heap = lazy_heap_predicted(budget, &probe);
     g_vk.heap_probe = !g_vk.lazy_heap && probe && g_vk.host_import && have12.bufferDeviceAddress;
     g_vk.bda = (g_vk.lazy_heap || g_vk.heap_probe) && have12.bufferDeviceAddress;
@@ -744,7 +765,6 @@ static void create_device(void) {
     b->fragmentStoresAndAtomics = h->fragmentStoresAndAtomics;
     b->vertexPipelineStoresAndAtomics = h->vertexPipelineStoresAndAtomics;
     b->robustBufferAccess = h->robustBufferAccess;  // guest shaders index cbufs freely: keep OOB reads harmless
-    g_vk.ssbo_chunks = h->fragmentStoresAndAtomics && h->vertexPipelineStoresAndAtomics && h->robustBufferAccess;
     b->shaderClipDistance = h->shaderClipDistance;
     {   // (SMRPG) Lossless Scaling frame generation (vk_lsfg.c) runs on this device: its shaders (from DXBC, through
         // DXVK's translator) need this, the way the lsfg-vk layer adds it to games; if the GPU has it (nothing changes

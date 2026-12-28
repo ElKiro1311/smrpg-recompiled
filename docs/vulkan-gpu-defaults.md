@@ -17,7 +17,7 @@ Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x8086 Intel, 0x1002 AM
 | Split pass barriers | Mali | PanVK | | `LARECOMP_VK_SPLIT_BARRIER` |
 | Branch stacks as variables instead of arrays | Intel | | #462 | `LARECOMP_VK_STACK_ARRAYS=1` gives arrays |
 | Placeholder colour attachment for depth-only passes | Intel | UHD 630 on Windows (a driver crash without it, #8, #46) | | `LARECOMP_VK_PLACEHOLDER_COLOR` |
-| Guest heap as driver memory | RADV, PanVK | PanVK (Mali-G610), RADV | #564, #483 | `LARECOMP_VK_HEAP_DMABUF` |
+| Guest heap as driver memory; with a smaller system memory heap, lazy chunks instead | RADV, with a cached system memory heap of 5376 MB or more | The block: PanVK (Mali-G610), RADV. The 5376 MB limit: not tested on Linux (one player ran chunks on an RX 550 with both switches set, #37) | #564, #483, #37 | `LARECOMP_VK_HEAP_DMABUF`, `LARECOMP_VK_GMEM_LAZY` |
 | Upload ring in system memory (not the BAR window) | NVIDIA | RTX 4060 Laptop, 566.07 (18-40 FPS to 60 outside Mushroom Castle) | | `LARECOMP_VK_RING_SYSMEM` |
 | NVIDIA Streamline: the instance, device, surface and swapchain through its proxies; DLSS, DLSS Frame Generation and Reflex (`vk_sl.cpp`) | NVIDIA, with its signed DLLs next to the executable (not in the public releases: NVIDIA's licenses) | RTX 4060 Laptop, with a build that had the DLLs: DLSS, DLSS Frame Generation (on screen, no trail) and Reflex | | `LARECOMP_SL=0` turns it off |
 | Extended dynamic state enabled as a feature (the states are core already): RADV in Mesa 26.3.0-26.3.1 crashes in the first draw without it (Mesa issue 16948) | every driver with `VK_EXT_extended_dynamic_state` | RADV, Mesa 26.3.1 (ROG Ally, Bazzite) | #7 | `LARECOMP_VK_EDS` |

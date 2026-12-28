@@ -4746,7 +4746,8 @@ static bool gmem_import(uint64_t size) {
 // itself, through its own DRM file as for any vkMapMemory. Else the memory is exported as a dma-buf and that is
 // mmapped there - which some systems refuse (issue #92: RX 6800 XT, Mesa 25.0.7, "Permission denied"), and then
 // the whole heap was a userptr import again.
-// Default on for RADV; LARECOMP_VK_HEAP_DMABUF=0 off, =1 on any Linux driver with dma-buf export or placed maps.
+// Default on for RADV where the system memory heap holds it and a margin (heap_choice.h; else lazy chunks);
+// LARECOMP_VK_HEAP_DMABUF=0 off, =1 on any Linux driver with dma-buf export or placed maps.
 // LARECOMP_VK_HEAP_PLACED=0: the dma-buf mapping even where placed maps exist (tests).
 #ifdef __linux__
 static bool gmem_dmabuf;  // the heap is the driver's memory mapped at HEAP_BASE
@@ -4798,37 +4799,11 @@ static void heap_unmap_placed(void) {
 }
 
 static bool guest_heap_dmabuf(void) {
-    if (gmem_buf || !g_vk.dev || !(g_vk.dmabuf || g_vk.map_placed) || getenv("LARECOMP_VK_NO_GMEM")) return false;
-    const char *e = getenv("LARECOMP_VK_HEAP_DMABUF");
-    if (e ? !atoi(e) : !strstr(g_vk.props.deviceName, "RADV")) return false;
+    // Whether, and in which memory type: chosen once at device creation and logged there (device.c heap_block_choose).
+    // A refused allocation or mapping below falls back as before.
+    if (gmem_buf || !g_vk.dev || !g_vk.heap_block) return false;
     const uint64_t size = HEAP_MAX;
-    VkPhysicalDeviceMemoryProperties mp;
-    vkGetPhysicalDeviceMemoryProperties(g_vk.phys, &mp);
-    const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
-                                       VK_MEMORY_PROPERTY_HOST_CACHED_BIT;  // (cached: the game's CPU work runs in it)
-    int type = -1, largest_type = -1;
-    uint64_t largest = 0;  // (the largest heap with a cached host-visible type, for the log when none is big enough)
-    for (uint32_t i = 0; i < mp.memoryTypeCount && type < 0; i++) {
-        if ((mp.memoryTypes[i].propertyFlags & want) != want) continue;
-        uint64_t hs = mp.memoryHeaps[mp.memoryTypes[i].heapIndex].size;
-        if (hs >= size) type = (int)i;
-        else if (hs > largest) largest = hs, largest_type = (int)i;
-    }
-    // A heap's size is how the driver splits what the kernel lets the GPU map (RADV on an APU: part of GTT is reported
-    // as device-local), not a limit of one allocation: the largest cached heap is tried anyway (a ROG Ally: 3305 MB for
-    // 3328; a Steam Deck: 3072), and a refused allocation falls back below as before.
-    if (type < 0 && largest_type >= 0) {
-        LOG("[vk] heap as driver memory: the cached system memory heap (%llu MB) is smaller than the guest heap (%llu MB); "
-            "trying it anyway\n", (unsigned long long)(largest >> 20), (unsigned long long)(size >> 20));
-        type = largest_type;
-    }
-    if (type < 0) {
-        if (largest)  // (Steam Deck: a 3072 MB system heap)
-            LOG("[vk] heap as driver memory: the driver's cached system memory heap (%llu MB) is smaller than the guest heap "
-                "(%llu MB)\n", (unsigned long long)(largest >> 20), (unsigned long long)(size >> 20));
-        else LOG("[vk] heap as driver memory: no cached host-visible memory type\n");
-        return false;
-    }
+    const int type = g_vk.heap_block_type;
     VkExternalMemoryBufferCreateInfo eb = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
                                            .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &eb, .size = size,
@@ -4995,10 +4970,11 @@ static VkDescriptorBufferInfo gmem_info(void) {
 //   LARECOMP_VK_GMEM_LAZY=0), windows of the one imported heap, one binding each;
 // - lazy import (gmem_lazy): on Linux/AMD the import is a userptr buffer and amdgpu checks every page of such a buffer
 //   again on each submission - 3.2 GB of heap, ~45 ms of driver time a frame (issues #40, #51). The dma-buf heap
-//   (guest_heap_dmabuf) avoids that, but needs a cached host-visible memory type that can hold HEAP_MAX, and APUs
-//   have none (Steam Deck: a 3072 MB system heap; Ryzen 3200G: 3172 MB, so the 3220 MB import is also over its GTT
-//   budget: issues #40, #92). The GPU itself reads only a little of the heap in place: 73 MB over a four-area tour
-//   (vertex and index data 67 MB, storage buffers 9 MB), 15-28 MB a frame, scattered over the whole 3.25 GB (measured
+//   (guest_heap_dmabuf) avoids that, but needs a system memory heap that holds it and the upload ring (heap_choice.h),
+//   which many machines don't have (Steam Deck: 3072 MB; Ryzen 3200G: 3172 MB, so the 3220 MB import is also over its
+//   GTT budget: issues #40, #92; an RX 550 with 8 GB of RAM: 3901 MB, issue #37). The GPU itself reads only a little of
+//   the heap in place: 73 MB over a four-area tour (vertex and index data 67 MB, storage buffers 9 MB), 15-28 MB a
+//   frame, scattered over the whole 3.25 GB (measured
 //   on the Metal backend, which binds the same ranges). So each 16 MB chunk is imported on its own when a draw or
 //   dispatch first binds a range in it (23 chunks, 368 MB, over that tour), and only the imported chunks exist for the
 //   driver to check: a fraction of the pages, under the GTT budget, and still the game's own memory (nothing to copy
