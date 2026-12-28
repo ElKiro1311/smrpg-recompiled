@@ -11,6 +11,29 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.71.3-beta (2026-12-28) - Linux with AMD graphics: a change meant to stop the close with "Not enough memory for command
+submission", and the confirm button after a text box that the game closes by itself (issues #37 and #28)
+  1. Issue #37, Linux with AMD graphics: the game closed with "radv/amdgpu: Not enough memory for command submission".
+     It asked for the game's 3.25 GB of memory as one block of the system memory the graphics card can use, and on many
+     machines that block plus what is sent to the card while playing does not fit there. Now, with RADV (Mesa's AMD
+     driver) and less than 5376 MB of that memory (Steam Deck, ROG Ally, many integrated AMD graphics, graphics cards in
+     PCs with little RAM), that memory is no longer asked for as one block: it is handed to the graphics card in pieces,
+     as the game uses them. With 5376 MB or more, the block is used as before.
+     - This is meant to stop that close. We have not tried it on Linux. A player who turned the pieces on by hand in
+       0.71.2-beta, on a 4 GB RX 550, played about 46 minutes without a close (with the block it closed after about 27
+       seconds).
+     - It may change the frame rate on machines that ran fine before (a Steam Deck or a ROG Ally, for example): not
+       measured. LARECOMP_VK_HEAP_DMABUF=1 brings back the single block. Please tell us in issue #37 how it goes.
+     - lasrecomp.log says which one is used, why and with what sizes: "[vk] heap as driver memory: on" (one block) or
+       "off". If you added launch options to get around this close, you can remove them. If the game then closes again
+       and the log says "on", put them back and tell us in issue #37.
+  2. Issue #28, "Confirm in the game's menus" on "As on the controller": a text box that the game closes without a press
+     (the matching minigame does that) still counted as waiting for one, so the bottom and right buttons stayed swapped
+     until the next text box. Now it stops counting once it is hidden. Not seen in the game itself; covered by
+     tools/test_menu_confirm.sh (8138 checks, 0 failed).
+  3. Only the program changes; the game code doesn't: updating from 0.71.2-beta builds nothing again, on Windows or
+     Linux.
+
 0.71.2-beta (2026-12-27) - Clearer graphics error messages, confirm button for text boxes and shared cloud saves
 with Android (issues #28 and #37; smrpg-recompiled-android #3)
   1. Windows, graphics card without Vulkan 1.3 (RecompLauncher report with a Radeon R9 290X): before, Windows closed
