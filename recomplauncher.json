@@ -16,7 +16,7 @@
   "prepare": {
     "program": ["game/smrpg-recomp.exe", "SMRPG-Recomp-Linux-x64.AppImage"],
     "args": ["--prepare", "--game={input:game}"],
-    "label": "Copying your game and building its code on this PC (10-15 minutes, once per version)",
+    "label": "Copying your game and building its code on this PC (15 minutes or more, once per version)",
     "done": ["{install}/game/extracted/exefs/main", "{install}/game/extracted/lasgame.dll"],
     "keeps_copy": true
   },
