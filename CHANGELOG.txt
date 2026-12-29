@@ -11,6 +11,23 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.71.5-beta (2026-12-29) - Linux setup compiles the game much faster and says which step it is on (issue #39)
+  1. Issue #39, Linux: preparing the game from scratch is faster now. The game code is compiled with no debug
+     information (nothing in the port uses it: the function names in a crash come from the game's own table), the
+     files with the biggest functions go first, with only a few of those in flight at once, and the number of
+     compilers follows the free memory as well as the processors. On our server, with a container imitating a
+     16-thread device with 10 GB of RAM and no swap, a full build from scratch went from about 57 to about 41
+     minutes, and the game library from about 1.4 GB to 315 MB. That server is not a real handheld (another
+     processor, no swap, shared with other services), so don't expect those minutes on yours: what counts is the
+     difference. Not tried on a real handheld either.
+  2. While it prepares the game, the setup now says which step it is on ("Compiling N of M files...", then
+     "Linking...") and writes those steps to lasrecomp.log, also with RecompLauncher (--prepare: the log lines go
+     to the file and the "progress ..." lines it reads on stdout are unchanged). Covered by
+     tools/test_gamebuild_resume.py; the new text has not been seen in a real window.
+  3. Only the setup changes; the game code doesn't: updating from 0.71.4-beta builds nothing again, on Windows or
+     Linux. Whoever already prepared the game keeps the big library from 0.71.4-beta until the game code is built
+     again for another reason; the small one comes with that next build.
+
 0.71.4-beta (2026-12-28) - Moleville at 20-25 FPS: a change that takes the game's floating-point math off a very slow
 path; updating builds the game's code again (issue #38)
   1. Issue #38, Moleville at 20-25 FPS: the game asks the processor to treat the tiniest numbers as zero
