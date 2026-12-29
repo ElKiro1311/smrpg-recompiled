@@ -5,14 +5,20 @@
 
 #include <dirent.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #ifndef _WIN32
 #include <signal.h>
+#else
+#include <windows.h>  // (GlobalMemoryStatusEx: the free memory in gamebuild_context)
 #endif
+
+#include "mem_info.h"
 
 #include "gamelib.h"
 #include "paths.h"
@@ -68,6 +74,13 @@ static void end_all(void) {
     redact_logs();
 }
 
+#if defined(__GNUC__) && !defined(__cplusplus)
+#define GB_PRINTF(a, b) __attribute__((format(printf, a, b)))
+#else
+#define GB_PRINTF(a, b)
+#endif
+static void gb_log(const char *fmt, ...) GB_PRINTF(1, 2);  // (defined with gamebuild_context, below)
+
 static PlatProc spawn_proc(char **argv, const char *log, bool generator) {
     pthread_mutex_lock(&g_plock);
     PlatProc p = 0;
@@ -80,8 +93,8 @@ static PlatProc spawn_proc(char **argv, const char *log, bool generator) {
             static bool told;
             if (p && !told) {
                 told = true;
-                if (!error) LOG("[gamebuild] generator started with Control Flow Guard off\n");
-                else LOG("[gamebuild] generator started normally: Control Flow Guard could not be turned off for it (error %lu)\n", error);
+                if (!error) gb_log("generator started with Control Flow Guard off");
+                else gb_log("generator started normally: Control Flow Guard could not be turned off for it (error %lu)", error);
             }
         } else
 #endif
@@ -115,6 +128,49 @@ static void stop(PlatProc p) {  // ends one that is still running, then forgotte
 }
 
 static void sleep_ms(int ms) { plat_sleep_until_ns(plat_now_ns() + (uint64_t)ms * 1000000ull); }
+
+// ------------------------------------------------------------------ the [gamebuild] log lines
+// Every [gamebuild] line carries when it was written, how many compilers run at once and the memory free right
+// now, so that a player's log alone says how long each part took and whether the machine ran out of memory
+// (issue #39: a log whose first line alone had the time). run_build sets g_jobs; 0 = not known (before it).
+static int g_jobs;
+
+// "<when>, <jobs> jobs, <free> available" (jobs left out when unknown): MemAvailable on Linux, what Windows says
+// is available; "free memory unknown" where neither tells it (macOS)
+void gamebuild_context(char *out, size_t n, int jobs) {
+    char when[32] = "";
+    time_t t = time(NULL);
+    struct tm tmv = {0};
+#ifdef _WIN32
+    localtime_s(&tmv, &t);
+#else
+    localtime_r(&t, &tmv);
+#endif
+    strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &tmv);
+    long long free_mb = -1;
+#ifdef _WIN32
+    MEMORYSTATUSEX m = {sizeof m};
+    if (GlobalMemoryStatusEx(&m)) free_mb = (long long)(m.ullAvailPhys >> 20);
+#else
+    int64_t v = mem_info_value("/proc/meminfo", "MemAvailable");
+    if (v >= 0) free_mb = (long long)(v >> 20);
+#endif
+    char avail[48];
+    if (free_mb >= 0) snprintf(avail, sizeof avail, "%lld MB available", free_mb);
+    else snprintf(avail, sizeof avail, "free memory unknown");
+    if (jobs > 0) snprintf(out, n, "%s, %d jobs, %s", when, jobs, avail);
+    else snprintf(out, n, "%s, %s", when, avail);
+}
+
+static void gb_log(const char *fmt, ...) {
+    char body[4096], ctx[128];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(body, sizeof body, fmt, ap);
+    va_end(ap);
+    gamebuild_context(ctx, sizeof ctx, g_jobs);
+    LOG("[gamebuild] %s: %s\n", ctx, body);
+}
 
 // ------------------------------------------------------------------ argument lists
 typedef struct { char **v; int n, cap; } Args;
@@ -296,7 +352,7 @@ static void helper_failed(const char *what, int r, const char *log, char *why, s
     if (!last[0]) {
         snprintf(how, sizeof how, "exit status %d", r);
     }
-    LOG("[gamebuild] %s failed: %s%s%s\n", what, how, how[0] && last[0] ? ": " : "", last);
+    gb_log("%s failed: %s%s%s", what, how, how[0] && last[0] ? ": " : "", last);
 }
 
 bool gamebuild_killed(void) { return g_killed; }
@@ -453,9 +509,24 @@ int gamebuild_jobs(int threads, long long ram_bytes, long long avail_bytes) {
     return jobs;
 }
 
+// "Compiling <done> of <total> files...": a rotating set of buffers, because one progress consumer (the start
+// screen's, runtime/ui/launcher.mm) tells steps apart by pointer, as it could with string literals: the same
+// counts hand back the same buffer, new counts another one
+static char g_step_bufs[4][64];
+static int g_step_cur, g_step_done = -1, g_step_total = -1;
+static const char *compiling_step(int done, int total) {
+    if (done != g_step_done || total != g_step_total) {
+        g_step_done = done, g_step_total = total;
+        g_step_cur = (g_step_cur + 1) & 3;
+        snprintf(g_step_bufs[g_step_cur], sizeof g_step_bufs[g_step_cur], "Compiling %d of %d files...", done, total);
+    }
+    return g_step_bufs[g_step_cur];
+}
+
 // ------------------------------------------------------------------ the build
 static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, size_t why_size) {
     uint64_t t0 = plat_now_ns();
+    g_jobs = o->jobs;
     static bool registered;
     if (!registered) registered = true, atexit(end_all);
     g_killed = false, g_cfg_stopped = false;
@@ -524,8 +595,8 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
         setenv("ZIG_LOCAL_CACHE_DIR", zc, 1);
 #endif
     }
-    LOG("[gamebuild] generator %s%s%s, compiler %s%s, %d jobs\n", t.gen, t.gen_script[0] ? " " : "", t.gen_script,
-        t.cc, t.zig ? " cc" : "", o->jobs);
+    gb_log("generator %s%s%s, compiler %s%s, %d jobs", t.gen, t.gen_script[0] ? " " : "", t.gen_script,
+           t.cc, t.zig ? " cc" : "", o->jobs);
 
     // 0. (SMRPG) game_overrides.c with this copy's addresses (gen.py --write-overrides: the same text for 1.0.0), compiled
     // in its place. Every time, also when the generated code is reused: it changes without the generator
@@ -555,11 +626,11 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
             } else {
                 snprintf(why, why_size, "the game code couldn't be prepared");
                 if (p) helper_failed("game_overrides", r, olog, why, why_size);
-                else LOG("[gamebuild] game_overrides failed: the generator didn't start\n");
+                else gb_log("game_overrides failed: the generator didn't start");
                 build_cache_failed(cache);
             }
             build_cache_close(cache);
-            LOG("[gamebuild] %s in %.0fs\n", cancelled ? "cancelled" : "failed", (double)(plat_now_ns() - t0) / 1e9);
+            gb_log("%s in %.0fs", cancelled ? "cancelled" : "failed", (double)(plat_now_ns() - t0) / 1e9);
             return false;
         }
     }
@@ -575,7 +646,7 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
         snprintf(g->out, sizeof g->out, "%s" SEP "%s", work, g->name);
         if (build_cache_generation(cache, g->name, &g->files)) {
             g->exit = 0;
-            LOG("[gamebuild] reused generated %s: %d chunks\n", g->name, g->files);
+            gb_log("reused generated %s: %d chunks", g->name, g->files);
             continue;
         }
         char nso[1100];
@@ -712,7 +783,14 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
         double secs = (double)(plat_now_ns() - t0) / 1e9;
         if (gen_frac == 0) f = 0.05 * (secs / (secs + 20));  // (the generator's first pass: no count yet)
         if (f > shown) shown = f;
-        if (o->progress) o->progress(shown, gen_frac < 1 && !gens_done ? "Reading the game code..." : resuming ? "Resuming compilation..." : "Recompiling...");
+        if (o->progress) {
+            // (issue #39) the step says how many files are done of how many (the bar alone sat at 95% for an hour
+            // on the last big ones); while the generator still writes, that total is the files queued so far
+            const char *step = gen_frac < 1 && !gens_done && units.n <= 2 ? "Reading the game code..."
+                             : units.n > 0 ? compiling_step(reused + compiled, units.n)
+                             : resuming ? "Resuming compilation..." : "Recompiling...";
+            o->progress(shown, step);
+        }
         sleep_ms(50);
     }
     for (int k = 0; k < nrun; k++) stop(run[k].p);  // (a failure: the rest is of no use - the failure shows at once)
@@ -720,8 +798,10 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
         if (gens[i].p && gens[i].exit < 0) stop(gens[i].p);
 
     // 2. link
+    double link_secs = -1;  // (its time, for the [gamebuild] lines; -1: the link never ran)
     if (ok) {
-        if (o->progress) o->progress(shown > 0.95 ? shown : 0.95, "Finishing...");
+        if (o->progress) o->progress(shown > 0.95 ? shown : 0.95, "Linking...");
+        uint64_t link_t0 = plat_now_ns();
         char rsp[1100], log[1100];
         snprintf(rsp, sizeof rsp, "%s" SEP "link.rsp", work);
         snprintf(log, sizeof log, "%s" SEP "link.log", work);
@@ -791,12 +871,13 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
             if (o->cancelled && o->cancelled()) { stop(p); r = 130; break; }
             sleep_ms(50);
         }
+        link_secs = (double)(plat_now_ns() - link_t0) / 1e9;
         if (r == 130) {
-            LOG("[gamebuild] linking cancelled\n");
+            gb_log("linking cancelled");
             snprintf(why, why_size, "Compilation cancelled. Completed files are kept for Resume.");
             ok = false;
         } else if (!p) {
-            LOG("[gamebuild] linking failed: the linker didn't start\n");
+            gb_log("linking failed: the linker didn't start");
             snprintf(why, why_size, "the game code didn't link");
             ok = false;
         } else if (r != 0) {
@@ -812,9 +893,10 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
     free(units.waiting);
     free(units.biggest);
     build_cache_close(cache);
-    LOG("[gamebuild] reused %d objects, compiled %d objects\n", reused, compiled);
-    LOG("[gamebuild] %s in %.0fs\n", ok ? "done" : cancelled ? "cancelled" : "failed", (double)(plat_now_ns() - t0) / 1e9);
-    if (ok && o->progress) o->progress(1, "Finishing...");
+    gb_log("reused %d objects, compiled %d objects", reused, compiled);
+    if (link_secs >= 0) gb_log("%s in %.0fs (link %.1fs)", ok ? "done" : cancelled ? "cancelled" : "failed", (double)(plat_now_ns() - t0) / 1e9, link_secs);
+    else gb_log("%s in %.0fs (link not run)", ok ? "done" : cancelled ? "cancelled" : "failed", (double)(plat_now_ns() - t0) / 1e9);
+    if (ok && o->progress) o->progress(1, "Linking...");
     return ok;
 }
 

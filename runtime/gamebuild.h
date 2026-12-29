@@ -33,6 +33,10 @@ bool gamebuild_killed(void);
 bool gamebuild_cfg_stopped(void);
 // The generator and the compiler are there (shipped builds; a source checkout with tools/venv and clang).
 bool gamebuild_available(void);
+// The context every [gamebuild] log line carries: "<when>, <jobs> jobs, <free> available" (jobs (given) and the
+// free memory left out when unknown). For the [gamebuild] lines written outside gamebuild.c (runtime/main.c,
+// runtime/build_cache.cpp).
+void gamebuild_context(char *out, size_t n, int jobs);
 
 #ifdef __cplusplus
 }

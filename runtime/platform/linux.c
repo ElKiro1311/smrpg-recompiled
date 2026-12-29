@@ -317,7 +317,7 @@ static void log_to_file_without_terminal(void) {
     for (char *c = dir + 1; *c; c++)
         if (*c == '/') { *c = 0; mkdir(dir, 0755); *c = '/'; }
     mkdir(dir, 0755);
-    session_log_open(dir, g_log_path, sizeof g_log_path);
+    session_log_open(dir, g_log_path, sizeof g_log_path, true);
 }
 
 #if defined(__x86_64__)

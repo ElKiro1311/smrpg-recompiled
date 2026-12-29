@@ -251,7 +251,8 @@ static int build_game_cli(const char *game_dir) {
     int cores = SDL_GetNumLogicalCPUCores(), ram_gb = SDL_GetSystemRAM() / 1024;
     int jobs = cores < ram_gb - 2 ? cores : ram_gb - 2 > 1 ? ram_gb - 2 : 1;
     if (getenv("LARECOMP_BUILD_JOBS") && atoi(getenv("LARECOMP_BUILD_JOBS")) > 0) jobs = atoi(getenv("LARECOMP_BUILD_JOBS"));
-    LOG("[gamebuild] from the installer: %s, %d compilers at a time\n", game_dir, jobs);
+    { char ctx[128]; gamebuild_context(ctx, sizeof ctx, jobs);  // (every [gamebuild] line: when, how many compilers, free memory)
+      LOG("[gamebuild] %s: from the installer: %s, %d compilers at a time\n", ctx, game_dir, jobs); }
     GameBuildOpts o = {build_cli_progress, jobs, NULL};
     char why[256] = "";
     if (!gamebuild_run(game_dir, &o, why, sizeof why)) {
@@ -327,7 +328,8 @@ static void apply_diagnostics_file(void) {
 
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++)
-        if (!strcmp(argv[i], "--prepare")) {  // (SMRPG: RecompLauncher's setup step, before anything of the game)
+        if (!strcmp(argv[i], "--prepare")) {  // (SMRPG: RecompLauncher's setup step, before anything of the game;
+            // prepare_posix opens lasrecomp.log for stderr itself, leaving stdout to the launcher)
 #ifdef _WIN32
             return plat_prepare();
 #else

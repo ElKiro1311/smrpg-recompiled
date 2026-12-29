@@ -7,6 +7,7 @@ No game assets or downloaded toolchains are needed (CC/CXX default to clang/clan
 import ctypes as ct
 import hashlib
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -91,7 +92,7 @@ with tempfile.TemporaryDirectory() as temporary:
         subprocess.run(cc+[str(stub),'-shared','-Wl,--out-implib,'+str(resources/'build/smrpg-recomp.dll.a'),
                            '-o',str(tmp/'stub.dll')],check=True)
     objects=[]
-    for source in ('runtime/gamebuild.c','runtime/log_redact.c'):
+    for source in ('runtime/gamebuild.c','runtime/log_redact.c','runtime/mem_info.c'):  # (mem_info.c: gamebuild_context's free memory)
         obj=tmp/(Path(source).stem+'.o'); objects.append(str(obj))
         subprocess.run(cc+['-std=gnu11','-fPIC','-Iruntime','-DGAMELIB_ID="cache-fixture"',
                            '-DGAMELIB_CFLAGS="-O0 -fPIC"','-DGAMELIB_SHARED="-shared"',
@@ -143,8 +144,9 @@ with tempfile.TemporaryDirectory() as temporary:
             if os.name=='nt': subprocess.run(['taskkill','/PID',str(p.pid),'/T','/F'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             else: os.killpg(p.pid,signal.SIGKILL)
         p.wait()
+    progress_log=[]
     @PROGRESS
-    def progress(fraction,step): pass
+    def progress(fraction,step): progress_log.append((fraction,step.decode()))
     cancel_enabled=True
     work=game/'.gamebuild'
     @CANCEL
@@ -158,7 +160,7 @@ with tempfile.TemporaryDirectory() as temporary:
     library.gamebuild_run.restype=ct.c_bool
     why=ct.create_string_buffer(1024)
     def run():
-        launched.clear();why.value=b''
+        launched.clear();progress_log.clear();why.value=b''
         return library.gamebuild_run(str(game).encode(),ct.byref(options),why,len(why))
     def compiles(): return [a for a in launched if '-c' in a]
     def generators(): return [a for a in launched if a[0]==str(generator) and '--write-overrides' not in a]
@@ -198,6 +200,12 @@ with tempfile.TemporaryDirectory() as temporary:
         saved=len(list(work.glob('*.receipt'))); assert 0<saved<10
         cancel_enabled=False
         assert run(),why.value
+        # The progress says which step it is on (issue #39): how many files compiled of how many, and linking at the end
+        steps=[s for _,s in progress_log]
+        counts=[m for s in steps if (m:=re.fullmatch(r'Compiling (\d+) of (\d+) files\.\.\.',s))]
+        assert counts,steps
+        assert all(int(m.group(1))<=int(m.group(2)) for m in counts) and int(counts[-1].group(2))==10,steps  # entry+overrides+3+1+3+1
+        assert 'Linking...' in steps,steps
         assert not generators() and len(compiles())==11-saved
         assert not (work/'main').exists() and not (work/'sdk').exists() and not (work/'in-progress').exists()
         output=next(p for p in game.glob('lasgame.*') if p.suffix!='.id')

@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "../log_redact.h"
+#include "../paths.h"  // (rt_data_root_early, for plat_log_to_file_keep_stdout below)
 
 #define SESSION_LOG_BACKUPS 5
 
@@ -74,8 +75,9 @@ static void session_log_prune(const char *dir) {
     free(logs);
 }
 
-// stdout / stderr -> <dir>/lasrecomp.log (path_out: its path, emptied on failure).
-static void session_log_open(const char *dir, char *path_out, size_t n) {
+// stderr -> <dir>/lasrecomp.log (and stdout too, unless stdout_too is false: --prepare's progress lines on
+// stdout are what RecompLauncher reads, so they stay). path_out: its path, emptied on failure.
+static void session_log_open(const char *dir, char *path_out, size_t n, bool stdout_too) {
     snprintf(path_out, n, "%s/lasrecomp.log", dir);
     bool append = getenv("LASRECOMP_LOG_APPEND") != NULL;
     if (!append) {
@@ -85,7 +87,7 @@ static void session_log_open(const char *dir, char *path_out, size_t n) {
     }
     if (!freopen(path_out, "a", stderr)) { path_out[0] = 0; return; }
     setvbuf(stderr, NULL, _IONBF, 0);
-    dup2(STDERR_FILENO, STDOUT_FILENO);
+    if (stdout_too) dup2(STDERR_FILENO, STDOUT_FILENO);
     setenv("LASRECOMP_LOG_APPEND", "1", 1);
     // (a first line: an empty log then means writing failed - e.g. a full disk - not another start; its pid names
     // the backup later)
@@ -121,4 +123,21 @@ static void raise_open_file_limit(void) {
     if (rl.rlim_max != RLIM_INFINITY) snprintf(hard, sizeof hard, "%llu", (unsigned long long)rl.rlim_max);
     rt_logf("[fd] open-file limit %llu (was %llu, hard limit %s)\n", (unsigned long long)rl.rlim_cur,
             (unsigned long long)before, hard);
+}
+
+// --prepare's log (runtime/prepare_posix.c, called from main() before plat_init): stderr -> lasrecomp.log in the
+// data folder, as in a normal launch, but stdout is left alone (RecompLauncher reads its progress lines there).
+// From a terminal (stderr is one) or in dev mode nothing is redirected, as in plat_init. Not static: its caller
+// is in another file (this header is included once per build, by linux.c or macos.c).
+static char g_prepare_log_path[1024];
+void plat_log_to_file_keep_stdout(void) {
+    rt_redact_init();  // (before the first line, as in plat_init)
+    if (isatty(STDERR_FILENO)) return;
+    char dir[900];
+    if (!rt_data_root_early(dir, sizeof dir)) return;  // dev mode: wherever stderr goes already
+    for (char *c = dir + 1; *c; c++)
+        if (*c == '/') { *c = 0; mkdir(dir, 0755); *c = '/'; }
+    mkdir(dir, 0755);
+    session_log_open(dir, g_prepare_log_path, sizeof g_prepare_log_path, false);
+    raise_open_file_limit();
 }

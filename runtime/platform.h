@@ -84,6 +84,11 @@ static inline void plat_thread_perf_core(int role) { (void)role; }
 
 // ---- process
 void plat_init(void);                                // first thing in main()
+#ifndef _WIN32
+// (SMRPG) --prepare's log (runtime/prepare_posix.c): stderr -> lasrecomp.log in the data folder, as plat_init,
+// but stdout stays where it was: RecompLauncher reads its progress lines from there (runtime/platform/posix_log.h)
+void plat_log_to_file_keep_stdout(void);
+#endif
 #ifdef _WIN32
 // (SMRPG) "smrpg-recomp.exe --prepare [--game=<copy>]", RecompLauncher's setup step: runs builder\prepare.exe on this
 // program's folder and returns its exit code (runtime/platform/windows.c). main() calls it before plat_init.

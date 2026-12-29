@@ -39,6 +39,7 @@
 #include "gamelib.h"
 #include "mem_info.h"
 #include "paths.h"
+#include "platform.h"  // (plat_log_to_file_keep_stdout)
 #include "prepare.h"
 #include "ui/tr.h"
 
@@ -583,6 +584,13 @@ static const char *build_step(const char *s) {
     if (!strcmp(s, "Resuming compilation...")) return tr("Resuming compilation...");
     if (!strcmp(s, "Recompiling...")) return tr("Recompiling...");
     if (!strcmp(s, "Finishing...")) return tr("Finishing...");
+    if (!strcmp(s, "Linking...")) return tr("Linking...");
+    int done, total;  // ("Compiling <done> of <total> files...": translated with its numbers, issue #39)
+    if (sscanf(s, "Compiling %d of %d files...", &done, &total) == 2) {
+        static char buf[128];
+        snprintf(buf, sizeof buf, tr("Compiling %d of %d files..."), done, total);
+        return buf;
+    }
     return s;
 }
 
@@ -748,7 +756,10 @@ int prepare_posix(int argc, char **argv) {
         else if (!strcmp(argv[i], "--game") && i + 1 < argc) game = argv[++i];
         else if (!strncmp(argv[i], "--check-game=", 13)) check = argv[i] + 13;
     }
-    if (check) return check_game_cli(check);
+    if (check) return check_game_cli(check);  // (a question: no log file, its output stays where it was)
+    // (main() leaves before plat_init for --prepare, so the log was never opened: open it here, stderr only --
+    // stdout carries the progress lines RecompLauncher reads, unchanged; from a terminal nothing changes)
+    plat_log_to_file_keep_stdout();
     if (game && !*game) game = NULL;
     PrepareCb cb = {cli_progress};
     char why[1024] = "";

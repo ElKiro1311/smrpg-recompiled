@@ -1200,6 +1200,10 @@
  "Compilando..."},
 {"Finishing...",
  "Terminando..."},
+{"Compiling %d of %d files...",
+ "Compilando %d de %d archivos..."},
+{"Linking...",
+ "Enlazando..."},
 {"Your copy of the game was only partly put in place, from %s, which can't be found now: choose your copy again (what "
  "was put in place is kept).",
  "Tu copia del juego solo se puso en parte, desde %s, que ahora no se encuentra: elige otra vez tu copia (lo que ya "

@@ -44,7 +44,7 @@ static void log_to_file_in_app(void) {
     char dir[900];
     if (!rt_data_root_early(dir, sizeof dir)) return;  // (runtime/paths.h: the data folder, wherever it was moved)
     mkdir(dir, 0755);
-    session_log_open(dir, g_log_path, sizeof g_log_path);
+    session_log_open(dir, g_log_path, sizeof g_log_path, true);
 }
 
 static void sysctl_str(const char *name, char *out, size_t n) {
