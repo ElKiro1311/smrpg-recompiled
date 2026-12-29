@@ -579,13 +579,21 @@ static void submit_run(const void *p) {
     rq_watch(NULL, 0);
     uint64_t dt = NOW() - t0;
     if (prof) ADD(r_submit_ns, dt);
+    {   // (test hook, issue #40: pretend this submission lost the card, so a deliberate device loss leaves the same
+        // log a real one does - submission, result, time, last operations, fault info - with no env needed to read it)
+        static int sim_lost = -1;
+        if (sim_lost < 0) sim_lost = getenv("LARECOMP_VK_SIM_DEVICE_LOST") ? atoi(getenv("LARECOMP_VK_SIM_DEVICE_LOST")) != 0 : 0;
+        if (sim_lost && r == VK_SUCCESS) r = VK_ERROR_DEVICE_LOST;
+    }
     if (dt > 50000000) {  // (a driver stall: a slow drain or wait on the recorder shows where it was)
         static int n;
         if (n++ < 20) LOG("[vk] vkQueueSubmit2 of submission %llu took %llu ms\n", (unsigned long long)a->seq, (unsigned long long)(dt / 1000000));
     }
+    if (r != VK_SUCCESS)  // (always, issue #40: a lost card left only the FATAL line - no submission, result or time)
+        LOG("[vk] vkQueueSubmit2 of submission %llu failed: result %d, took %llu.%03llu ms\n", (unsigned long long)a->seq, r,
+            (unsigned long long)(dt / 1000000), (unsigned long long)((dt % 1000000) / 1000));
     if (r != VK_SUCCESS) vk_log_memory_failed("submit failed");  // (SMRPG, issue #37: before anything ends the process)
-    if (r == VK_ERROR_DEVICE_LOST) { extern void vk_devlost_dump(void); vk_devlost_dump(); }
-    VK_CHECK(r);
+    VK_CHECK(r);  // (on VK_ERROR_DEVICE_LOST: vk_device_fault_report dumps the last GPU operations and the fault info)
     atomic_store_explicit(&submitted, a->seq, memory_order_release);
     if (on > 0) {
         pthread_mutex_lock(&mu);

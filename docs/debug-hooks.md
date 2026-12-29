@@ -326,7 +326,8 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_CODE_CONST_COPY` | 1 | (SMRPG) Copy the compiler constants stored after each shader's code with every submission, instead of keeping one copy per program in GPU memory. With `LARECOMP_VK_PROF`, the stats line counts them (`code constants kept`). For comparison. |
 | `LARECOMP_GPUPROF_AT` | `frame,frame,...` | Log a GPU pass profile of those frames. |
 | `LARECOMP_LOG_SKIPS` | 0 / 1 | Log skipped draws and dispatches and why. |
-| `LARECOMP_VK_DEVLOST_TRACE` | 0 / 1 | Log the steps before a device lost. |
+| `LARECOMP_VK_DEVLOST_TRACE` | 0 / 1 / 2 | The last GPU operations are always kept and dumped on a device lost; `2` also flushes after each pass/copy. |
+| `LARECOMP_VK_SIM_DEVICE_LOST` | 1 | Test hook: pretend the submission lost the card (the log and fatal dialog of a real loss, issue #40). |
 | `LARECOMP_WRITE_TRACKING` | 0 | Linux: turn off write tracking of guest memory. |
 
 ## Frame pacing and performance

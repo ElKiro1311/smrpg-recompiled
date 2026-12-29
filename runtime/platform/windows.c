@@ -511,13 +511,55 @@ static void require_cpu(void) {
 
 // Fatal error (rt_fatal_trace): what happened in plain words (runtime/crash_explain.c) in a message box, when there is
 // no console; the technical lines stay in the log.
+// The box runs on its own thread and this one waits for it to close (rt_fatal_trace then abort()s, so the exit code is
+// unchanged): a box shown from the faulting thread could sit behind the game window - the thread that owns that window
+// may be stopped waiting for the present that will never come - and the game looked frozen. Nothing here calls into the
+// game window (a SendMessage to a stopped thread would block forever); MB_SYSTEMMODAL | MB_TOPMOST | MB_SETFOREGROUND
+// puts the box in front of the game window, full screen included, with the focus.
+static LRESULT CALLBACK fatal_owner_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_DESTROY) PostQuitMessage(0);
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+static DWORD WINAPI fatal_notice_thread(LPVOID text) {
+    // (a hidden topmost owner window on this thread, never the game's: the box belongs to it, so it stays above the
+    // game window - full screen included - and takes the focus; attaching to the foreground thread for the moment
+    // lets this thread set the foreground even when the game window currently has it)
+    HWND owner = NULL;
+    WNDCLASSA wc = {.lpfnWndProc = fatal_owner_proc, .lpszClassName = APP_NAME " fatal notice"};
+    if (RegisterClassA(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS)
+        owner = CreateWindowExA(WS_EX_TOPMOST, wc.lpszClassName, "", WS_POPUP, 0, 0, 1, 1, NULL, NULL, NULL, NULL);
+    if (owner) ShowWindow(owner, SW_SHOWNOACTIVATE);  // (visible, 1x1 and topmost: SetForegroundWindow needs a visible window)
+    if (owner) {
+        HWND fg = GetForegroundWindow();
+        DWORD fg_pid = 0;
+        DWORD fg_thread = fg ? GetWindowThreadProcessId(fg, &fg_pid) : 0;
+        // (only when another process is in front - our own game thread may be stopped on the present that never
+        // comes, and nothing here may call into it; when the game window itself is in front this process already
+        // is the foreground process and SetForegroundWindow below is enough)
+        bool attached = fg_thread && fg_pid != GetCurrentProcessId() && AttachThreadInput(GetCurrentThreadId(), fg_thread, TRUE);
+        SetWindowPos(owner, HWND_TOPMOST, 0, 0, 1, 1, SWP_NOACTIVATE);
+        BringWindowToTop(owner);
+        SetForegroundWindow(owner);
+        if (attached) AttachThreadInput(GetCurrentThreadId(), fg_thread, FALSE);
+    }
+    MessageBoxA(owner, (const char *)text, "" APP_NAME "",
+                MB_ICONERROR | MB_OK | MB_SYSTEMMODAL | MB_TOPMOST | MB_SETFOREGROUND);
+    if (owner) DestroyWindow(owner);
+    return 0;
+}
 void plat_fatal_notice(void) {
     publish_log();
     char text[1600];
     rt_crash_explain(text, sizeof text, g_log_path);
     if (!g_log_path[0]) return;
     fflush(stderr);
-    MessageBoxA(NULL, text, "" APP_NAME "", MB_ICONERROR | MB_OK);
+    HANDLE t = CreateThread(NULL, 0, fatal_notice_thread, text, 0, NULL);
+    if (t) {
+        WaitForSingleObject(t, INFINITE);  // (text lives on this stack until the box is closed)
+        CloseHandle(t);
+    } else
+        MessageBoxA(NULL, text, "" APP_NAME "",
+                    MB_ICONERROR | MB_OK | MB_SYSTEMMODAL | MB_TOPMOST | MB_SETFOREGROUND);
 }
 
 static DWORD WINAPI notice_thread(LPVOID text) {

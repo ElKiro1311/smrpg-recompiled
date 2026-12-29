@@ -199,9 +199,7 @@ void vk_wait_seq(uint64_t seq) {
                               (unsigned long long)seq);
     else if (r == VK_SUCCESS) cq_resolve_done(seq);  // (the game reads its timing counters after waiting)
     else {
-        extern void vk_devlost_dump(void);
-        vk_devlost_dump();
-        vk_device_fault_report();
+        vk_device_fault_report();  // (also dumps the last GPU operations, exec.c)
         FATAL("vkWaitSemaphores: %d (device lost)\n", r);
     }
 }
@@ -448,24 +446,101 @@ static VkQueryPool gp_qp;
 static int gp_n;
 static char gp_label[512][112];
 static uint32_t gp_draws[512];
-// LARECOMP_VK_DEVLOST_TRACE=1: the last 64 GPU operations, dumped on device loss (with LARECOMP_SYNC_SUBMIT=1 the
-// dump ends with the command list that faulted).
-static char dl_ring[64][128];
+// The last 64 GPU operations, dumped on device loss (with LARECOMP_SYNC_SUBMIT=1 the dump ends with the command list
+// that faulted). Always on (issue #40): each entry is only numbers - a kind and its arguments, stored as-is - and the
+// text is formatted here, at the dump, so a normal frame pays a few stores per pass/dispatch/submit/copy/upload and no
+// string formatting. LARECOMP_VK_DEVLOST_TRACE (=2 still flushes after each pass/copy) no longer gates the dump.
+enum { DL_UPLOAD, DL_SUBMIT, DL_PASS, DL_DISPATCH, DL_COPY, DL_DEPTH_BLIT, DL_BLIT };
+typedef struct {
+    uint8_t kind;
+    uint64_t v[20];  // (the blit entry needs the most)
+} DlEntry;
+static DlEntry dl_ring[64];
 static unsigned dl_n;
-static int dl_on = -1;
-static void dl_note(const char *fmt, ...) {
+static int dl_on = -1;  // (only LARECOMP_VK_DEVLOST_TRACE=2's per-operation flush: recording is always on)
+static void dl_init(void) {
     if (dl_on < 0) dl_on = getenv("LARECOMP_VK_DEVLOST_TRACE") ? atoi(getenv("LARECOMP_VK_DEVLOST_TRACE")) : 0;
-    if (!dl_on) return;
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(dl_ring[dl_n++ & 63], sizeof dl_ring[0], fmt, ap);
-    va_end(ap);
 }
-void vk_dl_note_upload(void *img, uint32_t w, uint32_t h, uint32_t lv) { dl_note("  upload %p %ux%u lv%u", img, w, h, lv); }
+static bool dl_flush_each(void) {  // (LARECOMP_VK_DEVLOST_TRACE=2)
+    dl_init();
+    return dl_on == 2;
+}
+static void dl_push(int kind, const uint64_t *v, unsigned n) {
+    DlEntry *e = &dl_ring[dl_n++ & 63];
+    e->kind = (uint8_t)kind;
+    for (unsigned i = 0; i < n; i++) e->v[i] = v[i];
+}
+static void dl_note_submit(uint64_t seq) { dl_push(DL_SUBMIT, &(uint64_t){seq}, 1); }
+static void dl_note_pass(int ncolor, uint32_t w, uint32_t h, uint32_t fmt, const void *depth) {
+    uint64_t v[5] = {(uint64_t)(int64_t)ncolor, w, h, fmt, (uint64_t)(uintptr_t)depth};
+    dl_push(DL_PASS, v, 5);
+}
+static void dl_note_dispatch(uint32_t gx, uint32_t gy, uint32_t gz, uint64_t cs, int gmem) {
+    uint64_t v[5] = {gx, gy, gz, cs, (uint64_t)(int64_t)gmem};
+    dl_push(DL_DISPATCH, v, 5);
+}
+static void dl_note_copy(uint32_t sw, uint32_t sh, uint32_t sfmt, uint32_t dw, uint32_t dh, uint32_t dfmt, const void *s,
+                         const void *d) {
+    uint64_t v[8] = {sw, sh, sfmt, dw, dh, dfmt, (uint64_t)(uintptr_t)s, (uint64_t)(uintptr_t)d};
+    dl_push(DL_COPY, v, 8);
+}
+static void dl_note_depth_blit(const void *simg, uint32_t slv, int sx, int sy, int sw, int sh, const void *dimg, uint32_t dlv,
+                               int dx, int dy, int dw, int dh) {
+    uint64_t v[12] = {(uint64_t)(uintptr_t)simg, slv, (uint64_t)(int64_t)sx, (uint64_t)(int64_t)sy, (uint64_t)(int64_t)sw,
+                      (uint64_t)(int64_t)sh,     (uint64_t)(uintptr_t)dimg, dlv, (uint64_t)(int64_t)dx, (uint64_t)(int64_t)dy,
+                      (uint64_t)(int64_t)dw, (uint64_t)(int64_t)dh};
+    dl_push(DL_DEPTH_BLIT, v, 12);
+}
+static void dl_note_blit(const void *simg, uint32_t slv, uint32_t slevels, uint32_t sw0, uint32_t sh0, int sx, int sy, int sw,
+                         int sh, const void *dimg, uint32_t dlv, uint32_t dlevels, uint32_t dw0, uint32_t dh0, int dx, int dy,
+                         int dw, int dh, bool linear) {
+    uint64_t v[19] = {(uint64_t)(uintptr_t)simg, slv, slevels, sw0, sh0, (uint64_t)(int64_t)sx, (uint64_t)(int64_t)sy,
+                      (uint64_t)(int64_t)sw, (uint64_t)(int64_t)sh, (uint64_t)(uintptr_t)dimg, dlv, dlevels, dw0, dh0,
+                      (uint64_t)(int64_t)dx, (uint64_t)(int64_t)dy, (uint64_t)(int64_t)dw, (uint64_t)(int64_t)dh, linear ? 1 : 0};
+    dl_push(DL_BLIT, v, 19);
+}
+void vk_dl_note_upload(void *img, uint32_t w, uint32_t h, uint32_t lv) {
+    uint64_t v[4] = {(uint64_t)(uintptr_t)img, w, h, lv};
+    dl_push(DL_UPLOAD, v, 4);
+}
 void vk_devlost_dump(void) {
-    if (!dl_on) return;
     LOG("[vk] last GPU operations before the device loss (oldest first):\n");
-    for (unsigned i = dl_n > 64 ? dl_n - 64 : 0; i < dl_n; i++) LOG("[vk]   %s\n", dl_ring[i & 63]);
+    for (unsigned i = dl_n > 64 ? dl_n - 64 : 0; i < dl_n; i++) {
+        const DlEntry *e = &dl_ring[i & 63];
+        const uint64_t *v = e->v;
+        switch (e->kind) {
+        case DL_UPLOAD:
+            LOG("[vk]     upload %p %ux%u lv%u\n", (void *)(uintptr_t)v[0], (unsigned)v[1], (unsigned)v[2], (unsigned)v[3]);
+            break;
+        case DL_SUBMIT: LOG("[vk]   submit %llu\n", (unsigned long long)v[0]); break;
+        case DL_PASS:
+            LOG("[vk]   pass %d color %ux%u fmt %#llx depth %p\n", (int)(int64_t)v[0], (unsigned)v[1], (unsigned)v[2],
+                (unsigned long long)v[3], (void *)(uintptr_t)v[4]);
+            break;
+        case DL_DISPATCH:
+            LOG("[vk]   dispatch %ux%ux%u cs %llx gmem %d\n", (unsigned)v[0], (unsigned)v[1], (unsigned)v[2],
+                (unsigned long long)v[3], (int)(int64_t)v[4]);
+            break;
+        case DL_COPY:
+            LOG("[vk]   copy texture %ux%u f%#llx -> %ux%u f%#llx (%p -> %p)\n", (unsigned)v[0], (unsigned)v[1],
+                (unsigned long long)v[2], (unsigned)v[3], (unsigned)v[4], (unsigned long long)v[5], (void *)(uintptr_t)v[6],
+                (void *)(uintptr_t)v[7]);
+            break;
+        case DL_DEPTH_BLIT:
+            LOG("[vk]     depth blit via colour %p lv%u (%d,%d %dx%d) -> %p lv%u (%d,%d %dx%d)\n", (void *)(uintptr_t)v[0],
+                (unsigned)v[1], (int)(int64_t)v[2], (int)(int64_t)v[3], (int)(int64_t)v[4], (int)(int64_t)v[5],
+                (void *)(uintptr_t)v[6], (unsigned)v[7], (int)(int64_t)v[8], (int)(int64_t)v[9], (int)(int64_t)v[10],
+                (int)(int64_t)v[11]);
+            break;
+        case DL_BLIT:
+            LOG("[vk]     blit %p lv%u/%u %ux%u (%d,%d %dx%d) -> %p lv%u/%u %ux%u (%d,%d %dx%d) %s\n", (void *)(uintptr_t)v[0],
+                (unsigned)v[1], (unsigned)v[2], (unsigned)v[3], (unsigned)v[4], (int)(int64_t)v[5], (int)(int64_t)v[6],
+                (int)(int64_t)v[7], (int)(int64_t)v[8], (void *)(uintptr_t)v[9], (unsigned)v[10], (unsigned)v[11], (unsigned)v[12],
+                (unsigned)v[13], (int)(int64_t)v[14], (int)(int64_t)v[15], (int)(int64_t)v[16], (int)(int64_t)v[17],
+                v[18] ? "linear" : "nearest");
+            break;
+        }
+    }
 }
 static void gp_mark(VkCommandBuffer cb, const char *fmt, ...) {
     if (!g_gpuprof_frame || gp_n >= 511) return;
@@ -545,7 +620,7 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     VkSubmitInfo2 si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = (uint32_t)n, .pCommandBufferInfos = cbs,
                         .signalSemaphoreInfoCount = nsig, .pSignalSemaphoreInfos = sig,
                         .waitSemaphoreInfoCount = nwt, .pWaitSemaphoreInfos = wt};
-    dl_note("submit %llu", (unsigned long long)submit_seq + 1);
+    dl_note_submit(submit_seq + 1);
     rec_QueueSubmit2(&si, submit_seq + 1);  // (the recorder: in order with the commands; its vkQueueSubmit2 time is in RecStats)
     pthread_mutex_lock(&seq_lock);
     submit_seq++;
@@ -2337,7 +2412,7 @@ static void stereo_undo(void) {
 static void begin_pass(void) {
     if (in_pass && !st.rt_dirty) return;
     vk_end_pass();
-    if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each pass its own submission)
+    if (dl_flush_each()) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each pass its own submission)
     else {
         // Submit the frame in chunks (as Metal, renderer.m begin_pass): the game puts a whole frame in one command
         // list and waits for its fence early in the next frame, so with one submission per list the GPU sat idle
@@ -2372,8 +2447,7 @@ static void begin_pass(void) {
     fsr_pass_begin();  // (SMRPG) AMD FSR: the scene before this pass, and whether this one gets the subpixel jitter
     {
         NvnTexture *t0n = st.rt.ncolor ? st.rt.color[0] : NULL;
-        dl_note("pass %d color %ux%u fmt %#x depth %p", st.rt.ncolor, t0n ? t0n->width : 0, t0n ? t0n->height : 0, t0n ? t0n->format : 0,
-                (void *)st.rt.depth);
+        dl_note_pass(st.rt.ncolor, t0n ? t0n->width : 0, t0n ? t0n->height : 0, t0n ? t0n->format : 0, (void *)st.rt.depth);
     }
     if (g_gpuprof_frame) {
         NvnTexture *t0 = st.rt.ncolor ? st.rt.color[0] : NULL;
@@ -6545,7 +6619,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     vk_full_barrier(cb);
     gp_mark(cb, "dispatch %ux%ux%u (local %ux%ux%u) cs %llx gmem %d", gx, gy, gz, cp->local[0], cp->local[1], cp->local[2],
             (unsigned long long)st.program->stages[5].code_addr, cp->si->uses_gmem);
-    dl_note("dispatch %ux%ux%u cs %llx gmem %d", gx, gy, gz, (unsigned long long)st.program->stages[5].code_addr, cp->si->uses_gmem);
+    dl_note_dispatch(gx, gy, gz, st.program->stages[5].code_addr, cp->si->uses_gmem);
     nfeedback = 0;
     if (ct_on()) {
         LOG("[ct] dispatch cs %llx %ux%ux%u | tex", (unsigned long long)st.program->stages[5].code_addr, gx, gy, gz);
@@ -7741,10 +7815,9 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     if (!st_ || !dt || tex_dead(st_, "texture -> texture copy (source)") || tex_dead(dt, "texture -> texture copy "
                                                                                           "(destination)")) return;
     vk_end_pass();
-    if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each copy its own submission, waited on)
+    if (dl_flush_each()) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each copy its own submission, waited on)
     gp_mark(vk_cmd(), "copy texture %ux%u -> %ux%u", st_->width, st_->height, dt->width, dt->height);
-    dl_note("copy texture %ux%u f%#x -> %ux%u f%#x (%p -> %p)", st_->width, st_->height, st_->format, dt->width, dt->height,
-            dt->format, (void *)st_, (void *)dt);
+    dl_note_copy(st_->width, st_->height, st_->format, dt->width, dt->height, dt->format, (void *)st_, (void *)dt);
     if (stereo_on() && stereo_eye()) vk_stereo_fork(dt);  // (stereoscopic 3D: the right eye's own destination)
     TexBackend *s = vk_tex(st_, false), *d = vk_tex(dt, true);
     renderer_mark_gpu_owned(dt);
@@ -7830,8 +7903,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
         depth_upsample_draw(cb, s, d, slv, sly, sx0, sy0, sw, sh, dlv, dly, dx0, dy0, dw, dh))
         return;
     if (depth && (sa & da & VK_IMAGE_ASPECT_DEPTH_BIT) && (via_color || !depth_blit_ok(d->format) || !depth_blit_ok(s->format))) {
-        dl_note("  depth blit via colour %p lv%u (%d,%d %dx%d) -> %p lv%u (%d,%d %dx%d)", (void *)s->image, slv, sx0, sy0, sw, sh,
-                (void *)d->image, dlv, dx0, dy0, dw, dh);
+        dl_note_depth_blit((void *)s->image, slv, sx0, sy0, sw, sh, (void *)d->image, dlv, dx0, dy0, dw, dh);
         depth_blit_via_color(cb, s, d, slv, sly, sx0, sy0, sw, sh, dlv, dly, dx0, dy0, dw, dh);
         return;
     }
@@ -7840,8 +7912,8 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
                       .dstSubresource = {depth ? (da & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : da) : da, dlv, dly, 1},
                       .dstOffsets = {{dx0, dy0, 0}, {dx0 + dw, dy0 + dh, 1}}};
     bool linear = (flags & 1) && !depth && !rt_kind(st_->format);
-    dl_note("  blit %p lv%u/%u %ux%u (%d,%d %dx%d) -> %p lv%u/%u %ux%u (%d,%d %dx%d) %s", (void *)s->image, slv, s->levels, s->width,
-            s->height, sx0, sy0, sw, sh, (void *)d->image, dlv, d->levels, d->width, d->height, dx0, dy0, dw, dh, linear ? "linear" : "nearest");
+    dl_note_blit((void *)s->image, slv, s->levels, s->width, s->height, sx0, sy0, sw, sh, (void *)d->image, dlv, d->levels,
+                 d->width, d->height, dx0, dy0, dw, dh, linear);
     rec_CmdBlitImage(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
 }
 

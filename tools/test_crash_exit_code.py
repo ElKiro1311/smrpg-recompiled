@@ -123,8 +123,9 @@ def main():
     if not EXE.exists():
         sys.exit(f'{EXE} is missing: make build/smrpg-recomp.exe first')
     env = dict(os.environ)
-    if MSYS.is_dir():  # (also for the runs: the programs need the toolchain's DLLs)
-        env['PATH'] = os.environ.get('PATH', '') + os.pathsep + str(MSYS)
+    if MSYS.is_dir():  # (also for the runs: the programs need the toolchain's DLLs - first, as in
+        # tools/test_arm_notice.py: another SDL3.dll earlier in the PATH (a tool's own copy) would load instead)
+        env['PATH'] = str(MSYS) + os.pathsep + os.environ.get('PATH', '')
     (ROOT / 'build').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='crash-exit-', dir=ROOT / 'build') as directory:
         tmp = Path(directory)

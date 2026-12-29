@@ -22,6 +22,11 @@ Next version after 0.71.5-beta (unreleased) - a lost graphics card no longer rea
      ("Your graphics stopped"). Covered by tools/test_crash_exit_code.py (the abort code is probed by compiling
      abort() with plat_init's behaviour, and missing files are checked against the real program and the dialog).
      The lost-card close itself is not this change.
+  2. Issue #40: when the graphics card is lost, the error dialog now comes to the front (above the game window, full
+     screen included, with the focus) instead of hiding behind it and leaving the game looking frozen, and the log
+     always says which submission failed, with what result, how long the submit call took, the last GPU operations
+     before it (kept as numbers only, formatted when dumped) and whether the driver offers VK_EXT_device_fault fault
+     info - no environment variable needed. LARECOMP_VK_SIM_DEVICE_LOST=1 fakes a loss for checking this.
 
 0.71.5-beta (2026-12-29) - Linux setup compiles the game much faster and says which step it is on (issue #39)
   1. Issue #39, Linux: preparing the game from scratch is faster now. The game code is compiled with no debug

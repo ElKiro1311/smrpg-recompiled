@@ -320,23 +320,32 @@ static void pick_device(void) {
 }
 
 static bool g_fault_ext;
-// After VK_ERROR_DEVICE_LOST: what the driver says faulted (VK_EXT_device_fault), into the log.
+// After VK_ERROR_DEVICE_LOST: the last GPU operations (exec.c, always recorded), the memory photo, and what the driver
+// says faulted (VK_EXT_device_fault) - or that the driver does not offer it - into the log. Once: every place that
+// finds the card lost comes here (submit, present, waits), and the first dump already says it all.
 void vk_device_fault_report(void) {
-    vk_log_memory_failed("GPU lost");  // (SMRPG, issue #37: every place that finds it lost comes here, vk_completed_seq too)
     static int once;
-    if (once++ || !g_fault_ext) return;
+    if (once++) return;
+    { extern void vk_devlost_dump(void); vk_devlost_dump(); }
+    vk_log_memory_failed("GPU lost");  // (SMRPG, issue #37: every place that finds it lost comes here, vk_completed_seq too)
+    if (!g_fault_ext) {
+        LOG("[vk] device fault: VK_EXT_device_fault not enabled (the driver does not offer it; no fault info)\n");
+        return;
+    }
     PFN_vkGetDeviceFaultInfoEXT get = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(g_vk.dev, "vkGetDeviceFaultInfoEXT");
-    if (!get) return;
+    if (!get) { LOG("[vk] device fault: VK_EXT_device_fault enabled but vkGetDeviceFaultInfoEXT not found\n"); return; }
     VkDeviceFaultCountsEXT c = {.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
-    if (get(g_vk.dev, &c, NULL) != VK_SUCCESS) { LOG("[vk] device fault: no info\n"); return; }
+    VkResult gr = get(g_vk.dev, &c, NULL);
+    if (gr != VK_SUCCESS) { LOG("[vk] device fault: no info (vkGetDeviceFaultInfoEXT returned %d)\n", gr); return; }
     VkDeviceFaultAddressInfoEXT addr[16];
     VkDeviceFaultVendorInfoEXT vend[16];
     if (c.addressInfoCount > 16) c.addressInfoCount = 16;
     if (c.vendorInfoCount > 16) c.vendorInfoCount = 16;
     c.vendorBinarySize = 0;
     VkDeviceFaultInfoEXT info = {.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT, .pAddressInfos = addr, .pVendorInfos = vend};
-    if (get(g_vk.dev, &c, &info) != VK_SUCCESS && 0) return;
-    LOG("[vk] device fault: %s\n", info.description);
+    gr = get(g_vk.dev, &c, &info);
+    if (gr != VK_SUCCESS) { LOG("[vk] device fault: no info (vkGetDeviceFaultInfoEXT returned %d)\n", gr); return; }
+    LOG("[vk] device fault: %s\n", info.description[0] ? info.description : "(no description from the driver)");
     static const char *const kind[] = {"none", "read invalid", "write invalid", "execute invalid", "ip unknown", "ip invalid", "ip valid"};
     for (uint32_t i = 0; i < c.addressInfoCount; i++)
         LOG("[vk]   address %s %#llx (precision %#llx)\n", addr[i].addressType < 7 ? kind[addr[i].addressType] : "?",
