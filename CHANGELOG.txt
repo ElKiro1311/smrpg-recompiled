@@ -11,6 +11,18 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+Next version after 0.71.5-beta (unreleased) - a lost graphics card no longer reads as missing game files (issue #40)
+  1. Issue #40: a run that ended because the graphics driver lost the card ("r failed: -4", "Your graphics stopped")
+     was also summarised as "The game files or the game code are missing from the installation: run the setup again",
+     sending the player to reinstall for nothing. A fatal error ends in abort(), which on Windows - with the abort
+     behaviour plat_init sets - exits with code 3: the code the program returned when the game files or the game code
+     were missing at startup, and the one recomplauncher.json mapped to that text. Missing game files or game code at
+     startup now exit with code 5 (EXIT_MISSING_FILES in runtime/main.c), which recomplauncher.json maps to the same
+     text, and code 3 is no longer mapped there: a crash summarises as a crash, with the dialog saying what happened
+     ("Your graphics stopped"). Covered by tools/test_crash_exit_code.py (the abort code is probed by compiling
+     abort() with plat_init's behaviour, and missing files are checked against the real program and the dialog).
+     The lost-card close itself is not this change.
+
 0.71.5-beta (2026-12-29) - Linux setup compiles the game much faster and says which step it is on (issue #39)
   1. Issue #39, Linux: preparing the game from scratch is faster now. The game code is compiled with no debug
      information (nothing in the port uses it: the function names in a crash come from the game's own table), the

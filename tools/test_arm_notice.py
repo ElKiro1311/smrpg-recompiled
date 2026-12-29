@@ -23,6 +23,7 @@ MSYS = Path('C:/msys64/ucrt64/bin')
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 EXIT_ARM = 4
+EXIT_MISSING_FILES = 5  # (recomplauncher.json's exit_codes; not 3: abort() ends a fatal error with 3, issue #40)
 NOTICE = {
     'en': "This PC has an ARM processor (a Snapdragon, for example), and the game can't be set up on it yet. You can "
           "set it up on a PC with an Intel or AMD processor and copy the whole folder here.",
@@ -200,13 +201,13 @@ def tests(work):
         check(f'{name}: the log says x64', "this PC's processor: x64" in log, log)
 
     # the program on an ARM PC: it starts as anywhere else (here as far as looking for its game files, without any:
-    # code 3 and no window), and its log says the real processor
+    # code EXIT_MISSING_FILES and no window), and its log says the real processor
     for arm, arch in ((True, 'arm64'), (False, 'x64')):
         data = work / f'data {arch}'
         data.mkdir()
         p = run([work / 'n en/smrpg-recomp.exe'], arm=arm, LARECOMP_NO_LAUNCHER='1', LARECOMP_DATA_ROOT=str(data))
         info = next((line for line in (p.err + p.out).split('\n') if line.startswith('[info] ')), '')
-        check(f'the program on {arch}: it gets to its game files', p.returncode == 3 and 'no game files' in p.err,
+        check(f'the program on {arch}: it gets to its game files', p.returncode == EXIT_MISSING_FILES and 'no game files' in p.err,
               (p.returncode, p.err[-600:]))
         check(f'the program on {arch}: the log says {arch}', f', {arch})' in info, info or p.err[-600:])
         check(f'the program on {arch}: no notice', NOTICE['en'] not in p.out + p.err)

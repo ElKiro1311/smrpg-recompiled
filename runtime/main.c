@@ -18,6 +18,10 @@
 
 const char *g_romfs_dir;
 
+#define EXIT_MISSING_FILES 5  // (recomplauncher.json's exit_codes: "run the setup again"; not 3 - abort() ends a
+                              // fatal error with 3 on Windows (plat_init's _set_abort_behavior), so a crash read as
+                              // missing files (issue #40))
+
 // rtld normally passes these to nn::init::Start: run every module's init/fini arrays.
 static void run_array(Cpu *c, uint64_t arr, uint64_t size) {
     for (uint64_t i = 0; i < size / 8; i++) {
@@ -420,7 +424,7 @@ int main(int argc, char **argv) {
 #endif
             if (!set_up) {
                 // (the message box, only when opened with a double click or the shortcut: no console or inherited log,
-                // like plat_fatal_notice; a test with its log redirected exits right away with code 3)
+                // like plat_fatal_notice; a test with its log redirected exits right away with EXIT_MISSING_FILES)
                 if (!no_launcher && getenv("LASRECOMP_LOG_FILE"))
                     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, APP_NAME,
                                              !files ? tr("The game's files are missing (the \"extracted\" folder). Run the "
@@ -430,7 +434,7 @@ int main(int argc, char **argv) {
                                                          "another CPU. Run the " APP_NAME " installer and choose this same folder: "
                                                          "it will build it again for this PC."),
                                              NULL);
-                return 3;
+                return EXIT_MISSING_FILES;
             }
         }
     }
