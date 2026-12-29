@@ -17,6 +17,14 @@ typedef struct {
     bool (*cancelled)(void);  // optional, polled on this thread; completed objects stay reusable
 } GameBuildOpts;
 
+// How many compilers to run at once: the CPU's threads, no more than the GB of RAM minus 2 (the start screen's rule),
+// and no more than the memory free right now holds. ram_bytes: 0 = unknown; avail_bytes: 0 or less = not known.
+int gamebuild_jobs(int threads, long long ram_bytes, long long avail_bytes);
+// Which waiting piece to compile next: its index in biggest (the size of each one's largest function, in the order
+// they came), -1 when n is 0. heavy: how many compiling now have a heavy function; max_heavy: how many may.
+int gamebuild_pick(const unsigned long long *biggest, int n, int heavy, int max_heavy);
+// How many heavy-function compilers may run at once while other files wait: jobs / 4 (at least 1).
+int gamebuild_max_heavy(int jobs);
 // Builds it (a few minutes). false: why says what went wrong (details in the log).
 bool gamebuild_run(const char *game_dir, const GameBuildOpts *opts, char *why, size_t why_size);
 // After a failed gamebuild_run: a helper was killed by a signal (e.g. out of memory); why then says so, for the player.

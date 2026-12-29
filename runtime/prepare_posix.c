@@ -37,6 +37,7 @@
 #include "game_addresses.h"
 #include "gamebuild.h"
 #include "gamelib.h"
+#include "mem_info.h"
 #include "paths.h"
 #include "prepare.h"
 #include "ui/tr.h"
@@ -616,9 +617,9 @@ static bool build_cancelled(void) { return cancelled(); }
 
 static int build_jobs(void) {
     long cores = sysconf(_SC_NPROCESSORS_ONLN), pages = sysconf(_SC_PHYS_PAGES), psize = sysconf(_SC_PAGESIZE);
-    int ram_gb = pages > 0 && psize > 0 ? (int)((double)pages * psize / (1 << 30)) : 4;
-    int jobs = cores < 1 ? 1 : (int)cores;
-    if (jobs > ram_gb - 2) jobs = ram_gb - 2 > 1 ? ram_gb - 2 : 1;  // (no more than the GB of RAM minus 2: the start screen's rule)
+    long long ram = pages > 0 && psize > 0 ? (long long)pages * psize : 0;
+    // (MemAvailable: what a compiler can get without swapping; -1 where there is no such file, macOS)
+    int jobs = gamebuild_jobs((int)cores, ram, mem_info_value("/proc/meminfo", "MemAvailable"));
     const char *e = getenv("LARECOMP_BUILD_JOBS");
     if (e && atoi(e) > 0) jobs = atoi(e);
     return jobs;

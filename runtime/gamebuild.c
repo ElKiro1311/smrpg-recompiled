@@ -311,12 +311,68 @@ typedef struct {
 typedef struct {
     Unit *u;
     int n, cap;
+    // the ones not started yet, in the order they came: where each is in u, and its largest function
+    int *waiting;
+    unsigned long long *biggest;
+    int nwait;
 } Units;
+
+// (issue #39) The slow files are those with one big function (gen.py gives a function over BIG_FUNCTION bytes of C a
+// file of its own): up to half an hour each on a small machine, whatever their size. In the order the files come, the
+// last of them started as the queue ran out and a few compilers finished them while the others stood idle. So those go
+// first, the biggest first. The most memory goes to the biggest ones: from HEAVY_FUNCTION on a compiler can take up to
+// 2.6 GB (below it, under 900 MB), so only so many of those run at once while there is something else to compile.
+#define BIG_FUNCTION 100000
+#define HEAVY_FUNCTION 500000
+
+// (issue #39) Measured on 16 threads / 10 GB (13 jobs): jobs / 4 (3 at once) finished in 2445 s, while jobs / 3 (4)
+// hit a 4126 s outlier on one file (4348 s total). A simulation alone is not enough to raise the cap.
+int gamebuild_max_heavy(int jobs) { return jobs >= 8 ? jobs / 4 : 1; }
+
+int gamebuild_pick(const unsigned long long *biggest, int n, int heavy, int max_heavy) {
+    int big = -1, rest = -1, lightest = -1;  // the biggest allowed now; the first small one; the smallest heavy one
+    for (int i = 0; i < n; i++) {
+        if (biggest[i] <= BIG_FUNCTION) {
+            if (rest < 0) rest = i;
+        } else if (biggest[i] <= HEAVY_FUNCTION || heavy < max_heavy) {
+            if (big < 0 || biggest[i] > biggest[big]) big = i;
+        } else if (lightest < 0 || biggest[i] < biggest[lightest])
+            lightest = i;
+    }
+    return big >= 0 ? big : rest >= 0 ? rest : lightest;
+}
+
+// The size of the largest function in a generated file (gen.py: "void f_...(Cpu *c) {" to a "}" at the start of a line).
+// 0 for a file too small to hold a big one, which then isn't read.
+static unsigned long long biggest_function(const char *path, unsigned long long bytes) {
+    FILE *f = bytes > BIG_FUNCTION ? fopen(path, "rb") : NULL;
+    if (!f) return 0;
+    char line[512];
+    unsigned long long biggest = 0, in = 0;  // in: bytes of the function being read, 0 outside one
+    bool start = true;                       // (a line longer than the buffer comes in pieces)
+    while (fgets(line, sizeof line, f)) {
+        size_t n = strlen(line);
+        bool first = start;
+        start = n && line[n - 1] == '\n';
+        if (in) {
+            in += n;
+            if (first && line[0] == '}') {
+                if (in > biggest) biggest = in;
+                in = 0;
+            }
+        } else if (first && !strncmp(line, "void ", 5) && strchr(line, '{'))  // (a prototype ends in ';')
+            in = n;
+    }
+    fclose(f);
+    return biggest;
+}
 
 static void add_unit(Units *us, const char *src, const char *work, const char *stem) {
     if (us->n == us->cap) {
         us->cap = us->cap ? us->cap * 2 : 64;
         us->u = (Unit *)realloc(us->u, sizeof *us->u * us->cap);
+        us->waiting = (int *)realloc(us->waiting, sizeof *us->waiting * us->cap);
+        us->biggest = (unsigned long long *)realloc(us->biggest, sizeof *us->biggest * us->cap);
     }
     Unit *u = &us->u[us->n++];
     snprintf(u->src, sizeof u->src, "%s", src);
@@ -326,6 +382,8 @@ static void add_unit(Units *us, const char *src, const char *work, const char *s
     snprintf(u->log, sizeof u->log, "%s" SEP "%s.log", work, stem);
     struct stat st;
     u->bytes = stat(src, &st) == 0 ? (unsigned long long)st.st_size : 0;
+    us->waiting[us->nwait] = us->n - 1;
+    us->biggest[us->nwait++] = biggest_function(src, u->bytes);
 }
 
 // The flags the game code was built with (GAMELIB_CFLAGS, part of its id). zig cc reads -march=<cpu> with its own CPU
@@ -352,6 +410,12 @@ static void add_cflags(Args *a, const Tools *t) {
             add(a, f);
         }
     }
+    // No debug info (issue #39): `zig cc` adds DWARF to every object unless told not to, and nothing reads it - the game
+    // code's frames are named from the function tables (dispatch.c rt_host_fn_name), and .eh_frame stays. In the Linux
+    // library it was 1.1 GB of 1.4, about a fifth of the compile time and much of the compilers' memory. Not part of
+    // GAMELIB_CFLAGS nor of the cache's key: the code does the same (in one function of the game the compiler swaps
+    // two registers), and the pieces built before stay good.
+    add(a, "-g0");
 }
 
 static char g_full_id[GAMELIB_FULL_ID_SIZE];  // this build's library id (gamelib_full_id): GAMELIB_ID-<build ID>
@@ -373,6 +437,20 @@ static PlatProc start_compile(const Tools *t, const Unit *u) {
     PlatProc p = spawn(a.v, u->log);
     args_free(&a);
     return p;
+}
+
+// ------------------------------------------------------------------ how many compilers at once
+// (issue #39) A thread and a free 768 MB each. Measured building the game's 1058 files with 13 compilers at once (16
+// threads, 10 GB, -g0): half of them stay under 200 MB and 99% under 850 MB, one takes 2.6 GB, and all of them with
+// the generator never passed 5.7 GB (some 450 MB a job) with jobs / 4; 6.0 GB with jobs / 3. A PC with the memory to spare gets as many as before.
+#define JOB_BYTES (768ll << 20)
+
+int gamebuild_jobs(int threads, long long ram_bytes, long long avail_bytes) {
+    int ram_gb = ram_bytes > 0 ? (int)(ram_bytes >> 30) : 4;
+    int jobs = threads < 1 ? 1 : threads;
+    if (jobs > ram_gb - 2) jobs = ram_gb - 2 > 1 ? ram_gb - 2 : 1;
+    if (avail_bytes > 0 && avail_bytes / JOB_BYTES < jobs) jobs = avail_bytes >= JOB_BYTES ? (int)(avail_bytes / JOB_BYTES) : 1;
+    return jobs;
 }
 
 // ------------------------------------------------------------------ the build
@@ -518,9 +596,9 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
     Units units = {0};
     int queued[2] = {0, 0};  // chunk files of each module put in units so far
     bool tables[2] = {false, false};
-    int next = 0, jobs = o->jobs < 1 ? 1 : o->jobs > 64 ? 64 : o->jobs;
-    struct { PlatProc p; int unit; } run[64];
-    int nrun = 0;
+    int jobs = o->jobs < 1 ? 1 : o->jobs > 64 ? 64 : o->jobs;
+    struct { PlatProc p; int unit; bool heavy; } run[64];
+    int nrun = 0, heavy = 0, max_heavy = gamebuild_max_heavy(jobs);  // (gamebuild_pick)
     int reused = 0, compiled = 0;
     unsigned long long done_bytes = 0;
     double shown = 0;
@@ -580,14 +658,21 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
         for (int k = 0; k < units.n; k++) written += units.u[k].bytes;
 
         // compiles
-        while (nrun < jobs && next < units.n) {
-            Unit *u = &units.u[next];
+        while (nrun < jobs && units.nwait) {
+            int w = gamebuild_pick(units.biggest, units.nwait, heavy, max_heavy);
+            int i = units.waiting[w];
+            bool is_heavy = units.biggest[w] > HEAVY_FUNCTION;
+            --units.nwait;  // taken out of the queue (the rest keep their order)
+            memmove(units.waiting + w, units.waiting + w + 1, sizeof *units.waiting * (units.nwait - w));
+            memmove(units.biggest + w, units.biggest + w + 1, sizeof *units.biggest * (units.nwait - w));
+            Unit *u = &units.u[i];
             int cached = build_cache_object(cache, u->stem, u->src, u->source_hash);
             if (cached < 0) { snprintf(why, why_size, "A generated source file is missing or unreadable."); ok = false; break; }
-            if (cached && next != 0) { done_bytes += u->bytes; ++reused; ++next; continue; }
-            PlatProc p = start_compile(&t, &units.u[next]);
+            if (cached && i != 0) { done_bytes += u->bytes; ++reused; continue; }  // (0, the entry: always built)
+            PlatProc p = start_compile(&t, u);
             if (!p) { snprintf(why, why_size, "the compiler didn't start"); ok = false; break; }
-            run[nrun].p = p, run[nrun].unit = next++;
+            run[nrun].p = p, run[nrun].unit = i, run[nrun].heavy = is_heavy;
+            heavy += is_heavy;
             nrun++;
         }
         for (int k = 0; k < nrun; k++) {
@@ -606,10 +691,11 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
                 ++compiled;
             }
             done_bytes += u->bytes;
+            heavy -= run[k].heavy;
             run[k--] = run[--nrun];
         }
         if (!ok) break;
-        if (gens_done && next == units.n && nrun == 0) break;
+        if (gens_done && !units.nwait && nrun == 0) break;
 
         // progress: the generator's share (its functions written), the compiler's (bytes of C compiled, of an
         // estimate of all of it while the generator still writes)
@@ -617,8 +703,8 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
         double comp_frac = est_total > 0 ? (double)done_bytes / est_total : 0;
         if (comp_frac > 1) comp_frac = 1;
         if (gens_done && units.n) {
-            // (SMRPG) bytes are misleading at the end: what comes last is huge functions, one per file, which take much
-            // longer per byte (in SMRPG the bar sat at 88% for half the compilation): half bytes, half files
+            // (SMRPG) bytes are misleading: the big functions, one per file, take much longer per byte (with them
+            // last, as before gamebuild_pick, the bar sat at 88% for half the compilation): half bytes, half files
             comp_frac = 0.5 * comp_frac + 0.5 * (double)(reused + compiled) / (double)units.n;
         }
         // (an update that keeps the last build's pieces compiles little: generating the C is most of its time)
@@ -723,6 +809,8 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
     bool cancelled = !ok && o->cancelled && o->cancelled();
     if (!ok && !cancelled) build_cache_failed(cache);
     free(units.u);
+    free(units.waiting);
+    free(units.biggest);
     build_cache_close(cache);
     LOG("[gamebuild] reused %d objects, compiled %d objects\n", reused, compiled);
     LOG("[gamebuild] %s in %.0fs\n", ok ? "done" : cancelled ? "cancelled" : "failed", (double)(plat_now_ns() - t0) / 1e9);
