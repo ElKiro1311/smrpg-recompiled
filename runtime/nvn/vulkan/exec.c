@@ -1492,6 +1492,7 @@ static uint32_t tex_wh[2][64][2];
 // ================================================================== render passes
 static VkFormat pass_color[8], pass_depth, pass_stencil;
 static uint32_t pass_ncolor, pass_samples = 1, pass_w, pass_h;
+static bool pass_placed;  // (intel placeholder color attachment active in the current pass)
 static int debug_pass_no;
 
 // A draw's vertex layout. Without dynamic vertex input it is copied into the PipeKey (each layout its own pipeline);
@@ -2547,6 +2548,7 @@ static void begin_pass(void) {
         }
     }
     pass_w = minw; pass_h = minh;
+    pass_placed = placed;
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {minw, minh}}, .layerCount = 1,
                           .colorAttachmentCount = pass_ncolor, .pColorAttachments = pass_ncolor ? ca : NULL,
                           .pDepthAttachment = has_d ? &da : NULL, .pStencilAttachment = has_s ? &sa : NULL};
@@ -6990,6 +6992,13 @@ static void draw_(CmdRec *r, bool indexed) {
             if (!pp) {
                 uint64_t vh = shader_stage_hash(&st.program->stages[0]), fh = shader_stage_hash(&st.program->stages[1]);
                 shader_first_visit("pipeline", vh, fh, ph);
+                // (issue #40: once per pipeline, cheap — separates two pipelines sharing the same VS/FS and links
+                // the first visit to the submission being recorded vs the one that failed)
+                LOG("[shader]   pipe %016" PRIx64 ": sub %llu (sent %llu) %ux%u c=%u/%d d=%d st=%d s=%u ph=%d topo=%u fill=%u a2c=%u b=%x am=%x us=%x\n",
+                    ph, (unsigned long long)(submit_seq + 1), (unsigned long long)rec_submitted(), pass_w, pass_h,
+                    pass_ncolor, pass_ncolor ? (int)pass_color[0] : 0, (int)pass_depth, (int)pass_stencil,
+                    pass_samples, pass_placed ? 1 : 0, (unsigned)k.topo_class, (unsigned)k.poly_fill,
+                    (unsigned)k.a2c, (unsigned)k.blend_on, k.attr_mask, vl.used_streams);
                 if (prep_check_on()) {
                     ShaderRec rec;
                     rec_from_state(&rec, vkey.flip_x, mode);
