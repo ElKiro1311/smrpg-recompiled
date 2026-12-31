@@ -49,8 +49,8 @@ program in its Properties. Steam Deck, updating and removing it: [`README-linux.
 RecompLauncher sets it up for you. Your files go to `~/.local/share/smrpg-recomp` (`$RECOMPLAUNCHER_DATA` under
 RecompLauncher). AMD FSR, AMD frame generation and NVIDIA DLSS are Windows-only.
 
-Mods of the game's files (RomFS) work as they come for emulators: each in a folder of its own inside `mods\`, next to
-`smrpg-recomp.exe`. See [Mods](GUIDE.md#mods) in the guide.
+Mods of the game's files (RomFS) work as they come for emulators: each in a folder of its own inside `mods/`, next to
+`smrpg-recomp.exe` (or the `.AppImage` on Linux). See [Mods](GUIDE.md#mods) in the guide.
 
 <a href="https://recomplauncher.com/game/smrpg-recompiled"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 

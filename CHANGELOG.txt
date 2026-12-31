@@ -11,6 +11,22 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.71.7-beta (2026-12-31) - Linux AppImage loads mods next to the .AppImage; pipeline state logged on first visit
+(issues #41 and #40)
+  1. Issue #41, Linux AppImage: inside an AppImage, the executable path points into its temporary mount, so a mods/
+     folder placed next to the .AppImage file was never checked. The port now checks the data folder's mods/ first
+     ($RECOMPLAUNCHER_DATA/mods under RecompLauncher, otherwise $XDG_DATA_HOME/smrpg-recomp/mods,
+     ~/.local/share/smrpg-recomp/mods by default), then mods/ next to the .AppImage file ($APPIMAGE), then mods/ next
+     to the binary (usr/bin/mods). Duplicate directories are skipped, and lasrecomp.log lists every folder checked
+     ("[mods] checked: ..."). Covered by tools/test_mods_dirs.py. Not tested on Steam Deck or SteamOS.
+  2. Issue #40: on the first visit to each Vulkan pipeline, lasrecomp.log now logs a single line with its submission
+     number (recorded and sent), render pass size, color/depth/stencil formats, sample count, placeholder flag,
+     topology, fill mode, alpha-to-coverage, blend mask, attribute mask, and used vertex streams. This helps link
+     first pipeline visits to the submission that failed when diagnosing a lost graphics card. The cause of the
+     lost-card close on the Intel UHD 620 (#40) is still unknown; this version does not fix it.
+  3. Only the program changes; the game code doesn't: updating from 0.71.6-beta builds nothing again, on Windows or
+     Linux.
+
 0.71.6-beta (2026-12-29) - A lost graphics card no longer reads as missing game files; clearer error dialog and log
 (issue #40)
   1. Issue #40: a run that ended because the graphics driver lost the card ("r failed: -4", "Your graphics stopped")

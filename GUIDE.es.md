@@ -197,20 +197,28 @@ versiones anteriores siguen valiendo.)
 ## Mods
 
 Los mods que cambian los archivos del juego (su RomFS: modelos, texturas, textos, sonidos) funcionan como en los
-emuladores. Pon cada uno en su propia carpeta dentro de `mods\`, en la carpeta del juego, junto a `smrpg-recomp.exe` (si
-cambiaste la carpeta de datos en la pantalla de inicio, también vale su propia `mods\`):
+emuladores. Pon cada uno en su propia carpeta dentro de `mods/`:
+
+- **Windows:** en la carpeta del juego, junto a `smrpg-recomp.exe` (si cambiaste la carpeta de datos en la pantalla de
+  inicio, se mira primero la `mods\` de la carpeta de datos y después la que está junto a `smrpg-recomp.exe`).
+- **Linux (AppImage):** junto al archivo `.AppImage` (por ejemplo, `~/Games/mods/` junto a
+  `~/Games/SMRPG-Recomp.AppImage`). Se mira primero la `mods/` de la carpeta de datos (`$RECOMPLAUNCHER_DATA/mods` con
+  RecompLauncher, o si no `$XDG_DATA_HOME/smrpg-recomp/mods`, por defecto `~/.local/share/smrpg-recomp/mods`), y después
+  la que está junto al `.AppImage`.
+- **Linux (tar.xz):** junto al binario (`usr/bin/mods`), o en la carpeta de datos (se mira primero la carpeta de datos y
+  después `usr/bin/mods`).
 
 ```
-mods\
-  Mi Mod\romfs\...                                        la carpeta romfs del mod
-  Otro Mod\0100BC0018138000\romfs\...                     como viene para emuladores: también vale
-  _Apagado\romfs\...                                      un nombre que empieza por _ : apagado
+mods/
+  Mi Mod/romfs/...                                        la carpeta romfs del mod
+  Otro Mod/0100BC0018138000/romfs/...                     como viene para emuladores: también vale
+  _Apagado/romfs/...                                      un nombre que empieza por _ : apagado
 ```
 
 - El juego los lee al arrancar: un archivo del juego con la misma ruta se sustituye por el del mod, y uno que el juego no
   tiene se añade. No se copia nada y tu copia del juego no se toca: borrar la carpeta del mod lo deshace.
-- Van por orden alfabético: si dos mods cambian el mismo archivo, se usa el del primero. `lasrecomp.log` dice qué hizo
-  cada uno (sus líneas `[mods]`).
+- Van por orden alfabético: si dos mods cambian el mismo archivo, se usa el del primero. `lasrecomp.log` lista las
+  carpetas comprobadas (`[mods] checked: ...`) y qué hizo cada uno (sus líneas `[mods]`).
 - Una traducción sustituye el texto de uno de los idiomas del juego (sus tablas en
   `Data\StreamingAssets\data_tbl\lang\`), y el juego muestra solo el idioma que tiene elegido: elige ese en **Vídeo >
   Idioma del juego**. El port tiene los idiomas del juego como la consola, entre ellos Inglés (Reino Unido), Español

@@ -197,10 +197,11 @@ one in a folder of its own inside `mods/`:
 
 - **Windows:** in the game's folder, next to `smrpg-recomp.exe` (if you moved the data folder on the start screen, the
   data folder's `mods\` is checked first, then the one next to `smrpg-recomp.exe`).
-- **Linux (AppImage):** in the data folder (`$RECOMPLAUNCHER_DATA/mods` under RecompLauncher, otherwise
-  `$XDG_DATA_HOME/smrpg-recomp/mods`, `~/.local/share/smrpg-recomp/mods` by default) is checked first, then `mods/`
-  next to the `.AppImage` file.
-- **Linux (tar.xz):** in the data folder is checked first, then `mods/` next to the binary (`usr/bin/mods`).
+- **Linux (AppImage):** next to the `.AppImage` file (for example, `~/Games/mods/` next to
+  `~/Games/SMRPG-Recomp.AppImage`). The data folder's `mods/` (`$RECOMPLAUNCHER_DATA/mods` under RecompLauncher,
+  otherwise `$XDG_DATA_HOME/smrpg-recomp/mods`, `~/.local/share/smrpg-recomp/mods` by default) is checked first, then
+  the one next to the `.AppImage`.
+- **Linux (tar.xz):** next to the binary (`usr/bin/mods`), or in the data folder (checked first, then `usr/bin/mods`).
 
 ```
 mods/

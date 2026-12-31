@@ -49,7 +49,7 @@ lo prepara por ti. Tus archivos van a `~/.local/share/smrpg-recomp` (`$RECOMPLAU
 FSR, la generación de fotogramas de AMD y NVIDIA DLSS son solo para Windows.
 
 Los mods de los archivos del juego (RomFS) funcionan tal como vienen para emuladores: cada uno en su propia carpeta dentro
-de `mods\`, junto a `smrpg-recomp.exe`. Mira [Mods](GUIDE.es.md#mods) en la guía.
+de `mods/`, junto a `smrpg-recomp.exe` (o al `.AppImage` en Linux). Mira [Mods](GUIDE.es.md#mods) en la guía.
 
 <a href="https://recomplauncher.com/game/smrpg-recompiled"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
