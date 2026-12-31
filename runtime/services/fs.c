@@ -112,14 +112,14 @@ static void base_close(void) {
 }
 
 // ------------------------------------------------------------------ mods (SMRPG)
-// mods/<a mod>/ in the data root (next to the program), and next to the program too when the data root was moved on
-// the start screen (where a launcher puts them): each mod's romfs/ folder is laid over the game's files when the
-// game opens its data (romfs_layout_mods: a file with the same path is served from the mod, new ones are added). The
-// layouts mods come in on GameBanana and for emulators work as they are: "<mod>/romfs/...", the title ID's folder
-// "<mod>/0100bc0018138000/romfs/..." and Atmosphere's "<mod>/atmosphere/contents/0100BC0018138000/romfs/...": the
-// first romfs/ found, at most three folders down, never under another game's title ID. A mod whose folder name starts
-// with "_" is off (and hidden ones, with "."). In alphabetical order: when two mods change the same file, the first
-// one's is used.
+// mods/<a mod>/ in the data root (next to the program on Windows), next to the AppImage on Linux ($APPIMAGE), and next
+// to the program too when the data root was moved or in the tar.xz build (usr/bin/mods): each mod's romfs/ folder is
+// laid over the game's files when the game opens its data (romfs_layout_mods: a file with the same path is served from
+// the mod, new ones are added). The layouts mods come in on GameBanana and for emulators work as they are:
+// "<mod>/romfs/...", the title ID's folder "<mod>/0100bc0018138000/romfs/..." and Atmosphere's
+// "<mod>/atmosphere/contents/0100BC0018138000/romfs/...": the first romfs/ found, at most three folders down, never
+// under another game's title ID. A mod whose folder name starts with "_" is off (and hidden ones, with "."). In
+// alphabetical order: when two mods change the same file, the first one's is used.
 #define MODS_DIR "mods"
 #define MODS_MAX 64
 #define MODS_TITLE_ID "0100bc0018138000"
@@ -217,14 +217,54 @@ static bool same_dir(const char *a, const char *b) {  // (as written: slashes ei
     }
     return *a == *b;
 }
-// The mods that are on: the data root's mods/ first, then the program's own when the data root is elsewhere.
+static bool add_unique_dir(char dirs[][1100], int *ndirs, int max, const char *dir) {
+    if (*ndirs >= max || !dir || !dir[0]) return false;
+    for (int i = 0; i < *ndirs; i++)
+        if (same_dir(dirs[i], dir)) return false;
+    if ((size_t)snprintf(dirs[*ndirs], 1100, "%s", dir) >= 1100) return false;
+    (*ndirs)++;
+    return true;
+}
+#ifdef __linux__
+// Inside an AppImage, /proc/self/exe points into the temporary mount; the real .AppImage file is in $APPIMAGE.
+static bool appimage_mods_dir(char *out, size_t cap) {
+    const char *ai = getenv("APPIMAGE");
+    if (!ai || !*ai) return false;
+    const char *s = strrchr(ai, '/');
+    if (!s || s[1] == '\0') return false;
+    size_t dlen = s == ai ? 1 : (size_t)(s - ai);
+    if (dlen + sizeof("/" MODS_DIR) > cap) return false;
+    memcpy(out, ai, dlen);
+    snprintf(out + dlen, cap - dlen, "%s" MODS_DIR, s == ai ? "" : "/");
+    return true;
+}
+#endif
+// The mods that are on: the data root's mods/ first, then next to the AppImage (Linux), then next to the binary.
 static int mods_find(char **romfs, char **names, int max) {
-    int k = mods_find_in(MODS_DIR, romfs, names, 0, max);
+    char dirs[3][1100];
+    int ndirs = 0;
     char here[1100], beside[1100];
     const char *data = rt_data_root();
-    if (data && rt_resource(MODS_DIR, NULL, beside, sizeof beside) &&
-        snprintf(here, sizeof here, "%s/" MODS_DIR, data) < (int)sizeof here && !same_dir(here, beside))
-        k = mods_find_in(beside, romfs, names, k, max);
+    if (data && data[0] &&
+        snprintf(here, sizeof here, "%s%s" MODS_DIR, data, data[strlen(data) - 1] == '/' ? "" : "/") < (int)sizeof here)
+        add_unique_dir(dirs, &ndirs, 3, here);
+    else
+        add_unique_dir(dirs, &ndirs, 3, MODS_DIR);
+#ifdef __linux__
+    if (appimage_mods_dir(beside, sizeof beside)) add_unique_dir(dirs, &ndirs, 3, beside);
+#endif
+    if (rt_resource(MODS_DIR, NULL, beside, sizeof beside)) add_unique_dir(dirs, &ndirs, 3, beside);
+
+    char checked[3400] = "";
+    int k = 0;
+    for (int i = 0; i < ndirs; i++) {
+        struct stat sb;
+        bool exists = stat(dirs[i], &sb) == 0 && S_ISDIR(sb.st_mode);
+        size_t u = strlen(checked);
+        snprintf(checked + u, sizeof checked - u, "%s%s%s", i ? ", " : "", dirs[i], exists ? "" : " (missing)");
+        if (exists) k = mods_find_in(dirs[i], romfs, names, k, max);
+    }
+    LOG("[mods] checked: %s\n", checked);
     return k;
 }
 

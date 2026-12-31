@@ -193,21 +193,27 @@ same proportions and at least the same size.
 ## Mods
 
 Mods that change the game's files (its RomFS: models, textures, text, sounds) work as they do on emulators. Put each
-one in a folder of its own inside `mods\`, in the game's folder, next to `smrpg-recomp.exe` (if you moved the data
-folder on the start screen, its own `mods\` works too):
+one in a folder of its own inside `mods/`:
+
+- **Windows:** in the game's folder, next to `smrpg-recomp.exe` (if you moved the data folder on the start screen, the
+  data folder's `mods\` is checked first, then the one next to `smrpg-recomp.exe`).
+- **Linux (AppImage):** in the data folder (`$RECOMPLAUNCHER_DATA/mods` under RecompLauncher, otherwise
+  `$XDG_DATA_HOME/smrpg-recomp/mods`, `~/.local/share/smrpg-recomp/mods` by default) is checked first, then `mods/`
+  next to the `.AppImage` file.
+- **Linux (tar.xz):** in the data folder is checked first, then `mods/` next to the binary (`usr/bin/mods`).
 
 ```
-mods\
-  My Mod\romfs\...                                       the mod's romfs folder
-  Another Mod\0100BC0018138000\romfs\...                  as it comes for emulators: that works too
-  _Off For Now\romfs\...                                  a name that starts with _ : off
+mods/
+  My Mod/romfs/...                                       the mod's romfs folder
+  Another Mod/0100BC0018138000/romfs/...                 as it comes for emulators: that works too
+  _Off For Now/romfs/...                                 a name that starts with _ : off
 ```
 
 - The game reads them when it starts: a file of the game with the same path is replaced by the mod's, and one the game
   doesn't have is added. Nothing is copied and your copy of the game is never changed: deleting the mod's folder undoes
   it.
-- They go in alphabetical order: when two mods change the same file, the first one's is used. `lasrecomp.log` says what
-  each one did (its `[mods]` lines).
+- They go in alphabetical order: when two mods change the same file, the first one's is used. `lasrecomp.log` lists
+  the folders checked (`[mods] checked: ...`) and what each mod did (its `[mods]` lines).
 - A translation replaces the text of one of the game's languages (its tables in `Data\StreamingAssets\data_tbl\lang\`),
   and the game shows only the language it is set to: pick that one in **Video > Game language**. The port has the
   game's languages as the console has them, English (UK), Spanish (Latin America) and French (Canada) among them. When
