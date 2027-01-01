@@ -209,7 +209,7 @@ static int mods_find_in(const char *root, char **romfs, char **names, int k, int
     free_names(v, n);
     return k;
 }
-static bool same_dir(const char *a, const char *b) {  // (as written: slashes either way, letters without case)
+static bool same_path_text(const char *a, const char *b) {  // (as written: slashes either way, letters without case)
     for (; *a && *b; a++, b++) {
         char x = *a == '\\' ? '/' : *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a;
         char y = *b == '\\' ? '/' : *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
@@ -220,7 +220,7 @@ static bool same_dir(const char *a, const char *b) {  // (as written: slashes ei
 static bool add_unique_dir(char dirs[][1100], int *ndirs, int max, const char *dir) {
     if (*ndirs >= max || !dir || !dir[0]) return false;
     for (int i = 0; i < *ndirs; i++)
-        if (same_dir(dirs[i], dir)) return false;
+        if (same_path_text(dirs[i], dir) || rt_same_dir(dirs[i], dir)) return false;
     if ((size_t)snprintf(dirs[*ndirs], 1100, "%s", dir) >= 1100) return false;
     (*ndirs)++;
     return true;

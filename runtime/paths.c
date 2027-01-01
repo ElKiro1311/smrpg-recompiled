@@ -187,7 +187,7 @@ static bool overlap(const char *a, const char *b) {
     if (!resolve(a, ra, sizeof ra) || !resolve(b, rb, sizeof rb)) return true;
     return within(ra, rb) || within(rb, ra);
 }
-static bool same_dir(const char *a, const char *b) {
+bool rt_same_dir(const char *a, const char *b) {
     char ra[1100], rb[1100];
     return resolve(a, ra, sizeof ra) && resolve(b, rb, sizeof rb) && path_eq(ra, rb);
 }
@@ -282,7 +282,7 @@ static void finish_moves(const char *root, void (*progress)(int, double)) {
         join(p, sizeof p, other, MARK_PARTIAL);
         bool partial = exists(p);
         join(p, sizeof p, other, NOTE_FROM);
-        bool ours = partial || (read_line(p, back, sizeof back) && same_dir(back, root));
+        bool ours = partial || (read_line(p, back, sizeof back) && rt_same_dir(back, root));
         if (ours && !overlap(root, other)) remove_partial(other);
         remove(note);
     }
@@ -299,7 +299,7 @@ static void finish_moves(const char *root, void (*progress)(int, double)) {
                 else remove(e);
                 if (progress) progress(2, (double)(i + 1) / N_ENTRIES);
             }
-            if (!same_dir(other, g_home)) rmdir(other);  // (only if empty)
+            if (!rt_same_dir(other, g_home)) rmdir(other);  // (only if empty)
         }
         remove(note);
     }
@@ -547,7 +547,7 @@ void rt_data_target(const char *picked, RtDataTarget *t) {
     }
     // the folder itself when it's empty, LAS Recomp's data, or the platform's folder; otherwise a "LAS Recomp"
     // folder in it
-    if (same_dir(r, g_home) || usable_dir(r)) snprintf(t->path, sizeof t->path, "%s", r);
+    if (rt_same_dir(r, g_home) || usable_dir(r)) snprintf(t->path, sizeof t->path, "%s", r);
     else join(t->path, sizeof t->path, r, "" APP_NAME "");
     join(p, sizeof p, t->path, MARK_PARTIAL);
     t->has_data = has_entries(t->path) && !exists(p);
@@ -561,7 +561,7 @@ void rt_data_target(const char *picked, RtDataTarget *t) {
     else if (within(root, t->path)) snprintf(t->refuse, sizeof t->refuse, "That folder holds the data folder.");
     else if (in_app(r)) snprintf(t->refuse, sizeof t->refuse, "That folder is inside the app.");
     else if (!writable(r)) snprintf(t->refuse, sizeof t->refuse, "" APP_NAME " can't write to that folder.");
-    else if (!same_dir(t->path, g_home) && !usable_dir(t->path))
+    else if (!rt_same_dir(t->path, g_home) && !usable_dir(t->path))
         snprintf(t->refuse, sizeof t->refuse, "Choose an empty folder.");
 }
 
@@ -711,7 +711,7 @@ static bool check_tree(Move *m, const char *s, const char *d) {
 static bool point_to(const char *to) {
     char p[1100], r[1100];
     join(p, sizeof p, g_home, POINTER_FILE);
-    if (same_dir(to, g_home)) return remove(p) == 0 || !exists(p);
+    if (rt_same_dir(to, g_home)) return remove(p) == 0 || !exists(p);
     if (!resolve(to, r, sizeof r)) return false;
     mkdirs(g_home);
     return write_line(p, r);
