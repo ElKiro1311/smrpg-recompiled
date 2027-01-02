@@ -55,6 +55,7 @@
 #include <zstd.h>
 // (no path with the player's name in install.log, nor in what RecompLauncher's setup step reads and keeps)
 #include "../../runtime/log_redact.c"
+#include "../../runtime/gamebuild_jobs.h"  // (concurrent compiler count from cores, RAM and free memory)
 #include "../../runtime/platform/win_machine.h"  // (the PC's real processor: ARM)
 
 #ifndef INSTALLER_VERSION
@@ -1251,18 +1252,15 @@ static void build_progress(void *ctx, double f, const wchar_t *step) {
     }
 }
 
-// Concurrent compilations: the logical processors, but no more than the GB of RAM minus 2 (each compilation of a large
-// chunk takes around 0.5-1 GB) or than 64
+// Concurrent compilations: the logical processors, the GB of RAM minus 2, and what the free memory holds
+// (gamebuild_calc_jobs, shared with runtime/gamebuild.c; issue #38), clamped to 1..64.
 static int build_jobs(void) {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
     MEMORYSTATUSEX m = {sizeof m};
     GlobalMemoryStatusEx(&m);
-    // (with the memory free right now, not the total: measured, 16 threads reach ~4.6 GB, but a large chunk asks for ~1
-    // GB)
-    int cores = (int)si.dwNumberOfProcessors, ram = (int)(m.ullTotalPhys >> 30) - 2, avail = (int)(m.ullAvailPhys >> 29);
-    int j = cores < ram ? cores : ram;
-    if (avail < j) j = avail;  // (2 per free GB)
+    int cores = (int)si.dwNumberOfProcessors;
+    int j = gamebuild_calc_jobs(cores, (long long)m.ullTotalPhys, (long long)m.ullAvailPhys);
     wchar_t e[16];
     if (GetEnvironmentVariableW(L"SMRPG_BUILD_THREADS", e, 16) && _wtoi(e) > 0) j = _wtoi(e);  // (pruebas)
     return j < 1 ? 1 : j > 64 ? 64 : j;
@@ -1305,9 +1303,12 @@ static bool build_game(const wchar_t *dest, double f0, double f1) {
     }
     if (!build) return fail(L"The game builder (%ls\\builder\\builder.dll) is not from this version.", dest);
     int jobs = build_jobs();
+    MEMORYSTATUSEX ms = {sizeof ms};
+    GlobalMemoryStatusEx(&ms);
     g_bf0 = f0, g_bf1 = f1, g_bt0 = GetTickCount();
     set_status(f0, L"Building the game code on this PC: starting…");
-    logf_("builder: in this process, %d compiler threads", jobs);
+    logf_("builder: in this process, %d compiler threads (%llu MB available of %llu MB RAM)", jobs,
+          (unsigned long long)(ms.ullAvailPhys >> 20), (unsigned long long)(ms.ullTotalPhys >> 20));
     typedef void (*SetTrFn)(const wchar_t *(*)(const wchar_t *));
     SetTrFn set_tr = (SetTrFn)(void *)GetProcAddress(g_builder, "builder_set_tr");  // (its texts, in this window's language)
     if (set_tr) set_tr(tr);

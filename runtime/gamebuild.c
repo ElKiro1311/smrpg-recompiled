@@ -1,6 +1,7 @@
 // Builds the game code library on the player's machine (runtime/gamebuild.h).
 #include "app_name.h"
 #include "gamebuild.h"
+#include "gamebuild_jobs.h"
 #include "build_cache.h"
 
 #include <dirent.h>
@@ -135,6 +136,15 @@ static void sleep_ms(int ms) { plat_sleep_until_ns(plat_now_ns() + (uint64_t)ms 
 // (issue #39: a log whose first line alone had the time). run_build sets g_jobs; 0 = not known (before it).
 static int g_jobs;
 
+long long gamebuild_avail_bytes(void) {
+#ifdef _WIN32
+    MEMORYSTATUSEX m = {sizeof m};
+    return GlobalMemoryStatusEx(&m) ? (long long)m.ullAvailPhys : -1;
+#else
+    return (long long)mem_info_value("/proc/meminfo", "MemAvailable");
+#endif
+}
+
 // "<when>, <jobs> jobs, <free> available" (jobs left out when unknown): MemAvailable on Linux, what Windows says
 // is available; "free memory unknown" where neither tells it (macOS)
 void gamebuild_context(char *out, size_t n, int jobs) {
@@ -147,14 +157,8 @@ void gamebuild_context(char *out, size_t n, int jobs) {
     localtime_r(&t, &tmv);
 #endif
     strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &tmv);
-    long long free_mb = -1;
-#ifdef _WIN32
-    MEMORYSTATUSEX m = {sizeof m};
-    if (GlobalMemoryStatusEx(&m)) free_mb = (long long)(m.ullAvailPhys >> 20);
-#else
-    int64_t v = mem_info_value("/proc/meminfo", "MemAvailable");
-    if (v >= 0) free_mb = (long long)(v >> 20);
-#endif
+    long long free_b = gamebuild_avail_bytes();
+    long long free_mb = free_b >= 0 ? free_b >> 20 : -1;
     char avail[48];
     if (free_mb >= 0) snprintf(avail, sizeof avail, "%lld MB available", free_mb);
     else snprintf(avail, sizeof avail, "free memory unknown");
@@ -496,17 +500,9 @@ static PlatProc start_compile(const Tools *t, const Unit *u) {
 }
 
 // ------------------------------------------------------------------ how many compilers at once
-// (issue #39) A thread and a free 768 MB each. Measured building the game's 1058 files with 13 compilers at once (16
-// threads, 10 GB, -g0): half of them stay under 200 MB and 99% under 850 MB, one takes 2.6 GB, and all of them with
-// the generator never passed 5.7 GB (some 450 MB a job) with jobs / 4; 6.0 GB with jobs / 3. A PC with the memory to spare gets as many as before.
-#define JOB_BYTES (768ll << 20)
-
+// (issues #38, #39) Shared formula in gamebuild_jobs.h (also used by tools/installer/installer.c).
 int gamebuild_jobs(int threads, long long ram_bytes, long long avail_bytes) {
-    int ram_gb = ram_bytes > 0 ? (int)(ram_bytes >> 30) : 4;
-    int jobs = threads < 1 ? 1 : threads;
-    if (jobs > ram_gb - 2) jobs = ram_gb - 2 > 1 ? ram_gb - 2 : 1;
-    if (avail_bytes > 0 && avail_bytes / JOB_BYTES < jobs) jobs = avail_bytes >= JOB_BYTES ? (int)(avail_bytes / JOB_BYTES) : 1;
-    return jobs;
+    return gamebuild_calc_jobs(threads, ram_bytes, avail_bytes);
 }
 
 // "Compiling <done> of <total> files...": a rotating set of buffers, because one progress consumer (the start
@@ -822,6 +818,7 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
             char opt[1200];
             add(&a, t.cc);
             add(&a, "lld-link");
+            add(&a, "/threads:1");  // (issue #38: avoid extra memory overhead while linking)
             snprintf(opt, sizeof opt, "@%s" SEP "link.rsp", t.zig_rt);
             add(&a, opt);
             snprintf(opt, sizeof opt, "-LIBPATH:%s", t.zig_rt);
@@ -843,7 +840,7 @@ static bool run_build(const char *game_dir, const GameBuildOpts *o, char *why, s
                 // Android port does
                 add(&a, t.cc);
                 add(&a, "ld.lld");
-                add_split(&a, "--error-limit=0 --build-id=none --eh-frame-hdr -z now -z relro -shared");
+                add_split(&a, "--error-limit=0 --build-id=none --eh-frame-hdr -z now -z relro -shared --threads=1");
 #ifdef __aarch64__
                 add_split(&a, "-m aarch64linux");
 #else

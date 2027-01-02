@@ -177,6 +177,17 @@ with tempfile.TemporaryDirectory() as temporary:
         assert jobs(16,64*GB,56*GB)==16 and jobs(32,128*GB,100*GB)==32  # memory to spare: as before
         assert jobs(16,handheld,0)==13 and jobs(16,handheld,-1)==13  # not known (macOS): as before
         assert jobs(16,4*GB,0)==2 and jobs(16,2*GB,0)==1 and jobs(16,0,0)==2 and jobs(0,handheld,0)==1
+        # Simulated 8 GB PC (issue #38): free memory caps concurrency (768 MB each) so preparing avoids swapping
+        pc8=8*GB
+        assert jobs(16,pc8,6*GB)==6  # plenty free: capped by RAM - 2
+        assert jobs(16,pc8,4*GB)==5  # 4 GB / 768 MB = 5
+        assert jobs(16,pc8,3*GB)==4  # 3 GB / 768 MB = 4 (old installer gave 6)
+        assert jobs(16,pc8,2*GB)==2  # 2 GB / 768 MB = 2 (old installer gave 4)
+        assert jobs(16,pc8,1536*MB)==2
+        assert jobs(16,pc8,1*GB)==1  # 1 GB / 768 MB = 1 (old installer gave 2)
+        assert jobs(16,pc8,500*MB)==1
+        assert jobs(4,pc8,6*GB)==4  # capped by CPU threads
+        assert jobs(16,7800*MB,3*GB)==4  # ~7.6 GB usable RAM, 3 GB free
         # Which piece goes next (issue #39): the ones with a big function first, the biggest first, with only so many of
         # the really heavy ones at once (their compilers take gigabytes); the rest in the order they came
         max_heavy=library.gamebuild_max_heavy

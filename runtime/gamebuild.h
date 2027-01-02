@@ -20,6 +20,8 @@ typedef struct {
 // How many compilers to run at once: the CPU's threads, no more than the GB of RAM minus 2 (the start screen's rule),
 // and no more than the memory free right now holds. ram_bytes: 0 = unknown; avail_bytes: 0 or less = not known.
 int gamebuild_jobs(int threads, long long ram_bytes, long long avail_bytes);
+// Physical memory free right now in bytes, or -1 if unknown (e.g. macOS).
+long long gamebuild_avail_bytes(void);
 // Which waiting piece to compile next: its index in biggest (the size of each one's largest function, in the order
 // they came), -1 when n is 0. heavy: how many compiling now have a heavy function; max_heavy: how many may.
 int gamebuild_pick(const unsigned long long *biggest, int n, int heavy, int max_heavy);

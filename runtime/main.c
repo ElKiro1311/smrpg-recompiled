@@ -238,8 +238,8 @@ static void log_startup_info(void) {
 // (SMRPG) --build-game <game files folder>: the installer (tools/installer) builds the game code here, without a
 // window: gamebuild_run (the lasgen generator and the zig compiler that ship with the program, as in LASRecomp's start
 // screen) with its progress on standard output, one line every time a thousandth or the step changes: "progress <0..1>
-// <step>"; at the end "done" (code 0) or "error <why>" (code 1). Concurrent compilers: the logical cores, but no more
-// than the GB of RAM minus 2 (like the start screen); LARECOMP_BUILD_JOBS sets them.
+// <step>"; at the end "done" (code 0) or "error <why>" (code 1). Concurrent compilers: the logical cores, no more
+// than the GB of RAM minus 2, and no more than the free memory holds (issue #38); LARECOMP_BUILD_JOBS sets them.
 #include "gamebuild.h"
 static void build_cli_progress(double f, const char *step) {
     static int last = -1;
@@ -252,8 +252,9 @@ static void build_cli_progress(double f, const char *step) {
     fflush(stdout);
 }
 static int build_game_cli(const char *game_dir) {
-    int cores = SDL_GetNumLogicalCPUCores(), ram_gb = SDL_GetSystemRAM() / 1024;
-    int jobs = cores < ram_gb - 2 ? cores : ram_gb - 2 > 1 ? ram_gb - 2 : 1;
+    int cores = SDL_GetNumLogicalCPUCores();
+    long long ram = (long long)SDL_GetSystemRAM() << 20;
+    int jobs = gamebuild_jobs(cores, ram, gamebuild_avail_bytes());
     if (getenv("LARECOMP_BUILD_JOBS") && atoi(getenv("LARECOMP_BUILD_JOBS")) > 0) jobs = atoi(getenv("LARECOMP_BUILD_JOBS"));
     { char ctx[128]; gamebuild_context(ctx, sizeof ctx, jobs);  // (every [gamebuild] line: when, how many compilers, free memory)
       LOG("[gamebuild] %s: from the installer: %s, %d compilers at a time\n", ctx, game_dir, jobs); }
