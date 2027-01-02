@@ -551,8 +551,9 @@ static Action page_choose(float s, ImVec2 ds) {
     Action a = NONE;
     headline(tr("Set up your copy of Super Mario RPG"));
     lines(tr("Choose the folder of your own extracted copy of the game: the one with exefs and romfs inside. Its files "
-             "are copied here and the game code is built for this PC, which takes from about 10 minutes to an hour. "
-             "Your copy is not changed."));
+             "are copied here and the game code is built for this PC (from about 15 minutes on a fast PC to 80-90 "
+             "minutes on a Steam Deck). The largest files go first, so the bar moves slowly at first and speeds up "
+             "later. Your copy is not changed."));
     std::string err;
     {
         std::lock_guard<std::mutex> l(g_pick_lock);
@@ -601,7 +602,8 @@ static Action page_working(float s, ImVec2 ds) {
     if (!step.empty()) lines(step.c_str());
     lines(b);
     ImGui::Spacing();
-    lines(tr("The game starts on its own when this is done. Cancelling keeps what is done so far."));
+    lines(tr("The largest files go first, so the bar moves slowly at first and speeds up later. The game starts on "
+             "its own when this is done. Cancelling keeps what is done so far."));
     bottom(ds);
     if (g_cancel) {
         ImGui::BeginDisabled();

@@ -1825,8 +1825,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         CTRL(L"STATIC", L"", 0, ID_I2);
         CTRL(L"BUTTON", tr(L"Create shortcuts (desktop and Start menu)"), BS_AUTOCHECKBOX | WS_TABSTOP, ID_LINKS);
         CTRL(PROGRESS_CLASSW, L"", 0, ID_PROG);
-        CTRL(L"STATIC", tr(L"Choose the folder of your copy of the game and press Install. It takes 10 to 20 minutes: "
-                        L"the game code is built on your PC."), 0, ID_STATUS);
+        CTRL(L"STATIC", tr(L"Choose the game folder and press Install. The largest files go first, so the bar speeds up "
+                        L"later (about 15 minutes or more)."), 0, ID_STATUS);
         CTRL(L"BUTTON", tr(L"Play"), WS_TABSTOP, ID_PLAY);
         CTRL(L"BUTTON", tr(L"Install"), BS_DEFPUSHBUTTON | WS_TABSTOP, ID_GO);
         SendDlgItemMessageW(w, ID_PROG, PBM_SETRANGE32, 0, 1000);

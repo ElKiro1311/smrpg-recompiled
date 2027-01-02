@@ -10,9 +10,9 @@ Setting up (the first time)
   A window asks for your own extracted copy of the game: the folder with exefs and romfs inside (Super Mario RPG 1.0.0
   or 1.0.1). Choose it with "Choose folder...", type its path in the field and press "Use this folder", or drop the
   folder on the window. The window checks the copy, copies its files into the data folder (hard links when it is on the
-  same drive; your copy is not changed) and builds the game code there for this PC: from about 10 minutes to an hour,
-  depending on the PC. A bar shows how far it is. When it is ready, the game starts by itself after 10 seconds (any key
-  or button stops the countdown; then press Play).
+  same drive; your copy is not changed) and builds the game code there for this PC: from about 15 minutes on a fast PC
+  to 80-90 minutes on a Steam Deck. The largest files go first, so the bar moves slowly at first and speeds up later.
+  When it is ready, the game starts by itself after 10 seconds (any key or button stops the countdown; then press Play).
   - Cancel, or closing the window, keeps what was done: "Go on", or the next start, goes on from there.
   - If something is wrong (another version of the game, an incomplete copy, not enough free space...), the window says
     why and offers "Try again" and "Choose another folder".

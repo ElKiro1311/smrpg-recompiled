@@ -1035,10 +1035,12 @@
 {"Set up your copy of Super Mario RPG",
  "Prepara tu copia de Super Mario RPG"},
 {"Choose the folder of your own extracted copy of the game: the one with exefs and romfs inside. Its files are copied "
- "here and the game code is built for this PC, which takes from about 10 minutes to an hour. Your copy is not changed.",
+ "here and the game code is built for this PC (from about 15 minutes on a fast PC to 80-90 minutes on a Steam Deck). "
+ "The largest files go first, so the bar moves slowly at first and speeds up later. Your copy is not changed.",
  "Elige la carpeta de tu propia copia del juego ya extraída: la que tiene exefs y romfs dentro. Sus archivos se copian "
- "aquí y el código del juego se compila para este PC, lo que tarda entre unos 10 minutos y una hora. Tu copia no se "
- "cambia."},
+ "aquí y el código del juego se compila para este PC (desde unos 15 minutos en un PC rápido hasta 80-90 minutos en una "
+ "Steam Deck). Los archivos grandes van primero, así que la barra avanza despacio al principio y acelera después. Tu "
+ "copia no se cambia."},
 {"or type its path here, or drop the folder on this window",
  "o escribe aquí su ruta, o suelta la carpeta en esta ventana"},
 {"Use this folder",
@@ -1061,8 +1063,10 @@
  "Compilando el código del juego para este PC"},
 {"%ld min %ld s",
  "%ld min %ld s"},
-{"The game starts on its own when this is done. Cancelling keeps what is done so far.",
- "El juego empieza solo cuando esto acabe. Si cancelas, se guarda lo hecho hasta ahora."},
+{"The largest files go first, so the bar moves slowly at first and speeds up later. The game starts on its own when "
+ "this is done. Cancelling keeps what is done so far.",
+ "Los archivos grandes van primero, así que la barra avanza despacio al principio y acelera después. El juego empieza "
+ "solo cuando esto acabe. Si cancelas, se guarda lo hecho hasta ahora."},
 {"Cancelling...",
  "Cancelando..."},
 {"Cancel",

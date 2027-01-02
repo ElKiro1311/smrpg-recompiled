@@ -30,7 +30,8 @@ Descarga `SMRPG-Recomp-Installer-<versión>.exe` de la
 [última release](https://github.com/ElKiro1311/smrpg-recompiled/releases/latest). En su ventana eliges la carpeta de tu
 copia del juego ya extraída (la que trae `exefs` y `romfs`; la carpeta de justo encima también sirve) y dónde instalar. El instalador comprueba que es una copia
 completa de la versión 1.0.0 o 1.0.1, la pone en la instalación (con enlaces duros si está en la misma unidad, sin ocupar el doble) y
-construye allí el código del juego: de 10 a 20 minutos. Pide Windows 10 u 11 de 64 bits y una tarjeta gráfica con
+construye allí el código del juego: unos 15 minutos en un PC rápido, más en uno antiguo (los archivos grandes van primero,
+así que la barra acelera después). Pide Windows 10 u 11 de 64 bits y una tarjeta gráfica con
 Vulkan 1.3. Las Radeon R9 200/300 y anteriores no sirven en Windows: su último controlador se queda en Vulkan 1.2. Con Windows en español, el instalador sale en español.
 
 Guía, controles y ajustes recomendados: [`GUIDE.es.md`](GUIDE.es.md). El menú sale en español si el idioma del juego
@@ -42,11 +43,12 @@ cual, sin instalador), te pide la misma carpeta extraída, hace la misma prepara
 
 En **Linux** (beta; glibc 2.35 o posterior, Vulkan 1.3, x86-64 con AVX2): descarga `SMRPG-Recomp-<versión>-Linux-x64.AppImage`
 (o el `.tar.xz` de la misma carpeta y su `AppRun`) y ábrelo con doble clic. La primera vez, una ventana te pide tu copia
-del juego ya extraída (la carpeta con `exefs` y `romfs`), la comprueba y compila el código del juego en tu PC (de unos
-10 minutos a una hora), y el juego empieza. Si el doble clic no lo abre, permite ejecutar el archivo como programa en
-sus Propiedades. Steam Deck, actualizar y quitarlo: [`LEEME-linux.txt`](tools/linux/LEEME-linux.txt). RecompLauncher
-lo prepara por ti. Tus archivos van a `~/.local/share/smrpg-recomp` (`$RECOMPLAUNCHER_DATA` con RecompLauncher). AMD
-FSR, la generación de fotogramas de AMD y NVIDIA DLSS son solo para Windows.
+del juego ya extraída (la carpeta con `exefs` y `romfs`), la comprueba y compila el código del juego en tu PC (desde
+unos 15 minutos en un PC rápido hasta 80-90 minutos en una Steam Deck; los archivos grandes van primero, así que la
+barra avanza despacio al principio y acelera después), y el juego empieza. Si el doble clic no lo abre, permite ejecutar
+el archivo como programa en sus Propiedades. Steam Deck, actualizar y quitarlo: [`LEEME-linux.txt`](tools/linux/LEEME-linux.txt).
+RecompLauncher lo prepara por ti. Tus archivos van a `~/.local/share/smrpg-recomp` (`$RECOMPLAUNCHER_DATA` con
+RecompLauncher). AMD FSR, la generación de fotogramas de AMD y NVIDIA DLSS son solo para Windows.
 
 Los mods de los archivos del juego (RomFS) funcionan tal como vienen para emuladores: cada uno en su propia carpeta dentro
 de `mods/`, junto a `smrpg-recomp.exe` (o al `.AppImage` en Linux). Mira [Mods](GUIDE.es.md#mods) en la guía.

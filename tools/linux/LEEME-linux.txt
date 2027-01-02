@@ -10,10 +10,10 @@ Preparar (la primera vez)
   Se abre una ventana que te pide tu propia copia del juego ya extraída: la carpeta con exefs y romfs dentro (Super
   Mario RPG 1.0.0 o 1.0.1). Elígela con «Elegir carpeta...», escribe su ruta en el campo y pulsa «Usar esta carpeta», o
   suelta la carpeta en la ventana. La ventana comprueba la copia, copia sus archivos a la carpeta de datos (con enlaces
-  duros si está en el mismo disco; tu copia no se cambia) y allí compila el código del juego para este PC: de unos 10
-  minutos a una hora, según el PC. Una barra muestra cómo va. Cuando está listo, el juego empieza solo a los 10
-  segundos (cualquier tecla o botón detiene la cuenta atrás; luego pulsa «Jugar»). Con el sistema en español, la
-  ventana sale en español.
+  duros si está en el mismo disco; tu copia no se cambia) y allí compila el código del juego para este PC: desde unos
+  15 minutos en un PC rápido hasta 80-90 minutos en una Steam Deck. Los archivos grandes van primero, así que la barra
+  avanza despacio al principio y acelera después. Cuando está listo, el juego empieza solo a los 10 segundos (cualquier
+  tecla o botón detiene la cuenta atrás; luego pulsa «Jugar»). Con el sistema en español, la ventana sale en español.
   - Cancelar, o cerrar la ventana, guarda lo hecho: «Seguir», o la próxima vez que lo abras, sigue desde ahí.
   - Si algo va mal (otra versión del juego, una copia incompleta, falta de espacio...), la ventana dice por qué y
     ofrece «Reintentar» y «Elegir otra carpeta».

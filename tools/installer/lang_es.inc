@@ -212,10 +212,10 @@
  L"2. Carpeta de instalación"},
 {L"Create shortcuts (desktop and Start menu)",
  L"Crear accesos directos (escritorio y menú Inicio)"},
-{L"Choose the folder of your copy of the game and press Install. It takes 10 to 20 minutes: the game code is "
- L"built on your PC.",
- L"Elige la carpeta de tu copia del juego y pulsa Instalar. Tarda de 10 a 20 minutos: el código del juego se "
- L"construye en tu PC."},
+{L"Choose the game folder and press Install. The largest files go first, so the bar speeds up later (about 15 "
+ L"minutes or more).",
+ L"Elige la carpeta del juego y pulsa Instalar. Los archivos grandes van primero, así que la barra acelera después "
+ L"(unos 15 min o más)."},
 {L"Cancel the installation? What was already done is kept: installing again goes on from there.",
  L"¿Cancelar la instalación? Lo ya hecho se guarda: volver a instalar sigue desde ahí."},
 {L"Cancel the installation and close? What was already done is kept.",

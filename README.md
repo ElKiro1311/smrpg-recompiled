@@ -31,7 +31,8 @@ Download `SMRPG-Recomp-Installer-<version>.exe` from the
 [latest release](https://github.com/ElKiro1311/smrpg-recompiled/releases/latest). In its window you choose the folder
 with your extracted copy of the game (the one with `exefs` and `romfs`; the folder just above it works too) and where to install. The installer checks that
 it is a complete copy of version 1.0.0 or 1.0.1, puts it into the installation (with hard links if it is on the same drive, so it takes
-no extra space) and builds the game's code there: 10 to 20 minutes. It needs 64-bit Windows 10 or 11 and a graphics card
+no extra space) and builds the game's code there: about 15 minutes on a fast PC, longer on older ones (the largest files
+go first, so the bar speeds up later). It needs 64-bit Windows 10 or 11 and a graphics card
 with Vulkan 1.3. AMD Radeon R9 200/300 series cards and older ones don't work on Windows: their last driver stops at
 Vulkan 1.2.
 
@@ -44,7 +45,8 @@ itself, no installer), asks for the same extracted folder, runs the same setup w
 On **Linux** (beta; glibc 2.35 or newer, Vulkan 1.3, x86-64 with AVX2): download `SMRPG-Recomp-<version>-Linux-x64.AppImage`
 (or the `.tar.xz` of the same folder and its `AppRun`) and double-click it. The first time, a window asks for your
 extracted copy of the game (the folder with `exefs` and `romfs`), checks it and builds the game's code on your PC (from
-about 10 minutes to an hour), and the game starts. If the double click doesn't start it, allow the file to run as a
+about 15 minutes on a fast PC to 80-90 minutes on a Steam Deck; the largest files go first, so the bar moves slowly at
+first and speeds up later), and the game starts. If the double click doesn't start it, allow the file to run as a
 program in its Properties. Steam Deck, updating and removing it: [`README-linux.txt`](tools/linux/README-linux.txt).
 RecompLauncher sets it up for you. Your files go to `~/.local/share/smrpg-recomp` (`$RECOMPLAUNCHER_DATA` under
 RecompLauncher). AMD FSR, AMD frame generation and NVIDIA DLSS are Windows-only.
