@@ -735,6 +735,8 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
 // small window (256 MB on a GTX 1060): once it's full, later chunks go to system memory (issue #45: it stopped the
 // game with "out of device memory").
 #define CHUNK_SIZE (64ull << 20)
+#define RING_CAP_MIN (256ull << 20)
+#define RING_CAP_MAX (1024ull << 20)
 // pin: (stereoscopic 3D) written during the left eye's run of a list, whose copies the right eye's run shares
 // (guest_copy_ex): not recycled until that run is over, whatever its seq says (eye_share_end)
 typedef struct { VkBuffer buf; VmaAllocation mem; uint8_t *ptr; uint64_t size, used, seq; bool pin; } Chunk;
@@ -748,6 +750,77 @@ void vk_ring_count(uint32_t *n, uint64_t *bytes, uint32_t *sys_n, uint64_t *sys_
     *bytes = atomic_load(&ring_bytes);
     *sys_n = atomic_load(&ring_sys_count);
     *sys_bytes = atomic_load(&ring_sys_bytes);
+}
+
+// (SMRPG, issue #37) Upload ring cap (0: unlimited) from the GPU's device-local and system memory heaps (bytes), or
+// LARECOMP_VK_RING_CAP_MB. Sized to 1/8 of the smaller non-zero heap (since the ring spills from the BAR window to
+// system memory), clamped to [256, 1024] MB and rounded down to CHUNK_SIZE.
+static uint64_t ring_calc_cap(uint64_t vram_size, uint64_t sys_size, const char *env_cap_mb) {
+    if (env_cap_mb) {
+        long long mb = atoll(env_cap_mb);
+        return mb > 0 ? (uint64_t)mb << 20 : 0;
+    }
+    uint64_t basis = vram_size;
+    if (sys_size && (!basis || sys_size < basis)) basis = sys_size;
+    if (!basis) return 512ull << 20;
+    uint64_t cap = basis / 8;
+    if (cap < RING_CAP_MIN) cap = RING_CAP_MIN;
+    if (cap > RING_CAP_MAX) cap = RING_CAP_MAX;
+    return cap & ~(CHUNK_SIZE - 1);
+}
+
+static uint64_t ring_cap_bytes(void) {
+    static int init;
+    static uint64_t cap;
+    if (init) return cap;
+    init = 1;
+    uint64_t vram = 0, sys = 0;
+    if (g_vk.vma) {
+        const VkPhysicalDeviceMemoryProperties *mp;
+        vmaGetMemoryProperties(g_vk.vma, &mp);
+        bool heap_hv[VK_MAX_MEMORY_HEAPS] = {0};
+        for (uint32_t i = 0; i < mp->memoryTypeCount; i++)
+            if (mp->memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+                heap_hv[mp->memoryTypes[i].heapIndex] = true;
+        for (uint32_t i = 0; i < mp->memoryHeapCount; i++) {
+            uint64_t sz = mp->memoryHeaps[i].size;
+            if (mp->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+                if (sz > vram) vram = sz;
+            } else if (heap_hv[i] && sz > sys) {
+                sys = sz;
+            }
+        }
+    }
+    const char *env = getenv("LARECOMP_VK_RING_CAP_MB");
+    cap = ring_calc_cap(vram, sys, env);
+    if (cap)
+        LOG("[vk] transient ring: cap %llu MB (%llu chunks; device-local %llu MB, system %llu MB%s)\n",
+            (unsigned long long)(cap >> 20), (unsigned long long)(cap / CHUNK_SIZE),
+            (unsigned long long)(vram >> 20), (unsigned long long)(sys >> 20),
+            env ? ", LARECOMP_VK_RING_CAP_MB" : "");
+    else
+        LOG("[vk] transient ring: cap off (LARECOMP_VK_RING_CAP_MB)\n");
+    return cap;
+}
+
+static bool ring_at_cap(uint64_t cap, uint64_t total, int n, uint64_t need) {
+    return cap && n > 0 && total + need > cap;
+}
+
+static int ring_find_free(uint64_t done, uint64_t size, bool skip_pin) {
+    for (int i = 0; i < nchunks; i++)
+        if (i != active && chunks[i].seq <= done && (!skip_pin || !chunks[i].pin) && chunks[i].size >= size)
+            return i;
+    return -1;
+}
+
+// Whether waiting for submit_seq can free a chunk for `size` (excludes chunks pinned by eye_share or belonging to
+// the current unsubmitted submission).
+static bool ring_has_inflight(uint64_t done, uint64_t issued, uint64_t size) {
+    for (int i = 0; i < nchunks; i++)
+        if (i != active && !chunks[i].pin && chunks[i].seq > done && chunks[i].seq <= issued && chunks[i].size >= size)
+            return true;
+    return false;
 }
 
 static int new_chunk(uint64_t size) {
@@ -854,21 +927,54 @@ VkSpan vk_transient(uint64_t size, uint64_t align) {
         }
     }
     uint64_t done = vk_completed_seq();
-    int pick = -1;
-    for (int i = 0; i < nchunks; i++)
-        if (i != active && chunks[i].seq <= done && !chunks[i].pin && chunks[i].size >= size) { pick = i; break; }
-    if (pick < 0) pick = new_chunk(size > CHUNK_SIZE ? size : CHUNK_SIZE);
-    if (pick < 0) {  // no memory for another chunk (a GTX 1060 with 6 GB: issue #45): wait for the work already submitted,
-        // which frees the chunks only it used, and take one of those (the recording in progress keeps its own)
-        eye_share_drop();  // (and the left eye's copies are not kept for the right eye's run: its chunks are free too)
-        vk_wait_seq(submit_seq);
-        done = vk_completed_seq();
-        for (int i = 0; i < nchunks; i++)
-            if (i != active && chunks[i].seq <= done && chunks[i].size >= size) { pick = i; break; }
+    int pick = ring_find_free(done, size, true);
+    if (pick < 0) {
+        uint64_t need = size > CHUNK_SIZE ? size : CHUNK_SIZE;
+        uint64_t cap = ring_cap_bytes();
+        uint64_t total = atomic_load(&ring_bytes);
+        bool capped = ring_at_cap(cap, total, nchunks, need);
+        bool waited = false;
+        if (capped && ring_has_inflight(done, submit_seq, size)) {
+            // (SMRPG, issue #37) Wait for already-submitted GPU work to free a chunk instead of growing past the cap.
+            eye_share_drop();
+            wait_why = "transient ring cap";
+            vk_wait_seq(submit_seq);
+            waited = true;
+            done = vk_completed_seq();
+            pick = ring_find_free(done, size, false);
+            if (pick >= 0) {
+                static int nlog_cap;
+                if (nlog_cap++ < 5)
+                    LOG("[vk] transient ring: reached %llu MB cap (%d chunks, %llu MB), waited for the GPU and reused chunk %d\n",
+                        (unsigned long long)(cap >> 20), nchunks, (unsigned long long)(total >> 20), pick);
+            }
+        }
+        if (pick < 0 && !capped) pick = new_chunk(need);
+        if (pick < 0 && capped) {
+            // Every chunk is active, pinned, smaller than `size`, or used by the current unsubmitted submission:
+            // waiting cannot free one, so bypass the cap rather than deadlock or crash.
+            static int nlog_over;
+            if (nlog_over++ < 5)
+                LOG("[vk] transient ring: over %llu MB cap (%llu MB, %d chunks) for the pending submission (%llu MB needed)\n",
+                    (unsigned long long)(cap >> 20), (unsigned long long)(total >> 20), nchunks,
+                    (unsigned long long)(size >> 20));
+            pick = new_chunk(need);
+        }
+        if (pick < 0 && !waited) {  // no memory for another chunk (a GTX 1060 with 6 GB: issue #45, or capped with
+            // every in-flight chunk pinned): wait for the work already submitted, which frees the chunks only it used
+            // (ignoring pin), and take one of those (the recording in progress keeps its own)
+            eye_share_drop();  // (and the left eye's copies are not kept for the right eye's run: its chunks are free too)
+            wait_why = "transient ring";
+            vk_wait_seq(submit_seq);
+            done = vk_completed_seq();
+            pick = ring_find_free(done, size, false);
+            if (pick >= 0) {
+                static int nlog;
+                if (nlog++ < 5) LOG("[vk] transient ring: reused chunk %d after waiting for the GPU\n", pick);
+            }
+        }
         if (pick < 0) FATAL("the graphics card ran out of memory for uploads (%llu MB needed, %d chunks in use)\n",
                             (unsigned long long)(size >> 20), nchunks);
-        static int nlog;
-        if (nlog++ < 5) LOG("[vk] transient ring: reused chunk %d after waiting for the GPU\n", pick);
     }
     active = pick;
     chunks[pick].used = size;
