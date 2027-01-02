@@ -140,7 +140,8 @@ GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | (shasum -a 256
 GAMELIB_SAME := 69cfa69b6a55a9b9:6a7518295c844a25 5c7cb8136c4e3fba:dbd343898903f5dd \
                 c760a9b43de779c9:6a7518295c844a25 4507c27484eba775:dbd343898903f5dd \
                 ba36618e9a47751a:6792ec6eda6be86b fb95e92dca0ea157:14436331fcc29a73 \
-                9b09110d77e199d2:6792ec6eda6be86b b861e7c41c1b73e9:14436331fcc29a73
+                9b09110d77e199d2:6792ec6eda6be86b b861e7c41c1b73e9:14436331fcc29a73 \
+                cd9bf07d0d2c08e4:005e0e5383d77a93 5d5758c63e7c792e:67f19a00d99b8b2c
 GAMELIB_ID := $(or $(patsubst $(GAMELIB_ID):%,%,$(filter $(GAMELIB_ID):%,$(GAMELIB_SAME))),$(GAMELIB_ID))
 # The library's own id adds the game's main build ID (what `make gen` generated from: $(GEN)/main/main_build_id.txt),
 # so game code for another game version is never loaded (runtime/gamelib.h gamelib_full_id)

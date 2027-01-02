@@ -57,10 +57,19 @@
 #define FWE_UPDATE smrpg_addr(0x7001d935a0ull)              // FadeWithEffect.Update (the title -> movie fade to white)
 #define ENC_UPDATE smrpg_addr(0x7001d93270ull)              // EncountEffect.Update (the transition from the field into battle)
 #define GO_TRANSFORM smrpg_addr(0x700179b4c0ull)            // GameObject.get_transform
+#define MENU_LATE_UPDATE smrpg_addr(0x7001d0fbe0ull)        // UI_Component.Menu.LateUpdate
+#define GO_ACTIVE_SELF smrpg_addr(0x700179b6a0ull)          // GameObject.get_activeSelf
+#define OBJ_NAME smrpg_addr(0x700179fc20ull)                // Object.get_name
+#define TF_PARENT smrpg_addr(0x70017a7620ull)               // Transform.get_parent
+#define TF_CHILD_COUNT smrpg_addr(0x70017aa4b0ull)          // Transform.get_childCount
+#define TF_GET_CHILD smrpg_addr(0x70017aac50ull)            // Transform.GetChild
+#define COMP_GO smrpg_addr(0x7001799d90ull)                 // Component.get_gameObject
 static uint64_t mp_update_at;  // (MP_UPDATE, looked up once)
 
 static GuestFn mp_update, f_rect_transform, f_get_rect, f_set_size, f_pixel_rect, f_scale, fade_update_orig, f_canvas;
 static GuestFn dci_update_orig, enc_update_orig, fwe_update_orig, f_go_transform;
+static GuestFn menu_late_orig;
+static GuestFn f_go_active, f_obj_name, f_tf_parent, f_tf_child_count, f_tf_get_child, f_comp_go;
 static int dbg = -1;
 
 static float sreg(Cpu *c, int n) {
@@ -105,7 +114,19 @@ static Fit fits[16];
 static int nfit, next_slot;
 RT_ON_RESET(movie_fit_reset) { nfit = 0, next_slot = 0; }  // (objects from before an in-process restart of the game)
 
-static void fit_rt(Cpu *c, uint64_t g, uint64_t rt, int kind, float cw, float ch, bool loop);
+static bool is_canvas_box(float w, float h, float cw, float ch) {
+    const double a = 16.0 / 9.0, ca = (double)cw / ch;
+    bool tall = ca < a * 0.99;
+    return h > 0 && fabs(w / h - a) < 0.01 * a && (tall ? fabsf(w - cw) < 0.02f * cw : fabsf(h - ch) < 0.02f * ch);
+}
+
+static bool is_fit_tracked(uint64_t g) {
+    for (int i = 0; i < nfit; i++)
+        if (fits[i].obj == g) return true;
+    return false;
+}
+
+static bool fit_rt(Cpu *c, uint64_t g, uint64_t rt, int kind, float cw, float ch, bool loop);
 static void fit(Cpu *c, uint64_t g, int kind, float cw, float ch, bool loop) {
     if (!alive(g)) return;
     c->x[0] = g, c->x[1] = 0;
@@ -117,20 +138,20 @@ static void fit(Cpu *c, uint64_t g, int kind, float cw, float ch, bool loop) {
 
 // The body of the fit, with the RectTransform already resolved (DrawCaptureImage's quads come as GameObjects: their own
 // transform IS the quad's rectangle, without going through Graphic.get_rectTransform)
-static void fit_rt(Cpu *c, uint64_t g, uint64_t rt, int kind, float cw, float ch, bool loop) {
+static bool fit_rt(Cpu *c, uint64_t g, uint64_t rt, int kind, float cw, float ch, bool loop) {
     c->x[0] = rt, c->x[1] = 0;
     gcall(c, f_get_rect);
     float w = sreg(c, 2), h = sreg(c, 3);
     const double a = 16.0 / 9.0, ca = (double)cw / ch;
     bool wide = ca > a * 1.01, tall = ca < a * 0.99;
     // (a 16:9 box that fills the canvas vertically on a wide screen, or horizontally on a taller one)
-    bool box = h > 0 && fabs(w / h - a) < 0.01 * a && (tall ? fabsf(w - cw) < 0.02f * cw : fabsf(h - ch) < 0.02f * ch);
+    bool box = is_canvas_box(w, h, cw, ch);
     if (dbg > 0) dbg--, LOG("[video] %s %#llx: %.1fx%.1f on a %.1fx%.1f canvas\n", kind == FIT_MOVIE ? "image" : "fade",
                             (unsigned long long)g, w, h, cw, ch);
     int k = -1;
     for (int i = 0; i < nfit; i++) if (fits[i].obj == g) k = i;
     if (k < 0) {
-        if (!box || (!wide && !tall)) return;
+        if (!box || (!wide && !tall)) return false;
         if (nfit < (int)(sizeof fits / sizeof fits[0])) k = nfit++;
         else k = next_slot, next_slot = (next_slot + 1) % (int)(sizeof fits / sizeof fits[0]);  // (the oldest one)
         fits[k] = (Fit){g, w, h, w, h};
@@ -138,14 +159,14 @@ static void fit_rt(Cpu *c, uint64_t g, uint64_t rt, int kind, float cw, float ch
         if (!box) {
             fits[k] = fits[--nfit];
             if (next_slot >= nfit) next_slot = 0;
-            return;
+            return false;
         }
         fits[k].w0 = w, fits[k].h0 = h;
     }
     float tw = fits[k].w0, th = fits[k].h0;
     // (the base size must fill the current canvas: when the video changes, one frame gives the canvas without its
     // scale, 2560x1080 instead of 1707x720, and with it the video came out 1.5 times larger for that frame)
-    if (tall ? fabsf(tw - cw) > 0.02f * cw : fabsf(th - ch) > 0.02f * ch) return;
+    if (tall ? fabsf(tw - cw) > 0.02f * cw : fabsf(th - ch) > 0.02f * ch) return false;
     if (kind == FIT_COVER || kind == FIT_FADE) {  // the fade: the whole canvas
         if (wide || tall) tw = cw, th = ch;
     } else if (g_settings.movie_fit && !loop) {  // the video: cover the canvas at its aspect (not the title background)
@@ -166,6 +187,7 @@ static void fit_rt(Cpu *c, uint64_t g, uint64_t rt, int kind, float cw, float ch
         if (nlog++ < 6) LOG("[fade]: %.0fx%.0f -> %.0fx%.0f (the whole canvas)\n", w, h, tw, th);
     }
     fits[k].w1 = tw, fits[k].h1 = th;
+    return change;
 }
 
 static void movie_update(Cpu *c) {
@@ -275,6 +297,106 @@ static void fwe_update(Cpu *c) {
     c->x[30] = ret;
 }
 
+static void dump_str(Cpu *c, uint64_t obj, char *buf, size_t sz) {
+    buf[0] = 0;
+    if (!alive(obj) || !f_obj_name) return;
+    c->x[0] = obj, c->x[1] = 0;
+    gcall(c, f_obj_name);
+    uint64_t s = c->x[0];
+    if (!s) return;
+    int n = (int)LD32(s + 0x10), k = 0;
+    for (int i = 0; i < n && k + 1 < (int)sz; i++) {
+        uint16_t ch = LD16(s + 0x14 + 2 * i);
+        buf[k++] = ch < 128 ? (char)ch : '?';
+    }
+    buf[k] = 0;
+}
+
+static int is_rect_tf(uint64_t tf) {
+    uint64_t k = tf ? LD64(tf) : 0, n = k ? LD64(k + 0x10) : 0;
+    return n && !strcmp((const char *)(uintptr_t)n, "RectTransform");
+}
+
+// (SMRPG) Modal dialog dimming overlays (e.g. MainMenuUI/ConfirmationMessage/BG01): on a screen wider (or taller) than
+// 16:9, the menu root expands to fill the canvas, but the dialog's dimming panel stays a 1920x1080 16:9 box inside a
+// fixed-size parent, leaving the sides un-darkened. UI_Component.Menu.LateUpdate runs every frame while a menu is open:
+// walk up to the menu root RectTransform and expand any active 16:9 full-height (or full-width) "BG*" child at depth
+// 1-2 to cover the whole canvas, just like GS.Fade. At 16:9 nothing runs.
+static void fit_dialog_bgs(Cpu *c, uint64_t tf, float cw, float ch, int depth) {
+    if (!alive(tf) || depth > 2) return;
+    c->x[0] = tf, c->x[1] = 0;
+    gcall(c, f_tf_child_count);
+    int cc = (int)c->x[0];
+    for (int i = 0; i < cc && i < 64; i++) {
+        c->x[0] = tf, c->x[1] = (uint32_t)i, c->x[2] = 0;
+        gcall(c, f_tf_get_child);
+        uint64_t ch_tf = c->x[0];
+        if (!alive(ch_tf) || !is_rect_tf(ch_tf)) continue;
+        c->x[0] = ch_tf, c->x[1] = 0;
+        gcall(c, f_comp_go);
+        uint64_t go = c->x[0];
+        if (!alive(go)) continue;
+        c->x[0] = go, c->x[1] = 0;
+        gcall(c, f_go_active);
+        if (!(c->x[0] & 1)) continue;
+        if (depth >= 1) {
+            if (is_fit_tracked(go)) {
+                fit_rt(c, go, ch_tf, FIT_FADE, cw, ch, false);
+            } else {
+                // Check size before Object.get_name (which allocates a new managed string every call)
+                c->x[0] = ch_tf, c->x[1] = 0;
+                gcall(c, f_get_rect);
+                float w = sreg(c, 2), h = sreg(c, 3);
+                if (is_canvas_box(w, h, cw, ch)) {
+                    char nm[64];
+                    dump_str(c, go, nm, sizeof nm);
+                    if ((nm[0] == 'B' && nm[1] == 'G') || (nm[0] == 'b' && nm[1] == 'g')) {
+                        if (fit_rt(c, go, ch_tf, FIT_FADE, cw, ch, false)) {
+                            static int nlog;
+                            if (nlog++ < 32)
+                                LOG("[fade] dialog '%s' (depth %d): %.0fx%.0f -> %.0fx%.0f (%.0fx%.0f canvas)\n",
+                                    nm, depth, w, h, cw, ch, cw, ch);
+                        }
+                    }
+                }
+            }
+        }
+        if (depth < 2) fit_dialog_bgs(c, ch_tf, cw, ch, depth + 1);
+    }
+}
+
+static void menu_late_update(Cpu *c) {
+    uint64_t self = c->x[0], ret = c->x[30];
+    menu_late_orig(c);
+    if (alive(self) && f_comp_go && f_go_active && f_obj_name && f_tf_parent && f_tf_child_count && f_tf_get_child) {
+        c->x[0] = self, c->x[1] = 0;
+        gcall(c, f_comp_go);
+        uint64_t go = c->x[0];
+        if (alive(go)) {
+            c->x[0] = go, c->x[1] = 0;
+            gcall(c, f_go_transform);
+            uint64_t root = c->x[0];
+            for (int up = 0; up < 4 && alive(root); up++) {
+                c->x[0] = root, c->x[1] = 0;
+                gcall(c, f_tf_parent);
+                uint64_t p = c->x[0];
+                if (!alive(p) || !is_rect_tf(p)) break;
+                root = p;
+            }
+            if (alive(root) && is_rect_tf(root)) {
+                c->x[0] = root, c->x[1] = 0;
+                gcall(c, f_get_rect);
+                float cw = sreg(c, 2), ch = sreg(c, 3);
+                const double a = 16.0 / 9.0;
+                if (cw > 0 && ch > 0 && ((double)cw / ch > a * 1.01 || (double)cw / ch < a * 0.99)) {
+                    fit_dialog_bgs(c, root, cw, ch, 1);
+                }
+            }
+        }
+    }
+    c->x[30] = ret;
+}
+
 // (main.c, after dispatch_init: before the game runs)
 void smrpg_movie_fit_init(void) {
     dbg = getenv("LARECOMP_LOG_MOVIE_FIT") ? 40 : 0;
@@ -291,6 +413,13 @@ void smrpg_movie_fit_init(void) {
     enc_update_orig = dispatch_lookup(ENC_UPDATE);
     fwe_update_orig = dispatch_lookup(FWE_UPDATE);
     f_go_transform = dispatch_lookup(GO_TRANSFORM);
+    menu_late_orig = dispatch_lookup(MENU_LATE_UPDATE);
+    f_go_active = dispatch_lookup(GO_ACTIVE_SELF);
+    f_obj_name = dispatch_lookup(OBJ_NAME);
+    f_tf_parent = dispatch_lookup(TF_PARENT);
+    f_tf_child_count = dispatch_lookup(TF_CHILD_COUNT);
+    f_tf_get_child = dispatch_lookup(TF_GET_CHILD);
+    f_comp_go = dispatch_lookup(COMP_GO);
     if (!mp_update || !f_rect_transform || !f_get_rect || !f_set_size || !f_pixel_rect || !f_scale) {
         LOG("[video] game functions missing: movies stay in their 16:9\n");
         return;
@@ -304,5 +433,6 @@ void smrpg_movie_fit_init(void) {
         if (dci_update_orig && f_go_transform) hle_override(DCI_UPDATE, dci_update, "DrawCaptureImage.Update");
         if (fwe_update_orig && f_go_transform) hle_override(FWE_UPDATE, fwe_update, "FadeWithEffect.Update");
         if (enc_update_orig && f_canvas) hle_override(ENC_UPDATE, enc_update, "EncountEffect.Update");
+        if (menu_late_orig) hle_override(MENU_LATE_UPDATE, menu_late_update, "Menu.LateUpdate");
     }
 }
