@@ -893,15 +893,19 @@ extern "C" __declspec(dllexport) int build_game_code(const wchar_t *dest, int jo
           cpu.c_str(), jobs, ms.ullTotalPhys / 1073741824.0, full_id.c_str());
 
     // the way of compiling (base.txt): if it changes, no earlier object is valid. Without paths (moving the folder does
-    // not change the output) and with the contents of the clang and MinGW-w64 headers; the port's (cpu.h, simd.h...)
-    // and the generator are in GAMELIB_ID
+    // not change the output), with the contents of the port's headers (cpu.h, simd.h, simd_fp.h, gamelib.h) and the
+    // clang and MinGW-w64 headers; generator/patch/override changes (GAMELIB_ID) only recompile chunks whose C changed,
+    // matching runtime/gamebuild.c
     std::vector<std::string> base = cc1_args(P, cpu);
     Paths Pn = P;
     Pn.tools = SIG_TOOLS, Pn.res_inc = SIG_TOOLS L"\\clang\\include", Pn.mingw_inc = SIG_TOOLS L"\\mingw\\include";
     Pn.src = L"<gamelib-src>";
     // (0.67.0: x86-64-v3's code did not change, so GAMELIB_ID kept 0.66.0's (Makefile GAMELIB_SAME) and those players
     // build nothing again; " fma-in-double" makes the objects of the other levels, built with fmaf, invalid)
-    std::string sig = std::string(BUILDER_SIG) + "\n" + GAMELIB_ID + "\n" + cpu +
+    std::string hdr_sig;
+    for (const wchar_t *hf : {L"cpu.h", L"simd.h", L"simd_fp.h", L"gamelib.h"})
+        hdr_sig += file_sha(P.src + L"\\" + hf) + "\n";
+    std::string sig = std::string(BUILDER_SIG) + "\n" + sha256_hex(hdr_sig) + "\n" + cpu +
                       (cpu == "x86-64-v3" ? "" : " fma-in-double") + "\n";
     for (auto &s : cc1_args(Pn, cpu)) sig += s + " ";
     sig += "\n" + std::to_string(file_bytes(P.tools + L"\\libclang-cpp.dll")) + " " +

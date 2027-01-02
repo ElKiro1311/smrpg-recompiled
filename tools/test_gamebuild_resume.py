@@ -242,6 +242,14 @@ with tempfile.TemporaryDirectory() as temporary:
         (game/'exefs/main').write_bytes(main+b'changed input')
         assert run(),why.value
         assert len(generators())==2 and len(compiles())==1
+        # A generator change that alters only one chunk (e.g. patches.py) keeps the unchanged objects.
+        generator.write_text(GENERATOR.replace(
+            "text=f'int {name}_{i:03}(void) {{ return {i}; }}\\n'",
+            "text=f'int {name}_{i:03}(void) {{ return {i + (10 if name==\"main\" and i==0 else 0)}; }}\\n'"))
+        assert run(),why.value
+        assert len(generators())==2 and len(compiles())==2
+        rebuilt=sorted(Path(a[a.index('-c')+1]).name for a in compiles())
+        assert rebuilt==['gamelib_entry.c','main_000.c'],rebuilt
         relocated.parent.mkdir()
         shutil.copy(compiler, relocated) # contents/mode only; macOS system file flags are not part of the identity
         os.environ['LARECOMP_CC'] = str(relocated)
