@@ -36,7 +36,8 @@ fi
 
 # the program alone (the game code is built on the player's machine)
 make -j"$JOBS" B="$B" DEPS="$P" SHADERC=-lshaderc_shared "${MAKEARGS[@]}" "$B/smrpg-recomp"
-if nm "$B/smrpg-recomp" | grep ' f_70' >/dev/null; then echo "$B/smrpg-recomp has game code linked in"; exit 1; fi
+syms=$(nm "$B/smrpg-recomp")
+if printf '%s\n' "$syms" | grep ' f_70' >/dev/null; then echo "$B/smrpg-recomp has game code linked in"; exit 1; fi
 ZIG_TARGET=$ARCH-linux tools/fetch_zig.sh
 
 # ---- AppDir
@@ -63,7 +64,8 @@ SYSTEM_LIBS='^(libc|libm|libdl|libpthread|librt|libresolv|libstdc\+\+|libgcc_s|l
 todo=("$APPDIR/usr/bin/smrpg-recomp")
 while [ ${#todo[@]} -gt 0 ]; do
     f=${todo[0]}; todo=("${todo[@]:1}")
-    for n in $(needed "$f"); do
+    deps=$(needed "$f")
+    for n in $deps; do
         [ -e "$APPDIR/usr/lib/$n" ] && continue
         if [ -e "$P/lib/$n" ]; then
             cp -L "$P/lib/$n" "$APPDIR/usr/lib/$n"
@@ -75,14 +77,25 @@ while [ ${#todo[@]} -gt 0 ]; do
     done
 done
 patchelf --set-rpath '$ORIGIN/../lib' "$APPDIR/usr/bin/smrpg-recomp"
-if ls "$APPDIR/usr/lib" | grep -iE 'x264|x265|xvid|postproc|vulkan'; then  # (no GPL codecs, no Vulkan loader)
+libs=$(ls "$APPDIR/usr/lib")
+if printf '%s\n' "$libs" | grep -iE 'x264|x265|xvid|postproc|vulkan'; then  # (no GPL codecs, no Vulkan loader)
     echo "package: library that must not ship"; exit 1
 fi
 echo "bundled: $(ls "$APPDIR/usr/lib" | tr '\n' ' ')"
 tools/linux/licenses.sh "$APPDIR" "$VERSION"
 # nothing of the game, no keys, no path of the machine that built it
-! find "$APPDIR" -iname 'lasgame*' -o -iname '*.keys' -o -iname 'extracted' -o -iname 'romfs' -o -iname 'main.npdm' | grep .
-! grep -rlaF -e "$PWD" "$APPDIR"
+forbidden=$(find "$APPDIR" -iname 'lasgame*' -o -iname '*.keys' -o -iname 'extracted' -o -iname 'romfs' -o -iname 'main.npdm')
+if [ -n "$forbidden" ]; then
+    echo "package: forbidden file in AppDir:" >&2
+    echo "$forbidden" >&2
+    exit 1
+fi
+leaked=$(grep -rlaF -e "$PWD" "$APPDIR") || [ $? -eq 1 ]
+if [ -n "$leaked" ]; then
+    echo "package: build path found in AppDir:" >&2
+    echo "$leaked" >&2
+    exit 1
+fi
 
 # ---- the tarball: the same folder, as <name>/
 mkdir -p build/dist && rm -f "$TARBALL"
