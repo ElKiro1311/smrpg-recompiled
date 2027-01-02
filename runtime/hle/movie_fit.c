@@ -36,13 +36,18 @@
 // like GS.Fade: after the original, the quads cover their whole canvas. The GameObjects come through
 // GameObject.get_transform: their own transform is the quad's rectangle. At 16:9 nothing changes.
 #include <math.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../game_addresses.h"
 #include "../hle.h"
 #include "../settings.h"
+
+extern uint64_t renderer_exec_frame(void);
+extern uint64_t renderer_present_count(void);
 
 // the game's functions, by their address in main 1.0.0 (smrpg_addr: the same one in the version being played)
 #define MP_UPDATE smrpg_addr(0x7001c14dc0ull)               // MoviePlayer.Update
@@ -112,7 +117,27 @@ enum { FIT_MOVIE, FIT_COVER, FIT_FADE };  // (FIT_FADE: like FIT_COVER, the GS.F
 typedef struct { uint64_t obj; float w0, h0, w1, h1; } Fit;  // (the base size and the last one set)
 static Fit fits[16];
 static int nfit, next_slot;
-RT_ON_RESET(movie_fit_reset) { nfit = 0, next_slot = 0; }  // (objects from before an in-process restart of the game)
+#define TITLE_LOOP_HIST 16
+static _Atomic uint64_t g_title_loop_hist[TITLE_LOOP_HIST];  // (frame + 1) when looping MoviePlayer.Update ran on that frame
+static _Atomic float g_title_loop_aspect;                    // canvas width / height seen in that Update
+RT_ON_RESET(movie_fit_reset) {                               // (objects from before an in-process restart of the game)
+    nfit = 0, next_slot = 0;
+    for (int i = 0; i < TITLE_LOOP_HIST; i++)
+        atomic_store_explicit(&g_title_loop_hist[i], 0, memory_order_relaxed);
+    atomic_store_explicit(&g_title_loop_aspect, 0.0f, memory_order_relaxed);
+}
+
+// Active aspect ratio for the blurred title-movie sidebar fill (present.frag), or 0 when inactive.
+// Uses a per-frame ring keyed by frame number so the game thread running ahead of the render queue
+// cannot clobber the frame being presented, and the fill turns off on the first frame after leaving the title.
+float smrpg_title_movie_fill_aspect(void) {
+    static int off = -1;
+    if (off < 0) off = getenv("LARECOMP_NO_TITLE_FILL") && atoi(getenv("LARECOMP_NO_TITLE_FILL")) != 0;
+    if (off || !g_settings.movie_fit) return 0.0f;
+    uint64_t f = renderer_exec_frame();
+    if (atomic_load_explicit(&g_title_loop_hist[f % TITLE_LOOP_HIST], memory_order_relaxed) != f + 1) return 0.0f;
+    return atomic_load_explicit(&g_title_loop_aspect, memory_order_relaxed);
+}
 
 static bool is_canvas_box(float w, float h, float cw, float ch) {
     const double a = 16.0 / 9.0, ca = (double)cw / ch;
@@ -207,10 +232,20 @@ static void movie_update(Cpu *c) {
             LOG("[video] %s, loop %d\n", s, pl ? LD8(pl + 0x80) : -1);
         }
     }
+    uint64_t gf = renderer_present_count();
     if (alive(self) && canvas_size(c, LD64(self + 0x48), &cw, &ch)) {
         uint64_t img = LD64(self + 0x18), fade = LD64(self + 0x50);
         if (img) fit(c, img, FIT_MOVIE, cw, ch, loop);
         if (fade) fit(c, fade, FIT_COVER, cw, ch, loop);
+        double ca = (double)cw / ch;
+        if (loop && g_settings.movie_fit && ca > (16.0 / 9.0) * 1.01) {
+            atomic_store_explicit(&g_title_loop_aspect, (float)ca, memory_order_relaxed);
+            atomic_store_explicit(&g_title_loop_hist[gf % TITLE_LOOP_HIST], gf + 1, memory_order_relaxed);
+        } else {
+            atomic_store_explicit(&g_title_loop_hist[gf % TITLE_LOOP_HIST], 0, memory_order_relaxed);
+        }
+    } else {
+        atomic_store_explicit(&g_title_loop_hist[gf % TITLE_LOOP_HIST], 0, memory_order_relaxed);
     }
     c->x[30] = ret;
 }

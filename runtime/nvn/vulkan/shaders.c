@@ -246,7 +246,7 @@ static const char *builtin_src(const char *name, int *stage) {
         *stage = STAGE_FRAGMENT;
         return "#version 450\n"
                "layout(set = 0, binding = 0) uniform sampler2D t;\n"
-               "layout(push_constant) uniform F { layout(offset = 32) vec4 pf; };\n"  // (the screen filter)
+               "layout(push_constant) uniform F { layout(offset = 16) vec4 crop; layout(offset = 32) vec4 pf; };\n"
                "layout(location = 0) in vec2 uv;\n"
                "layout(location = 0) out vec4 o;\n"
                "void main() {\n"
@@ -260,7 +260,56 @@ static const char *builtin_src(const char *name, int *stage) {
                "    if (ts.x > 3.0 && ts.y > 3.0)\n"
                "      suv = clamp(suv, 1.5 / ts, 1.0 - 1.5 / ts);\n"
                "  }\n"
+               // (SMRPG) Looping title movie (movie_017.usm) on a screen wider than 16:9: keep the central 16:9
+               // untouched (no crop, no stretch) and fill only empty (black) sidebars from the outer 6% strip of
+               // each side, blurred and slightly darkened, so the logo never bleeds into the bars at wide ratios
+               // (e.g. 32:9). Leaving non-black sidebar pixels untouched ensures overlays/menus drawn outside 16:9
+               // (such as the Load screen's dark-blue backdrop) are never covered. Limit vertical sampling to
+               // y <= 0.92 so the bottom-left copyright text (y ~= 0.946..0.983) never blurs into the left bar.
+               // pf.z is the target aspect ratio (> 16/9 * 1.01) when active, else 0.
                "  vec3 c = texture(t, suv).rgb;\n"
+               "  if (pf.z > 1.7955 && crop.z > 0.0 && crop.w > 0.0 && max(c.r, max(c.g, c.b)) < 0.004) {\n"
+               "    float A = pf.z;\n"
+               "    float s = A / (16.0 / 9.0);\n"
+               "    float half_w = 0.5 / s;\n"
+               "    float left = 0.5 - half_w;\n"
+               "    float right = 0.5 + half_w;\n"
+               "    vec2 nuv = (uv - crop.xy) / crop.zw;\n"
+               "    if (nuv.x < left || nuv.x > right) {\n"
+               "      float pad_y = 0.004;\n"
+               "      float max_y = 0.92;\n"
+               "      float pad_x = pad_y / A;\n"
+               "      float strip_w = (0.06 / s);\n"
+               "      float bx0, bx1, u;\n"
+               "      vec2 bnuv;\n"
+               "      if (nuv.x < left) {\n"
+               "        bx0 = left + pad_x;\n"
+               "        bx1 = bx0 + strip_w;\n"
+               "        u = clamp(nuv.x / left, 0.0, 1.0);\n"
+               "        bnuv = vec2(mix(bx1, bx0, u), nuv.y);\n"
+               "      } else {\n"
+               "        bx1 = right - pad_x;\n"
+               "        bx0 = bx1 - strip_w;\n"
+               "        u = clamp((nuv.x - right) / left, 0.0, 1.0);\n"
+               "        bnuv = vec2(mix(bx1, bx0, u), nuv.y);\n"
+               "      }\n"
+               "      float step_y = 0.011;\n"
+               "      float step_x = step_y / A;\n"
+               "      vec3 acc = vec3(0.0);\n"
+               "      float wsum = 0.0;\n"
+               "      for (int iy = -3; iy <= 3; iy++) {\n"
+               "        for (int ix = -3; ix <= 3; ix++) {\n"
+               "          float w = exp(-0.5 * float(ix * ix + iy * iy) / 3.24);\n"
+               "          vec2 p = bnuv + vec2(float(ix) * step_x, float(iy) * step_y);\n"
+               "          p.x = clamp(p.x, bx0, bx1);\n"
+               "          p.y = clamp(p.y, pad_y, max_y);\n"
+               "          acc += texture(t, crop.xy + p * crop.zw).rgb * w;\n"
+               "          wsum += w;\n"
+               "        }\n"
+               "      }\n"
+               "      c = (acc / wsum) * 0.62;\n"
+               "    }\n"
+               "  }\n"
                SCREEN_FILTER_SRC("vec3")
                "  o = vec4(c, 1.0);\n"
                "}\n";

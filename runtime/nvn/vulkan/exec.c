@@ -8752,6 +8752,10 @@ void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, floa
     memcpy(pc, pv, 32);
     screen_filter_params(pc + 8);
     pc[9] = edge_fix_off();  // (SMRPG: the edge replication, shaders.c present.frag)
+    extern float smrpg_title_movie_fill_aspect(void);
+    float ta = smrpg_title_movie_fill_aspect();
+    float va = vh > 0 ? vw / vh : 0.0f;
+    pc[10] = (ta > 1.7955f && va > 1.7955f) ? va : 0.0f;  // (SMRPG: blurred cover fill for title movie sidebars)
     rec_CmdPushConstants(cb, present_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48, pc);
     fullscreen_vertex_bind(cb);
     rec_CmdDraw(cb, 3, 1, 0, 0);
@@ -8969,6 +8973,12 @@ void renderer_save_texture_tex(TexBackend *b, const char *path) {
     float pv[12] = {renderer_origin_lower_left() && !strstr(path, "window") ? 1.0f : 0.0f, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};
     if (strstr(path, "frame_")) screen_filter_params(pv + 8);  // (shots of the game image: as shown)
     pv[9] = edge_fix_off();  // (SMRPG: the edge replication, shaders.c present.frag)
+    if (strstr(path, "frame_")) {
+        extern float smrpg_title_movie_fill_aspect(void);
+        float ta = smrpg_title_movie_fill_aspect();
+        float va = h > 0 ? (float)w / (float)h : 0.0f;
+        pv[10] = (ta > 1.7955f && va > 1.7955f) ? va : 0.0f;
+    }
     rec_CmdPushConstants(cb, present_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48, pv);
     fullscreen_vertex_bind(cb);
     rec_CmdDraw(cb, 3, 1, 0, 0);
