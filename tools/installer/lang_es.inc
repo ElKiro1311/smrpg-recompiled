@@ -266,3 +266,15 @@
  L"up on a PC with an Intel or AMD processor and copy the whole folder here.",
  L"Este PC tiene un procesador ARM (un Snapdragon, por ejemplo) y el juego todavía no se puede preparar en él. Puedes "
  L"prepararlo en un PC con procesador Intel o AMD y copiar aquí la carpeta entera."},
+{L"SMRPG Recomp needs a graphics driver with Vulkan 1.3. Install the newest driver for your graphics card (NVIDIA, "
+ L"AMD or Intel) and try again.",
+ L"SMRPG Recomp necesita un controlador gráfico con Vulkan 1.3. Instala el controlador más reciente para tu tarjeta "
+ L"gráfica (NVIDIA, AMD o Intel) y vuelve a intentarlo."},
+{L"SMRPG Recomp needs Vulkan 1.3, but your %hs only offers Vulkan %u.%u. Install the newest driver for your card. If "
+ L"you already have it, this card can't run the game on Windows.",
+ L"SMRPG Recomp necesita Vulkan 1.3, pero tu %hs solo ofrece Vulkan %u.%u. Instala el controlador más reciente para "
+ L"tu tarjeta. Si ya lo tienes, esta tarjeta no puede ejecutar el juego en Windows."},
+{L"SMRPG Recomp needs Vulkan 1.3, but vulkan-1.dll on your PC only offers Vulkan %u.%u. Install the newest driver "
+ L"for your graphics card, or the newest Vulkan Runtime, and try again.",
+ L"SMRPG Recomp necesita Vulkan 1.3, pero vulkan-1.dll en tu PC solo ofrece Vulkan %u.%u. Instala el controlador más "
+ L"reciente para tu tarjeta gráfica, o el Vulkan Runtime más reciente, y vuelve a intentarlo."},

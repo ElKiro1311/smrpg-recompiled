@@ -52,6 +52,8 @@
 #include <string.h>
 #include <wchar.h>
 #include <cpuid.h>
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
 #include <zstd.h>
 // (no path with the player's name in install.log, nor in what RecompLauncher's setup step reads and keeps)
 #include "../../runtime/log_redact.c"
@@ -103,6 +105,8 @@ static HWND g_wnd;
 static HMODULE g_builder;  // builder.dll, once loaded (it stays: see leave)
 static bool g_cfg_blocked;   // Control Flow Guard forced and it could not be removed (cfg_active): no building
 static bool g_arm_stop;      // an ARM PC: no setup at all (arm_stops_setup)
+static bool g_vk_stop;       // no Vulkan 1.3 GPU or loader: no setup at all (check_vulkan13)
+static wchar_t g_vk_notice[1024];
 #define WM_APP_PROGRESS (WM_APP + 1)
 #define WM_APP_DONE (WM_APP + 2)
 
@@ -246,6 +250,117 @@ static void arm_error_line(void) {
     char line[1200];
     snprintf(line, sizeof line, "error: %s\n", u8(tr(ARM_NOTICE)));
     progress_out(line);
+}
+
+// ======================================================================== Vulkan 1.3 check
+// The game needs Vulkan 1.3 to run. Checked before creating the destination folder, copying the game or building
+// anything, so a PC with an old card or Vulkan library finds out right away instead of after 10-20 minutes.
+// vulkan-1.dll is loaded at run time (never imported) so a missing or older library still shows this message.
+static void vk_error_line(void) {
+    char line[1200];
+    snprintf(line, sizeof line, "error: %s\n", u8(g_vk_notice));
+    progress_out(line);
+}
+
+static bool check_vulkan13(wchar_t *out, size_t cap) {
+    wchar_t test_dll[1200];  // (tests: SMRPG_TEST_VULKAN_DLL=<path> or "missing")
+    DWORD tn = GetEnvironmentVariableW(L"SMRPG_TEST_VULKAN_DLL", test_dll, 1200);
+    const wchar_t *dll_name = L"vulkan-1.dll";
+    if (tn && tn < 1200) {
+        if (!_wcsicmp(test_dll, L"missing")) {
+            swprintf(out, cap, L"%ls",
+                     tr(L"SMRPG Recomp needs a graphics driver with Vulkan 1.3. Install the newest driver for your "
+                        L"graphics card (NVIDIA, AMD or Intel) and try again."));
+            return false;
+        }
+        dll_name = test_dll;
+    }
+    HMODULE vk = LoadLibraryW(dll_name);
+    PFN_vkGetInstanceProcAddr gipa =
+        vk ? (PFN_vkGetInstanceProcAddr)(void *)GetProcAddress(vk, "vkGetInstanceProcAddr") : NULL;
+    PFN_vkCreateInstance create_inst =
+        gipa ? (PFN_vkCreateInstance)(void *)gipa(NULL, "vkCreateInstance") : NULL;
+    if (!create_inst) {
+        if (vk) FreeLibrary(vk);
+        swprintf(out, cap, L"%ls",
+                 tr(L"SMRPG Recomp needs a graphics driver with Vulkan 1.3. Install the newest driver for your "
+                    L"graphics card (NVIDIA, AMD or Intel) and try again."));
+        return false;
+    }
+    PFN_vkEnumerateInstanceVersion enum_ver =
+        (PFN_vkEnumerateInstanceVersion)(void *)gipa(NULL, "vkEnumerateInstanceVersion");
+    uint32_t loader = VK_API_VERSION_1_0;
+    if (enum_ver) enum_ver(&loader);
+    // Ask for 1.0 so older loaders still create the instance and let us name the card (like device.c pick_device).
+    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "SMRPG Recomp Setup",
+                             .apiVersion = VK_API_VERSION_1_0};
+    VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app};
+    VkInstance inst = VK_NULL_HANDLE;
+    if (create_inst(&ci, NULL, &inst) != VK_SUCCESS || !inst) {
+        FreeLibrary(vk);
+        swprintf(out, cap, L"%ls",
+                 tr(L"SMRPG Recomp needs a graphics driver with Vulkan 1.3. Install the newest driver for your "
+                    L"graphics card (NVIDIA, AMD or Intel) and try again."));
+        return false;
+    }
+    PFN_vkEnumeratePhysicalDevices enum_pd =
+        (PFN_vkEnumeratePhysicalDevices)(void *)gipa(inst, "vkEnumeratePhysicalDevices");
+    PFN_vkGetPhysicalDeviceProperties get_props =
+        (PFN_vkGetPhysicalDeviceProperties)(void *)gipa(inst, "vkGetPhysicalDeviceProperties");
+    PFN_vkDestroyInstance destroy_inst =
+        (PFN_vkDestroyInstance)(void *)gipa(inst, "vkDestroyInstance");
+    uint32_t n = 0;
+    bool ok = false;
+    if (enum_pd && get_props && enum_pd(inst, &n, NULL) == VK_SUCCESS && n > 0) {
+        VkPhysicalDevice *pd = (VkPhysicalDevice *)calloc(n, sizeof *pd);
+        if (pd && enum_pd(inst, &n, pd) == VK_SUCCESS) {
+            int best = -1, old_score = -1;
+            uint32_t old_api = 0;
+            char old_name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE] = "";
+            for (uint32_t i = 0; i < n; i++) {
+                VkPhysicalDeviceProperties p;
+                memset(&p, 0, sizeof p);
+                get_props(pd[i], &p);
+                int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3
+                          : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
+                if (p.apiVersion < VK_API_VERSION_1_3) {
+                    if (score > old_score) {
+                        old_score = score, old_api = p.apiVersion;
+                        snprintf(old_name, sizeof old_name, "%s", p.deviceName);
+                    }
+                    continue;
+                }
+                best = (int)i;
+            }
+            if (best < 0) {
+                swprintf(out, cap,
+                         tr(L"SMRPG Recomp needs Vulkan 1.3, but your %hs only offers Vulkan %u.%u. Install the "
+                            L"newest driver for your card. If you already have it, this card can't run the game on "
+                            L"Windows."),
+                         old_name, VK_API_VERSION_MAJOR(old_api), VK_API_VERSION_MINOR(old_api));
+            } else if (loader < VK_API_VERSION_1_3) {
+                swprintf(out, cap,
+                         tr(L"SMRPG Recomp needs Vulkan 1.3, but vulkan-1.dll on your PC only offers Vulkan %u.%u. "
+                            L"Install the newest driver for your graphics card, or the newest Vulkan Runtime, and "
+                            L"try again."),
+                         VK_API_VERSION_MAJOR(loader), VK_API_VERSION_MINOR(loader));
+            } else {
+                ok = true;
+            }
+        } else {
+            swprintf(out, cap, L"%ls",
+                     tr(L"SMRPG Recomp needs a graphics driver with Vulkan 1.3. Install the newest driver for your "
+                        L"graphics card (NVIDIA, AMD or Intel) and try again."));
+        }
+        free(pd);
+    } else {
+        swprintf(out, cap, L"%ls",
+                 tr(L"SMRPG Recomp needs a graphics driver with Vulkan 1.3. Install the newest driver for your "
+                    L"graphics card (NVIDIA, AMD or Intel) and try again."));
+    }
+    if (destroy_inst) destroy_inst(inst, NULL);
+    FreeLibrary(vk);
+    return ok;
 }
 
 // ======================================================================== files
@@ -1620,7 +1735,7 @@ static void layout(HWND w) {
         SetWindowPos(c, NULL, S(L[i].x), S(L[i].y), S(L[i].cx), S(L[i].cy), SWP_NOZORDER | SWP_NOACTIVATE);
         if (L[i].f) SendMessageW(c, WM_SETFONT, (WPARAM)*L[i].f, TRUE);
     }
-    if (g_arm_stop) {  // (the notice, whole: in the progress bar's room too, and in the window's main font)
+    if (g_arm_stop || g_vk_stop) {  // (the notice, whole: in the progress bar's room too, and in the window's main font)
         HWND s = GetDlgItem(w, ID_STATUS);
         ShowWindow(GetDlgItem(w, ID_PROG), SW_HIDE);
         SetWindowPos(s, NULL, S(20), S(290), S(490), S(76), SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1839,19 +1954,19 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         show_free_space(w);
         describe_game(w);
         suggest_game(w);  // (an installation in the proposed folder: the update)
-        if (g_arm_stop) {  // (said as soon as the window opens: there is nothing to install here, only to close it)
+        if (g_arm_stop || g_vk_stop) {  // (said as soon as the window opens: there is nothing to install here, only to close it)
             static const int fields[] = {ID_GAME, ID_GAME_B, ID_DEST, ID_DEST_B, ID_LINKS};
             for (size_t i = 0; i < sizeof fields / sizeof *fields; i++) EnableWindow(GetDlgItem(w, fields[i]), FALSE);
-            SetDlgItemTextW(w, ID_STATUS, tr(ARM_NOTICE));
+            SetDlgItemTextW(w, ID_STATUS, g_arm_stop ? tr(ARM_NOTICE) : g_vk_notice);
             SetDlgItemTextW(w, ID_GO, tr(L"Close"));
             g_failed = true;  // (in red, like a failure)
         }
-        DragAcceptFiles(w, !g_arm_stop);
+        DragAcceptFiles(w, !g_arm_stop && !g_vk_stop);
         if (g_capture[0]) {  // (SMRPG_CAPTURA_MS: how long to wait before the screenshot; 1500 ms)
             wchar_t ms[16] = L"";
             GetEnvironmentVariableW(L"SMRPG_SCREENSHOT_MS", ms, 16);
             SetTimer(w, 2, ms[0] ? (UINT)_wtoi(ms) : 1500, NULL);
-        } else if (g_auto && !g_arm_stop) PostMessageW(w, WM_COMMAND, ID_GO, 0);  // (ARM: the notice stays to be read)
+        } else if (g_auto && !g_arm_stop && !g_vk_stop) PostMessageW(w, WM_COMMAND, ID_GO, 0);  // (notice stays to be read)
         return 0;
     }
     case WM_TIMER:
@@ -1905,7 +2020,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case ID_GO:
-            if (g_arm_stop) {
+            if (g_arm_stop || g_vk_stop) {
                 DestroyWindow(w);
             } else if (g_running) {
                 if (MessageBoxW(w, tr(L"Cancel the installation? What was already done is kept: installing again goes on "
@@ -2113,10 +2228,15 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show) {
     }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     g_arm_stop = arm_stops_setup();  // (before install_thread, which creates the folder and writes its log)
+    g_vk_stop = !g_arm_stop && !g_capture[0] && !g_only_copy && !check_vulkan13(g_vk_notice, 1024);
     if (g_auto && g_hidden) {  // (tests, and RecompLauncher's setup step: no window)
         if (g_arm_stop) {
             arm_error_line();
             return EXIT_ARM;
+        }
+        if (g_vk_stop) {
+            vk_error_line();
+            return 1;
         }
         install_thread(NULL);
         return leave(g_ok ? 0 : 1);
