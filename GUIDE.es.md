@@ -123,7 +123,7 @@ Para un monitor ultrawide de alta frecuencia con HDR y una tarjeta potente (prob
 | --- | --- | --- |
 | Modo de pantalla | Ventana sin bordes | Ocupa el monitor a su resolución sin ser pantalla completa (Alt+Tab al momento) |
 | Pantalla ancha | Sí, llenar la pantalla | En 21:9, más escena a los lados (nada se estira); sigue a la ventana también en marcha |
-| Vídeos en pantalla ancha | Llenar la pantalla | Las películas cubren el 21:9 sin estirarse (recortan un poco arriba y abajo); el fondo del título, en 16:9 |
+| Vídeos en pantalla ancha | Llenar la pantalla | Las películas cubren el 21:9 sin estirarse (recortan un poco arriba y abajo); el fondo del título queda en 16:9 con los lados difuminados |
 | Límite de FPS | 240 (o el más alto que alcance tu monitor: 150 con uno de 144 Hz, 180 con uno de 165 Hz); con generación, la mitad (120) | Fuera de los combates el juego cuenta por tiempo; los combates, los minijuegos y el mapa del mundo van a 60, como en la consola (partes de ellos cuentan imágenes), y la generación de fotogramas sigue funcionando en ellos |
 | Combates a más de 60 FPS | Desactivado | Experimental: los combates también a más de 60, al «Límite de FPS en combate», dibujados con suavidad entre los 60 pasos de lógica por segundo de la consola (los menús, los eventos, los flujos entre acciones y lo que sigue a otro objeto también van por paso). Si algo del combate se ve demasiado rápido o lento, desactívalo |
 | Límite de FPS en combate | 120 (180 con un monitor de 165 Hz, 240 con uno de 240 Hz) | Solo con «Combates a más de 60 FPS»: un múltiplo de 60, para que cada paso de lógica dure las mismas imágenes |

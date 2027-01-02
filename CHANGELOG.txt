@@ -11,6 +11,36 @@ Numbering (since 0.45.1-beta): x.y.z-alpha / x.y.z-beta, Semantic Versioning 2.0
   - the suffix, maturity: alpha while it was not playable (up to 0.20.0), beta since it is fully playable (0.21.0).
 Earlier versions were called v0 to v45: vN is 0.N.0 (alpha up to 20, beta from 21 on).
 
+0.71.8-beta (2027-01-02) - Upload ring cap, Vulkan 1.3 installer check, memory-aware setup, incremental rebuilds,
+ultrawide title/dialogs, and Linux package guard fixes (issues #37 and #38)
+  1. Issue #37, Vulkan upload ring: the transient upload ring is now capped to 1/8 of the smaller non-zero memory heap
+     (device-local or host-visible system memory), clamped to 256-1024 MB and rounded down to 64 MB chunks
+     (LARECOMP_VK_RING_CAP_MB sets a custom cap in MB or disables it with 0). At the cap, the renderer waits for
+     already-submitted GPU work and reuses a chunk instead of growing past it (it only grows beyond the cap if every
+     chunk is active, pinned, smaller than needed, or used by the pending submission). Not tested on Linux with AMD
+     graphics.
+  2. Issue #38, setup memory use: the Windows installer and runtime/gamebuild.c (Linux/macOS setup and --build-game)
+     now share the same concurrent-compiler rule (runtime/gamebuild_jobs.h), limiting parallel compilers by free memory
+     (768 MB per job) as well as CPU threads and total RAM minus 2. Linking now uses one thread (/threads:1 for
+     lld-link, --threads=1 for ld.lld) to avoid extra memory overhead. Any FPS impact in issue #38 is unknown.
+  3. Windows installer Vulkan 1.3 check: before creating the destination folder, copying game files, or building
+     anything, the installer checks vulkan-1.dll and the installed GPUs for Vulkan 1.3 (in English and Spanish). If no
+     Vulkan 1.3 GPU or loader is available, it leaves the controls disabled and reports the card/loader version.
+  4. Setup rebuilds and progress text: in the Windows installer's builder.dll, the build signature now hashes only the
+     port headers (cpu.h, simd.h, simd_fp.h, gamelib.h) instead of GAMELIB_ID, matching runtime/gamebuild.c, so a
+     future generator, patch, or override change recompiles only the game chunks whose C changed. Setup text and
+     READMEs now note that the largest files go first (so the progress bar speeds up later) and give updated build
+     times (about 15 minutes on a fast PC; 80-90 minutes on a Steam Deck on Linux).
+  5. Ultrawide confirmation dialogs and title background: hooking UI_Component.Menu.LateUpdate expands active 16:9
+     "BG*" child panels (depth 1-2) to cover the whole screen behind confirmation dialogs on non-16:9 displays. On the
+     looping title background (movie_017.usm), the central 16:9 stays untouched while empty black sidebars are filled
+     with a blurred, darkened strip from each outer 6% edge (sampling y <= 0.92 so the bottom-left copyright text does
+     not bleed in; LARECOMP_NO_TITLE_FILL=1 disables it).
+  6. Linux packaging script: fixed the guards in tools/linux/package.sh so forbidden symbols, libraries, files, or
+     leaked build paths stop the script instead of being masked in pipelines.
+  7. Only the program and installer change; the game code doesn't (GAMELIB_ID stays 005e0e5383d77a93 on Windows and
+     67f19a00d99b8b2c on Linux x86_64): updating from 0.71.7-beta builds nothing again, on Windows or Linux.
+
 0.71.7-beta (2026-12-31) - Linux AppImage loads mods next to the .AppImage; pipeline state logged on first visit
 (issues #41 and #40)
   1. Issue #41, Linux AppImage: inside an AppImage, the executable path points into its temporary mount, so a mods/

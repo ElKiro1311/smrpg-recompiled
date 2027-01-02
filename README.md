@@ -41,6 +41,7 @@ Guide, controls and recommended settings: [`GUIDE.md`](GUIDE.md).
 Or install it with [RecompLauncher](https://recomplauncher.com): it downloads the release's portable zip (the program
 itself, no installer), asks for the same extracted folder, runs the same setup without a window
 (`smrpg-recomp.exe --prepare`) and keeps your saves backed up. It never asks for keys or packaged copies (`.xci`/`.nsp`).
+If you downloaded the game manually from GitHub and add it to RecompLauncher, choose the top folder (not `game/`); if it does not offer the update, install the latest release from the launcher.
 
 On **Linux** (beta; glibc 2.35 or newer, Vulkan 1.3, x86-64 with AVX2): download `SMRPG-Recomp-<version>-Linux-x64.AppImage`
 (or the `.tar.xz` of the same folder and its `AppRun`) and double-click it. The first time, a window asks for your

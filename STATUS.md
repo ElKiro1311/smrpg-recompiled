@@ -293,10 +293,12 @@ test it and what is known about the game.
     degradation. Logs: build/sweep_todo.log (and the sweep_pc*.log); captures in build/zones/.
   - Real controller and audio through the speakers, not tested by me (tests run with `LARECOMP_NO_AUDIO=1`; audio is
     checked with `LARECOMP_AUDOUT_WAV`).
-  - Widescreen: the game puts its UI in a fixed 1920x1080 panel; the dialogs' dimming does not reach the sides (the
-    transitions' fades to black and the title-to-opening fade to white cover the sides in 21:9 and 32:9 since 0.48.1).
-    On the title background (`movie_017.usm`), the central 16:9 stays untouched while the sidebars are filled with a
-    blurred, darkened strip from each outer edge (y <= 0.92, excluding the logo and bottom-left copyright text).
+  - Widescreen: the game puts its UI in a fixed 1920x1080 panel; the transitions' fades to black and the
+    title-to-opening fade to white cover the sides in 21:9 and 32:9 since 0.48.1, and confirmation dialogs' dimming
+    covers the whole canvas since 0.71.8-beta (`UI_Component.Menu.LateUpdate` expands active 16:9 `BG*` children at
+    depth 1-2). On the title background (`movie_017.usm`), the central 16:9 stays untouched while the sidebars are
+    filled with a blurred, darkened strip from each outer edge (y <= 0.92, excluding the logo and bottom-left copyright
+    text).
   - 22 untranslated shaders, none of which the game uses (VR, wireframe, LookDev, CopyDepth with MSAA, 7 internal to
     main).
   - Frame generation: the game's own UI (battles, the field panel) is interpolated along with the scene (there is no

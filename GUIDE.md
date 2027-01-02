@@ -119,7 +119,7 @@ For a high refresh rate ultrawide monitor with HDR and a powerful GPU (tested: 3
 | --- | --- | --- |
 | Display mode | Borderless | Fills the monitor at its resolution without being exclusive full screen (instant Alt+Tab) |
 | Widescreen | On (fill the screen) | On 21:9, more of the scene at the sides (nothing is stretched); it follows the window while running too |
-| Widescreen movies | Fill the screen | Movies cover the 21:9 without stretching (they lose a little at the top and bottom); the title background stays in 16:9 |
+| Widescreen movies | Fill the screen | Movies cover the 21:9 without stretching (they lose a little at the top and bottom); the title background stays in 16:9 with blurred sides |
 | FPS limit | 240 (or the highest your monitor reaches: 150 on a 144 Hz one, 180 on a 165 Hz one); with frame generation, half of it (120) | Outside battles the game goes by time; battles, minigames and the world map run at 60, as on the console (parts of them count frames), and frame generation still works on them |
 | Battles above 60 FPS | Off | Experimental: battles above 60 too, at the "Battle FPS limit", drawn smoothly between the console's 60 logic steps a second (the menus, the events, the flows between actions and what follows another object go by step as well). If anything in a battle looks too fast or too slow, turn it off |
 | Battle FPS limit | 120 (180 on a 165 Hz monitor, 240 on a 240 Hz one) | Only with "Battles above 60 FPS": a multiple of 60, so that every logic step lasts the same number of frames |

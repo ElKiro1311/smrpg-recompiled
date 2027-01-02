@@ -40,6 +40,7 @@ Guía, controles y ajustes recomendados: [`GUIDE.es.md`](GUIDE.es.md). El menú 
 O instálalo con [RecompLauncher](https://recomplauncher.com): descarga el zip portátil de la release (el programa tal
 cual, sin instalador), te pide la misma carpeta extraída, hace la misma preparación sin ventana
 (`smrpg-recomp.exe --prepare`) y guarda copias de tus partidas. Nunca pide llaves ni copias empaquetadas (`.xci`/`.nsp`).
+Si bajaste el juego a mano desde GitHub y lo añades a RecompLauncher, elige la carpeta de arriba (no `game/`); si no te ofrece la actualización, instala la última desde el lanzador.
 
 En **Linux** (beta; glibc 2.35 o posterior, Vulkan 1.3, x86-64 con AVX2): descarga `SMRPG-Recomp-<versión>-Linux-x64.AppImage`
 (o el `.tar.xz` de la misma carpeta y su `AppRun`) y ábrelo con doble clic. La primera vez, una ventana te pide tu copia
