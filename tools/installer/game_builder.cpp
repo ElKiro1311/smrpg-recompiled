@@ -905,14 +905,23 @@ extern "C" __declspec(dllexport) int build_game_code(const wchar_t *dest, int jo
     std::string hdr_sig;
     for (const wchar_t *hf : {L"cpu.h", L"simd.h", L"simd_fp.h", L"gamelib.h"})
         hdr_sig += file_sha(P.src + L"\\" + hf) + "\n";
-    std::string sig = std::string(BUILDER_SIG) + "\n" + sha256_hex(hdr_sig) + "\n" + cpu +
-                      (cpu == "x86-64-v3" ? "" : " fma-in-double") + "\n";
-    for (auto &s : cc1_args(Pn, cpu)) sig += s + " ";
-    sig += "\n" + std::to_string(file_bytes(P.tools + L"\\libclang-cpp.dll")) + " " +
-           std::to_string(file_bytes(P.tools + L"\\libLLVM-23.dll")) + " " + dir_sha(P.res_inc) + " " + dir_sha(P.mingw_inc) + "\n";
+    std::string sig_tail = "\n" + cpu + (cpu == "x86-64-v3" ? "" : " fma-in-double") + "\n";
+    for (auto &s : cc1_args(Pn, cpu)) sig_tail += s + " ";
+    sig_tail += "\n" + std::to_string(file_bytes(P.tools + L"\\libclang-cpp.dll")) + " " +
+                std::to_string(file_bytes(P.tools + L"\\libLLVM-23.dll")) + " " + dir_sha(P.res_inc) + " " +
+                dir_sha(P.mingw_inc) + "\n";
+    std::string sig = std::string(BUILDER_SIG) + "\n" + sha256_hex(hdr_sig) + sig_tail;
+    // (0.71.4-0.71.7 wrote GAMELIB_ID on line 2 instead of the port header hash: reuse those objects when everything
+    // else matches, and rewrite base.txt in the new format so future generator-only updates stay incremental)
+    std::string sig_old = std::string(BUILDER_SIG) + "\n" + GAMELIB_ID + sig_tail;
     std::string old;
-    bool same_base = read_file(P.work + L"\\base.txt", old) && old == sig;
-    if (!same_base) {
+    bool have_base = read_file(P.work + L"\\base.txt", old);
+    bool same_base = have_base && old == sig;
+    bool migrated_base = have_base && !same_base && old == sig_old;
+    if (migrated_base) {
+        write_file(P.work + L"\\base.txt", sig);
+        g_log("base.txt updated to the new format; reusing compiled objects");
+    } else if (!same_base) {
         WIN32_FIND_DATAW fd;
         HANDLE h = FindFirstFileW(lp(P.work + L"\\*").c_str(), &fd);
         if (h != INVALID_HANDLE_VALUE) {

@@ -28,7 +28,9 @@ ultrawide title/dialogs, and Linux package guard fixes (issues #37 and #38)
      Vulkan 1.3 GPU or loader is available, it leaves the controls disabled and reports the card/loader version.
   4. Setup rebuilds and progress text: in the Windows installer's builder.dll, the build signature now hashes only the
      port headers (cpu.h, simd.h, simd_fp.h, gamelib.h) instead of GAMELIB_ID, matching runtime/gamebuild.c, so a
-     future generator, patch, or override change recompiles only the game chunks whose C changed. Setup text and
+     future generator, patch, or override change recompiles only the game chunks whose C changed. An existing build
+     signature in the previous format (0.71.4-beta to 0.71.7-beta) with the same GAMELIB_ID is reused and rewritten
+     in the new format. Setup text and
      READMEs now note that the largest files go first (so the progress bar speeds up later) and give updated build
      times (about 15 minutes on a fast PC; 80-90 minutes on a Steam Deck on Linux).
   5. Ultrawide confirmation dialogs and title background: hooking UI_Component.Menu.LateUpdate expands active 16:9

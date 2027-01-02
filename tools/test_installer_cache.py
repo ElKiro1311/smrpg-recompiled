@@ -7,6 +7,8 @@ headers/chunks inside build/. No game files, Python venv or unicorn are needed.
 Verifies:
 1. Changing only GAMELIB_ID keeps chunks whose C did not change (only gamelib_entry.c rebuilds).
 2. Changing any of cpu.h, simd.h, simd_fp.h, gamelib.h invalidates base.txt and rebuilds all units.
+3. An old-format base.txt (GAMELIB_ID on line 2) with the same GAMELIB_ID reuses all units and is
+   rewritten to the new format; with a different GAMELIB_ID it rebuilds all units.
 
 Optional: pass --source <path/to/game_builder.cpp> to test an alternate copy (e.g. before the fix).
 """
@@ -309,7 +311,32 @@ def main() -> int:
                 f"changing {h}: expected (6, 0) reused (full rebuild), got ({total}, {reused})"
             )
 
-        print("Installer cache (game_builder.cpp): GAMELIB_ID reuse and header invalidation passed")
+        # 4. Old-format base.txt (0.71.4-0.71.7: GAMELIB_ID on line 2 instead of header hash):
+        #    matching GAMELIB_ID reuses all 6 units and rewrites base.txt in the new format.
+        base_txt = work / "base.txt"
+        new_sig = base_txt.read_text(encoding="utf-8")
+        lines = new_sig.splitlines(keepends=True)
+        assert len(lines) >= 3, f"unexpected base.txt format: {new_sig!r}"
+        old_sig_match = lines[0] + "cache-id-2\n" + "".join(lines[2:])
+        base_txt.write_text(old_sig_match, encoding="utf-8", newline="\n")
+        chunk_before = (work / "main_000.o").stat().st_mtime_ns
+        total, reused, _ = run_build(dll_v2, dest, bin_dir, runner_py)
+        assert (total, reused) == (6, 6), (
+            f"old base.txt with matching GAMELIB_ID: expected (6, 6) reused, got ({total}, {reused})"
+        )
+        assert (work / "main_000.o").stat().st_mtime_ns == chunk_before, "main_000.o was unexpectedly rewritten"
+        assert base_txt.read_text(encoding="utf-8") == new_sig, "base.txt was not rewritten to the new format"
+
+        # 5. Old-format base.txt with a different GAMELIB_ID must rebuild all 6 units.
+        old_sig_diff = lines[0] + "cache-id-1\n" + "".join(lines[2:])
+        base_txt.write_text(old_sig_diff, encoding="utf-8", newline="\n")
+        total, reused, _ = run_build(dll_v2, dest, bin_dir, runner_py)
+        assert (total, reused) == (6, 0), (
+            f"old base.txt with different GAMELIB_ID: expected (6, 0) reused, got ({total}, {reused})"
+        )
+        assert base_txt.read_text(encoding="utf-8") == new_sig, "base.txt was not rewritten after full rebuild"
+
+        print("Installer cache (game_builder.cpp): GAMELIB_ID reuse, header invalidation, and old base.txt migration passed")
         return 0
 
 
